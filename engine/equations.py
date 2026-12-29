@@ -62,6 +62,10 @@ class EquationsMixin:
             raise KernelError("fonction inconnue : {}".format(feature))
         if not isinstance(values, dict):
             raise KernelError("values doit être un objet JSON")
+        if "FreeSolidBodyOp" in obj.PropertiesList:
+            # Déplacer, fractionner, mettre à l'échelle des corps, pièce
+            # insérée : les réglages de la création.
+            return self._set_body_op_params(obj, dict(values))
         if self._is_reference(obj):
             # Plan, axe, point, repère : ce qui les porte, re-choisi au
             # rang ; le décalage et l'angle d'un plan.

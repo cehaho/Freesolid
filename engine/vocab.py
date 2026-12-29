@@ -185,6 +185,9 @@ TYPE_KEYS: dict[str, str] = {
     "App::DocumentObjectGroup": "body_pattern",
     # Suppression de corps : la ligne de l'arbre, ses corps en JSON.
     "App::DocumentObject": "remove_bodies",
+    # Déplacer, fractionner, mettre à l'échelle des corps, pièce insérée :
+    # la ligne de l'arbre, ses réglages en JSON (engine/bodyops.py).
+    "App::FeaturePython": "body_op",
     "App::VarSet": "varset",
 }
 

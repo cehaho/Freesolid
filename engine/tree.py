@@ -202,7 +202,8 @@ class TreeMixin:
             return "reference"
         if "FreeSolidBodyPattern" in obj.PropertiesList:
             return "pattern"
-        if "FreeSolidRemoveBodies" in obj.PropertiesList:
+        if ("FreeSolidRemoveBodies" in obj.PropertiesList
+                or "FreeSolidBodyOp" in obj.PropertiesList):
             return "remove"
         if obj.TypeId == "Sketcher::SketchObject":
             return None if obj.Name in consumed else "sketch"
@@ -334,6 +335,13 @@ class TreeMixin:
                 [order_of[host.Name]]
                 + [order_of[part.Name] for part in self._removal_parts(host)
                    if part.Name in order_of])
+        for host in self._body_op_hosts():
+            # Travail sur des corps : avant ses étapes et les corps qui en
+            # naissent.
+            order_of[host.Name] = min(
+                [order_of[host.Name]]
+                + [order_of[step.Name] for step in self._hidden_steps(host)
+                   if step.Name in order_of])
         return order_of
 
     def _history_lines(self):
@@ -356,6 +364,7 @@ class TreeMixin:
                 lines.append(obj)
         lines.extend(self._body_pattern_hosts())
         lines.extend(self._removal_hosts())
+        lines.extend(self._body_op_hosts())
         order_of = self._tree_order()
         lines.sort(key=lambda o: order_of.get(o.Name, -1))
         return lines
@@ -387,8 +396,9 @@ class TreeMixin:
                                      "order": order_of.get(obj.Name, -1),
                                      "role": "feature", "body": copy.Name})
             if role == "remove":
-                # Ses étapes cachées ôtent des solides à son rang.
-                for part in self._removal_parts(obj):
+                # Ses étapes cachées agissent à son rang, et les corps
+                # qu'elle fait naître y commencent.
+                for part in self._hidden_steps(obj):
                     rows.append({"name": part.Name,
                                  "order": order_of.get(obj.Name, -1),
                                  "role": "feature",
@@ -785,7 +795,8 @@ class TreeMixin:
                 out.append(obj)
         out.extend(host for host in self._body_pattern_hosts()
                    if self._body_pattern_rolled_back(host))
-        out.extend(host for host in self._removal_hosts()
+        out.extend(host for host in
+                   self._removal_hosts() + self._body_op_hosts()
                    if self._is_rolled_back(host))
         order_of = self._tree_order()
         out.sort(key=lambda o: order_of.get(o.Name, -1))
@@ -841,6 +852,10 @@ class TreeMixin:
         if "FreeSolidRemoveBodies" in obj.PropertiesList:
             # Les corps qu'elle supprimait reviennent.
             self._drop_removal(obj)
+            self._recompute()
+            return self._current_tree()
+        if "FreeSolidBodyOp" in obj.PropertiesList:
+            self._drop_body_op(obj)
             self._recompute()
             return self._current_tree()
         # Réseau de corps, copie, corps concernés : leurs règles d'abord.
@@ -1167,6 +1182,9 @@ class TreeMixin:
         tip = self._title_tip(body, tip)
         if tip is None:
             return body.Label
+        body_op = self._body_op_host_at(tip)
+        if body_op is not None:
+            return self._body_op_title(body_op, body)
         if self._is_pattern_base(tip):
             host = self._body_pattern_host_of(tip)
             copies = list(self._body_pattern_copies(host).values()) \
@@ -1468,6 +1486,7 @@ class TreeMixin:
         items.extend(self._body_pattern_rows(body, entry))
         # Suppressions de corps : des lignes de la pièce, à leur rang.
         items.extend(self._removal_rows(entry))
+        items.extend(self._body_op_rows(entry))
         # Un seul arbre : l'histoire des autres corps s'y range par rang.
         # ``features`` reste celle du corps actif, sur laquelle les
         # commandes agissent ; chaque ligne d'ici porte son corps.

@@ -336,7 +336,7 @@ class BodyPatternMixin:
 
     def _body_pattern_spec(self, host):
         try:
-            spec = json.loads(host.FreeSolidBodyPattern or "")
+            spec = json.loads(getattr(host, "FreeSolidBodyPattern", "") or "")
         except (TypeError, ValueError):
             return None
         return spec if isinstance(spec, dict) else None
@@ -790,6 +790,7 @@ class BodyPatternMixin:
         """Un corps qu'un réseau de corps répète ne part pas sous lui —
         ni supprimé, ni retiré par le réseau qui l'a créé."""
         from engine.kernel import KernelError
+        self._refuse_body_op_source(body)
         for other in self._body_pattern_hosts():
             spec = self._body_pattern_spec(other) or {}
             if body.Name in (spec.get("sources") or ()):
@@ -968,6 +969,7 @@ class BodyPatternMixin:
         doc = self._require_doc()
         if obj.TypeId == "PartDesign::Body":
             self._refuse_repeated(obj)
+            self._refuse_born_body(obj)
         host = self._body_pattern_host_of(obj)
         if host is not None:
             self._remove_body_pattern(host)
