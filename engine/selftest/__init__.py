@@ -292,6 +292,7 @@ def _etapes():
         assemblage.p175_assemblage_rouvert,
         assemblage.p176_liens_repares,
         assemblage.p177_piece_fixee,
+        assemblage.p178_modifier_contrainte,
         assemblage.p152_piece_reenregistree_relue,
         document.p155_feuille_de_mise_en_plan,
         _etapes_des_plugins,

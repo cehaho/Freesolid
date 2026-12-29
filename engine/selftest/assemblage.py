@@ -268,3 +268,122 @@ def p177_piece_fixee(self, mark, report, etat):
     report["p177_ensemble_tient"] = all(
         abs(a - b) < 1e-6 for x, y in zip(avant, apres)
         for a, b in zip(x, y))
+
+
+def p178_modifier_contrainte(self, mark, report, etat):
+    mark("p178: une contrainte posée se modifie")
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    _pieces_a_assembler(self, dossier)
+    socle, arbre = _socle_et_arbre(self, dossier)
+
+    def modifier(**params):
+        """Par la porte de l'interface : c'est elle qui annule un échec."""
+        return dispatch(self, "edit_joint", params)
+
+    def libre():
+        comp = self.assembly_tree()["components"][1]
+        return comp["position"] + comp["rotation"]
+
+    def proches(a, b):
+        return all(abs(x - y) < 1e-6 for x, y in zip(a, b))
+
+    def plan(composant, haut):
+        """Face plane normale à Z dans le repère de l'assemblage."""
+        import Part
+        faces = Part.getShape(self._doc.getObject(composant)).Faces
+        plans = [(face.CenterOfMass.z, i) for i, face in enumerate(faces)
+                 if face.Surface.TypeId == "Part::GeomPlane"
+                 and abs(face.normalAt(0, 0).z) > 0.99]
+        return "Face{}".format((max if haut else min)(plans)[1] + 1)
+
+    tree = self.add_joint(arbre, socle, type="concentrique",
+                          sub1=_cylindre(self, arbre),
+                          sub2=_cylindre(self, socle))
+    joint = next(j for j in tree["joints"] if j.get("mate"))
+    lu = self.joint_params(joint["name"])
+    report["p178_relue"] = (
+        lu["type"] == joint["mate"] == "concentrique"
+        and {(lu["component1"], lu["sub1"]), (lu["component2"], lu["sub2"])}
+        == {(arbre, _cylindre(self, arbre)), (socle, _cylindre(self, socle))}
+        and lu["length_max"] is None)
+    cles = ("joint", "component1", "sub1", "component2", "sub2")
+    memes = {k: lu[k] for k in cles}
+
+    # Rien de changé : la pièce ne bouge pas, même glissée sur l'axe.
+    place = libre()
+    self.move_component(arbre, x=place[0], y=place[1], z=place[2] + 7,
+                        yaw=place[3], pitch=place[4], roll=place[5])
+    place = libre()
+    modifier(type="concentrique", **memes)
+    report["p178_sans_effet"] = proches(libre(), place)
+
+    # Le type et les faces : la contrainte garde son nom interne, sa place.
+    haut = {"joint": lu["joint"], "component1": socle, "component2": arbre,
+            "sub1": plan(socle, True), "sub2": plan(arbre, True)}
+    rang = [j["name"] for j in tree["joints"]]
+    tree = modifier(type="coincidente", **haut)["result"]
+    neuf = next(j for j in tree["joints"] if j["name"] == lu["joint"])
+    report["p178_type_et_faces"] = (
+        [j["name"] for j in tree["joints"]] == rang
+        and neuf["mate"] == "coincidente"
+        and self.joint_params(lu["joint"])["sub1"] in (
+            haut["sub1"], haut["sub2"])
+        and neuf["label"] != joint["label"]
+        and neuf["label"].startswith(self._t("Coïncidente")))
+
+    # La valeur : l'écart entre les deux faces suit.
+    def ecart():
+        import Part
+        z = [Part.getShape(self._doc.getObject(c)).Faces[
+            int(haut[s][4:]) - 1].CenterOfMass.z
+            for c, s in ((socle, "sub1"), (arbre, "sub2"))]
+        return abs(z[1] - z[0])
+    ecarts = [ecart()]
+    for valeur in (12, 5):
+        modifier(type="distance", distance=valeur, **haut)
+        ecarts.append(ecart())
+    report["p178_valeur"] = proches(ecarts, [0, 12, 5])
+    report["p178_valeur_relue"] = (
+        self.joint_params(lu["joint"])["distance"] == 5)
+
+    # Retournée : l'axe de la pièce change de sens.
+    axe = self._doc.getObject(arbre).Placement.Rotation
+    modifier(type="distance", distance=5, flip=True, **haut)
+    V = self._app().Vector
+    # L'arbre est extrudé le long de Y.
+    tourne = self._doc.getObject(arbre).Placement.Rotation
+    report["p178_retournee"] = axe.multVec(V(0, 1, 0)).dot(
+        tourne.multVec(V(0, 1, 0))) < -0.99
+
+    # Un nom donné à la main reste.
+    self._doc.getObject(lu["joint"]).Label = "Mon appui"
+    modifier(type="cylindrique", length_min=-5, length_max=5, **memes)
+    apres = self.joint_params(lu["joint"])
+    report["p178_nom_et_limites"] = (
+        apres["label"] == "Mon appui" and apres["type"] == "cylindrique"
+        and (apres["length_min"], apres["length_max"]) == (-5, 5))
+    modifier(type="cylindrique", length_max=8, **memes)
+    apres = self.joint_params(lu["joint"])
+    report["p178_limite_levee"] = (
+        apres["length_min"] is None and apres["length_max"] == 8)
+
+    # Refusée (les deux pièces sont fixées) : tout revient comme avant.
+    self.set_component_grounded(arbre, True)
+    place = libre()
+    reponse = modifier(type="distance", distance=3, **haut)
+    report["p178_refus"] = (
+        not reponse["ok"] and self.joint_params(lu["joint"]) == apres
+        and proches(libre(), place))
+    self.set_component_grounded(arbre, False)
+
+    # Relue après enregistrement, type compris.
+    path = os.path.join(dossier, "ensemble.FCStd")
+    self.save_part(path)
+    self.open_part(path)
+    report["p178_rouverte"] = self.joint_params(lu["joint"]) == apres
+
+    # Un fichier d'avant : le type se déduit de la liaison native.
+    self._doc.getObject(lu["joint"]).removeProperty("FreeSolidMate")
+    report["p178_fichier_ancien"] = self.joint_params(
+        lu["joint"])["type"] == "concentrique"
