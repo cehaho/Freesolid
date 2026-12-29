@@ -133,7 +133,15 @@ export function installDebug(ctx) {
     }));
   }
 
+  /** Un point `[x, y, z]` de la pièce, à l'écran. */
+  function screenPoint(at) {
+    camera.updateMatrixWorld();
+    const p = new THREE.Vector3(...at).project(camera);
+    return ndcToScreen(p.x, p.y, renderer.domElement.getBoundingClientRect());
+  }
+
   window.__freesolidDebug = {
+    screenPoint,
     get otherBodyScreenPoints() { return otherBodyScreenPoints(); },
     solidScreenPoints: (name) => solidScreenPoints(name),
     get volumeVisibleCount() { return volumeVisibleCount(); },

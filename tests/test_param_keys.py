@@ -388,7 +388,8 @@ def test_les_conditions_d_une_extrusion_se_reeditent():
     assert kernel._extrude_state(obj) == {
         "cond": "borgne", "midplane": False, "reversed": False,
         "taper": 2.0, "offset": 0.0, "cond2": "borgne", "taper2": -3.0,
-        "face": None, "alone": True}
+        "face": None, "alone": True, "vertex": None, "to_body": None,
+        "start": "esquisse", "start_offset": 0.0, "start_face": None}
     kernel.set_params("F", {"cond2": None})
     assert obj.SideType == "One side"
 

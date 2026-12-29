@@ -32,74 +32,219 @@ export function referenceItems(tree) {
   return out;
 }
 
+/** Façons de définir un plan de référence, dans l'ordre de la liste. */
+const PLANE_MODES = [
+  ["offset", "Décalé d'une face ou d'un plan"],
+  ["points", "Par trois points"],
+  ["edge", "Par une arête, avec un angle"],
+  ["normal", "Perpendiculaire à une courbe"],
+  ["tangent", "Tangent à un cylindre"],
+  ["middle", "À mi-distance de deux faces"],
+];
+
+const ORIGIN_PLANES = [["XZ", "Plan de face"], ["XY", "Plan de dessus"],
+                       ["YZ", "Plan de droite"]];
+
 /** Groupes du panneau d'un plan de référence, à la création comme à la
- *  réédition : sa face (zone vide : un plan d'origine), son décalage, son
- *  angle. `face` : la valeur de la zone. */
-export function datumPlaneGroups({ face = null, base = "XY", offset = 20,
-  angle = 0 } = {}) {
+ *  réédition : sa définition (`mode`), ce qui le porte (`face` : la valeur
+ *  de la zone, vide pour un plan d'origine), son décalage, son angle.
+ *  `middle` faux : cette version de FreeCAD n'a pas le plan à
+ *  mi-distance, son choix est grisé. */
+export function datumPlaneGroups({ mode = "offset", face = null, base = "XY",
+  offset = 20, angle = 0, points = [], edge = null, edgeAngle = 45,
+  curve = null, at = 50, cylinder = null, tangentAngle = 0, flip = false,
+  face1 = null, face2 = null, middle = true } = {}) {
+  const only = (...modes) => (v) => modes.includes(v.mode);
+  const point = (label, i) => ({ type: "selection", key: `point${i + 1}`,
+    accepts: ["vertex"], label, value: points[i] ?? null,
+    hint: "Cliquez près d'un coin de la pièce", showIf: only("points") });
+  const degrees = (key, value, ...modes) => ({ type: "number", key,
+    label: "Angle", value, unit: "°", showIf: only(...modes) });
   return [
     { label: "Référence", rows: [
+      { type: "select", key: "mode", value: mode, options: PLANE_MODES.map(
+        ([key, label]) => (key === "middle" && !middle
+          ? [key, "À mi-distance de deux faces (FreeCAD 26.3)", true]
+          : [key, label])) },
+      ...["Premier point", "Deuxième point", "Troisième point"].map(point),
+      { type: "selection", key: "edge", accepts: ["edges"], value: edge,
+        label: "Arête", hint: "Cliquez une arête droite",
+        showIf: only("edge") },
+      { type: "selection", key: "curve", value: curve, label: "Courbe",
+        accepts: ["edges", "sketch", "surface"],
+        hint: "Cliquez une arête, une courbe 3D, ou une esquisse dans l'arbre",
+        showIf: only("normal") },
+      { type: "selection", key: "cylinder", accepts: ["face"],
+        value: cylinder, label: "Cylindre",
+        hint: "Cliquez une face cylindrique", showIf: only("tangent") },
+      { type: "selection", key: "face1", accepts: ["face"], value: face1,
+        label: "Première face", hint: "Cliquez une face plane",
+        showIf: only("middle") },
+      { type: "selection", key: "face2", accepts: ["face"], value: face2,
+        label: "Seconde face", hint: "Cliquez la face plane d'en face",
+        showIf: only("middle") },
       { type: "selection", key: "sel", accepts: ["face"],
         hint: "Cliquez une face — ou choisissez un plan ci-dessous",
-        value: face },
+        value: face, showIf: only("offset", "edge", "tangent") },
+      // À la création, le moteur prend le plan qui longe le cylindre.
+      { type: "select", key: "tangentBase", label: "Plan", clears: "sel",
+        value: mode === "tangent" ? base : "",
+        options: [...(mode === "tangent" ? [] : [["", "Automatique"]]),
+                  ...ORIGIN_PLANES], showIf: only("tangent") },
       // Choisir un plan d'origine vide la zone : la face ne l'emporte plus.
       { type: "select", key: "base", value: base, label: "Plan",
         clears: "sel",
-        options: [["XZ", "Plan de face"], ["XY", "Plan de dessus"],
-                  ["YZ", "Plan de droite"]] },
+        options: ORIGIN_PLANES, showIf: only("offset", "edge") },
     ] },
-    { label: "Position", rows: [
-      { type: "number", key: "offset", label: "Décalage", value: offset,
-        unit: "mm" },
-      { type: "number", key: "angle", label: "Angle", value: angle,
-        unit: "°" },
-    ] },
+    { label: "Position", showIf: (v) => !["points", "middle"].includes(v.mode),
+      rows: [
+        { type: "number", key: "offset", label: "Décalage", value: offset,
+          unit: "mm", showIf: only("offset") },
+        degrees("angle", angle, "offset"),
+        degrees("edgeAngle", edgeAngle, "edge"),
+        { type: "number", key: "at", label: "Le long de la courbe", value: at,
+          unit: "%", min: 0, showIf: only("normal") },
+        degrees("tangentAngle", tangentAngle, "tangent"),
+        { type: "check", key: "flip", label: "De l'autre côté du cylindre",
+          value: flip, showIf: only("tangent") },
+      ] },
   ];
 }
 
-/** Panneau d'un plan de référence → { op, params } de sa création. */
+/** Ce qui manque à un plan de référence, sinon null. */
+export function datumPlaneProblem(v) {
+  const faceOf = (zone) => Number.isInteger(zone?.face);
+  const supported = faceOf(v.sel) || !!v.base;
+  const bad = (value) => num(value) === null;
+  switch (v.mode) {
+    case "points":
+      return [v.point1, v.point2, v.point3].every((p) => p?.kind === "vertex")
+        ? null : "Cliquez trois sommets de la pièce";
+    case "edge":
+      if (v.edge?.edges?.[0] == null) return "Cliquez une arête droite";
+      if (!supported) return "Choisissez la face ou le plan d'où part l'angle";
+      return bad(v.edgeAngle) ? "Angle invalide" : null;
+    case "normal": {
+      if (v.curve?.edges?.[0] == null && !v.curve?.name) {
+        return "Cliquez une arête, une courbe 3D ou une esquisse";
+      }
+      const at = num(v.at);
+      return at === null || at < 0 || at > 100
+        ? "Position le long de la courbe : de 0 à 100 %" : null;
+    }
+    case "tangent":
+      if (!faceOf(v.cylinder)) return "Cliquez une face cylindrique";
+      return bad(v.tangentAngle) ? "Angle invalide" : null;
+    case "middle":
+      if (!faceOf(v.face1) || !faceOf(v.face2)) return "Cliquez deux faces planes";
+      return v.face1.face === v.face2.face
+        ? "Cliquez deux faces différentes" : null;
+    default:
+      return null;
+  }
+}
+
+/** Panneau d'un plan de référence → { op, params } de sa création, null
+ *  s'il manque un choix. */
 export function datumPlaneBuild(v) {
+  if (datumPlaneProblem(v)) return null;
+  const op = "add_datum_plane";
+  const mode = v.mode ?? "offset";
+  const base = mode === "tangent" ? v.tangentBase : v.base;
+  const support = v.sel?.face != null ? { face: v.sel.face }
+    : base ? { base } : {};
   const params = {
-    offset: num(v.offset) ?? 0,
-    angle: num(v.angle) ?? 0,
-  };
-  if (v.sel && v.sel.face != null) params.face = v.sel.face;
-  else params.base = v.base;
-  return { op: "add_datum_plane", params };
+    offset: () => ({ offset: num(v.offset) ?? 0, angle: num(v.angle) ?? 0,
+                     ...support }),
+    points: () => ({ mode, vertices: [v.point1, v.point2, v.point3]
+      .map((p) => [p.x, p.y, p.z]) }),
+    edge: () => ({ mode, edge: v.edge.edges[0], ...support,
+                   angle: num(v.edgeAngle) }),
+    normal: () => ({ mode, ...(v.curve.name ? { curve: v.curve.name }
+      : { edge: v.curve.edges[0] }), at: num(v.at) }),
+    tangent: () => ({ mode, cylinder: v.cylinder.face, ...support,
+                      angle: num(v.tangentAngle), flip: !!v.flip }),
+    middle: () => ({ mode, faces: [v.face1.face, v.face2.face] }),
+  }[mode]();
+  return { op, params };
 }
 
 /** Valeurs du panneau d'un plan réédité (`spec` : sa ligne `reference`
- *  de l'arbre) : ce qui le porte, son décalage, son angle. Posé sur une
- *  face, la liste des plans d'origine vient vide : rien n'y est choisi.
- *  ⚠ Moteur : `_set_reference_params` (engine/refgeom.py). */
+ *  de l'arbre) : sa définition, ce qui le porte, son décalage, son angle.
+ *  Posé sur une face, la liste des plans d'origine vient vide : rien n'y
+ *  est choisi. ⚠ Moteur : `_set_reference_params` (engine/refgeom.py),
+ *  `_plane_spec` (engine/refplanes.py). */
 export function datumPlaneSpecValues(spec) {
-  return {
-    face: Number.isInteger(spec?.face) ? { kind: "face", face: spec.face } : null,
-    base: spec?.base ?? "",
-    offset: spec?.offset ?? 0,
-    angle: spec?.angle ?? 0,
-  };
+  const face = (id) => (Number.isInteger(id) ? { kind: "face", face: id } : null);
+  const edge = (id) => (Number.isInteger(id)
+    ? { kind: "edges", edges: [id] } : null);
+  const support = { face: face(spec?.face), base: spec?.base ?? "" };
+  const mode = spec?.mode ?? "offset";
+  switch (mode) {
+    case "points":
+      return { mode, points: (spec.vertices ?? []).map(
+        ([x, y, z]) => ({ kind: "vertex", x, y, z })) };
+    case "edge":
+      return { mode, ...support, edge: edge(spec.edge),
+               edgeAngle: spec.angle ?? 0 };
+    case "normal":
+      return { mode, at: spec.at ?? 0, curve: spec.curve
+        ? { kind: "sketch", name: spec.curve,
+            label: spec.curve_label ?? spec.curve } : edge(spec.edge) };
+    case "tangent":
+      return { mode, ...support, cylinder: face(spec.cylinder),
+               tangentAngle: spec.angle ?? 0, flip: !!spec.flip };
+    case "middle":
+      return { mode, face1: face(spec.faces?.[0]), face2: face(spec.faces?.[1]) };
+    default:
+      return { ...support, offset: spec?.offset ?? 0, angle: spec?.angle ?? 0 };
+  }
 }
 
 /** Ce qui change à la réédition d'un plan : `{}` si rien, les clés qui
- *  changent sinon ; null si une cote n'est pas un nombre. Un plan
- *  d'origine choisi dans la liste (qui vide la zone) le pose dessus ; une
- *  face disparue au rang laisse la zone vide et la liste sans choix : le
- *  plan reste où il est. */
+ *  changent sinon (toutes quand sa définition change) ; null si une cote
+ *  n'est pas un nombre ou s'il manque un choix. Un plan d'origine choisi
+ *  dans la liste (qui vide la zone) le pose dessus ; une face disparue au
+ *  rang laisse la zone vide et la liste sans choix : le plan reste où il
+ *  est. */
 export function datumPlaneEditValues(v, spec) {
-  const offset = num(v.offset);
-  const angle = num(v.angle);
+  const was = spec.mode ?? "offset";
+  // Sans la pièce à son rang, le panneau n'a pas ses zones : ses appuis
+  // restent.
+  const given = v.mode ? v : { ...openedPlane(spec), ...v, mode: was };
+  if (given.mode !== was || was !== "offset") {
+    if (given.mode === "offset"
+        && [given.offset, given.angle].some((c) => num(c) === null)) return null;
+    const built = datumPlaneBuild(given);
+    if (!built) return null;
+    if (given.mode !== was) return { mode: given.mode, ...built.params };
+    return Object.fromEntries(Object.entries(built.params).filter(
+      ([key, value]) => key !== "mode" && !sameValue(value, spec[key])));
+  }
+  const offset = num(given.offset);
+  const angle = num(given.angle);
   if (offset === null || angle === null) return null;
   const out = {};
-  if (v.sel?.face != null) {
-    if (v.sel.face !== spec.face) out.face = v.sel.face;
-  } else if (v.base && v.base !== spec.base) {
-    out.base = v.base;
+  if (given.sel?.face != null) {
+    if (given.sel.face !== spec.face) out.face = given.sel.face;
+  } else if (given.base && given.base !== spec.base) {
+    out.base = given.base;
   }
   if (offset !== spec.offset) out.offset = offset;
   if (angle !== spec.angle) out.angle = angle;
   return out;
 }
+
+/** Les valeurs du panneau de `spec` à son ouverture. */
+const openedPlane = (spec) => Object.fromEntries(
+  datumPlaneGroups(datumPlaneSpecValues(spec)).flatMap((group) => group.rows)
+    .map((row) => [row.key, row.value]));
+
+const sameValue = (a, b) => (Array.isArray(a)
+  ? Array.isArray(b) && a.length === b.length
+    && a.every((item, i) => sameValue(item, b[i]))
+  : typeof a === "number" && typeof b === "number"
+    ? Math.abs(a - b) < 1e-9 : a === b);
 
 /** Groupe du panneau d'un axe, d'un point ou d'un repère, à la création
  *  comme à la réédition : ce qui le porte (`by`), l'arête, le sommet ou

@@ -33,6 +33,8 @@ export function installBoot(ctx) {
 
   call("ping")
     .then(async (info) => {
+      // Ce que cette version de FreeCAD sait faire (options grisées).
+      ctx.engineInfo = info;
       await loadClientPlugins(call, ctx.pluginRuntime.api);
       for (const entry of FEATURES) bindFeature(entry);
       say(t("Moteur prêt — FreeCAD {v}", { v: info.freecad }));

@@ -158,6 +158,10 @@ class EquationsMixin:
         # de la pièce à son rang, posée avec les conditions de fin.
         arrival = (values.pop("face", None)
                    if obj.TypeId in self._EXTRUDE_KINDS else None)
+        # Le sommet ou le corps où elle s'arrête, et d'où elle part.
+        ends = ({key: values.pop(key) for key in self._EXTRUDE_END_KEYS
+                 if key in values}
+                if obj.TypeId in self._EXTRUDE_KINDS else {})
         # Deux directions d'une révolution : l'angle de la seconde, ou
         # 0 / None pour revenir à une direction. Posé avant les cotes.
         two_way = ("angle2" in values and obj.TypeId in (
@@ -336,14 +340,16 @@ class EquationsMixin:
             editable = editable + ("Length2", "FreeSolidThinReversed")
             options = {prop: values[prop] for prop in values
                        if prop in self._EXTRUDE_OPTIONS}
-            if options or arrival is not None:
+            if options or arrival is not None or ends:
                 values = {prop: value for prop, value in values.items()
                           if prop not in options}
                 try:
                     self._set_extrude_options(obj, options, previous,
-                                              exprs_before, face=arrival)
+                                              exprs_before, face=arrival,
+                                              ends=ends)
                 except KernelError:
                     self._restore_props(obj, previous)
+                    self._drop_unused_arrivals(obj)
                     raise
         if "FreeSolidBodyPattern" in obj.PropertiesList:
             # Réseau de corps : ses cotes sont des propriétés de l'hôte.
@@ -574,8 +580,12 @@ class EquationsMixin:
             if ((draft_neutral or (draft and draft_reversed is not None))
                     and self._draft_without_effect(obj)):
                 raise KernelError(self._DRAFT_NO_EFFECT)
+            if obj.TypeId in self._EXTRUDE_KINDS:
+                self._check_body_arrival(obj)
         except KernelError as exc:
             self._restore_props(obj, previous)
+            if obj.TypeId in self._EXTRUDE_KINDS:
+                self._drop_unused_arrivals(obj)
             try:
                 self._sync_thin(obj)
                 self._recompute()
@@ -586,6 +596,9 @@ class EquationsMixin:
             raise KernelError(
                 "{} — la pièce n'a pas été modifiée".format(exc))
         self._drop_unused_axis_tools()
+        if (obj.TypeId in self._EXTRUDE_KINDS
+                and self._drop_unused_arrivals(obj)):
+            self._recompute()
         return self.get_tree()
 
     def _settle_shell(self, obj):

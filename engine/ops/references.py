@@ -1,6 +1,6 @@
 """Géométrie de référence : plan, axe, point, repère.
 
-Méthodes : solids.py (plan), refgeom.py.
+Méthodes : solids.py (plan), refgeom.py, refplanes.py.
 """
 
 from engine.ops._base import Op, Req
@@ -11,6 +11,10 @@ OPS = (
     Op("add_datum_plane", undo=True, preview=True,
        no_replay="AttachmentSupport, pas une cote"),
                                        # optional: base (XY|XZ|YZ) | face, offset, angle
+                                       # mode : points (vertices) | edge (edge,
+                                       # face | base, angle) | normal (edge |
+                                       # curve, at) | tangent (cylinder,
+                                       # face | base, angle, flip) | middle (faces)
     Op("add_datum_axis", Req(optional={"axis": str, "edge": int}), undo=True,
        preview=True,
        no_replay="AttachmentSupport ou Placement, pas une cote"),

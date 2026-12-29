@@ -53,6 +53,11 @@ class BodyFuseMixin:
                 raise KernelError(
                     "jusqu'à la face : fusionnez avec le corps actif, "
                     "celui de la face cliquée")
+            if target is not active and (conditions.get("cond") == "sommet"
+                                         or conditions.get("start") == "face"):
+                raise KernelError(
+                    "départ ou arrêt sur la pièce : fusionnez avec le corps "
+                    "actif, celui qui a été cliqué")
             if bodies is None and body is None:
                 return target, False, None
             fused = self._listed_bodies(bodies or [], target)
@@ -60,7 +65,8 @@ class BodyFuseMixin:
                 self._refuse_unfusable(other, target)
             return target, False, fused
         try:
-            check_new_body(conditions.get("cond"), conditions.get("cond2"))
+            check_new_body(conditions.get("cond"), conditions.get("cond2"),
+                           conditions.get("start"))
         except ExtrudeError as exc:
             raise KernelError(str(exc))
         homes = {getattr(p.getParentGeoFeatureGroup(), "Name", None)
@@ -402,7 +408,8 @@ class BodyFuseMixin:
                     "{} : conditions de fin que la réédition ne sait pas "
                     "changer".format(feature.Label))
             try:
-                check_new_body(state["cond"], state["cond2"])
+                check_new_body(state["cond"], state["cond2"],
+                               state["start"])
             except ExtrudeError as exc:
                 raise KernelError(str(exc))
         body = feature.getParentGeoFeatureGroup()
