@@ -30,14 +30,15 @@ OPS = (
                                            "length2": float, "count2": int,
                                            "axis2": str, "edge2": int,
                                            "reversed2": bool,
-                                           "scope": list}),
+                                           "scope": list, "skip": list}),
        undo=True, preview=True,
        no_replay="Originals n'est pas une cote"),
                                        # optional: axis (X|Y|Z), features
     Op("add_polar_pattern", Req(("count", int),
                                 optional={"features": list, "axis": str,
                                           "edge": int, "angle": float,
-                                          "reversed": bool, "scope": list}),
+                                          "reversed": bool, "scope": list,
+                                          "skip": list}),
        undo=True, preview=True,
        no_replay="Originals n'est pas une cote"),
                                        # optional: angle (°), axis, features
@@ -48,7 +49,7 @@ OPS = (
                                          "length2": float, "count2": int,
                                          "axis2": str, "edge2": int,
                                          "reversed2": bool, "angle": float,
-                                         "plane": str}),
+                                         "plane": str, "skip": list}),
        undo=True, preview=True, creates="App::DocumentObjectGroup",
        no_replay="des corps entiers, pas des cotes"),
                                        # kind: linear | polar | mirror

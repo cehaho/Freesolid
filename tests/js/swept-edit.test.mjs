@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
-  sweepEditValues, sweptPick,
+  FEATURES, sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
 } from "../../app/features.js";
 
 const sketch = (name) => ({ kind: "sketch", name, label: name });
@@ -69,5 +69,53 @@ describe("balayage réédité", () => {
                      { profile: "Q" });
     assert.equal(sweepEditValues({ ...v, spine: null }, swept), null);
     assert.equal(sweepEditValues({ ...v, spine: sketch("P") }, swept), null);
+  });
+});
+
+describe("options d'un balayage", () => {
+  const swept = { kind: "sweep", profile: { name: "P", label: "Cercle" },
+                  spine: { name: "S", label: "Trajectoire" },
+                  orientation: "guide", corner: "none",
+                  guide: { name: "G", label: "Guide" } };
+  const values = (groups) => Object.fromEntries(
+    groups.flatMap((g) => g.rows).filter((r) => r.key).map((r) => [r.key, r.value]));
+  const picks = { profile: sketch("P"), spine: sketch("S") };
+
+  it("à la création : suivre la trajectoire, coins en onglet", () => {
+    const entry = FEATURES.find((f) => f.button === "btn-sweep");
+    const v = { ...values(sweepOptionGroups()), ...picks };
+    const { params } = entry.build(v, {});
+    assert.equal(params.orientation, "follow");
+    assert.equal(params.corner, "miter");
+    assert.equal("guide" in params, false);
+    const guided = { ...v, orientation: "guide" };
+    assert.equal(entry.build(guided, {}), null);
+    assert.match(sweepProblem(guided), /courbe guide/);
+    assert.equal(entry.build({ ...guided, guide: sketch("S") }, {}), null);
+    assert.equal(entry.build({ ...guided, guide: sketch("G") }, {})
+      .params.guide, "G");
+  });
+
+  it("à la réédition : seulement ce qui change", () => {
+    const groups = sweepOptionGroups(swept);
+    const v = { ...values(groups), ...picks };
+    assert.deepEqual(sweepEditValues(v, swept), {});
+    assert.deepEqual(sweepEditValues({ ...v, corner: "miter" }, swept),
+                     { corner: "miter" });
+    assert.deepEqual(sweepEditValues({ ...v, guide: sketch("H") }, swept),
+                     { guide: "H" });
+    assert.deepEqual(sweepEditValues({ ...v, orientation: "fixed" }, swept),
+                     { orientation: "fixed" });
+  });
+
+  it("un réglage d'ailleurs garde sa ligne et reste tel quel", () => {
+    const corners = (s) => sweepOptionGroups(s)[1].rows[0]
+      .options.map(([key]) => key);
+    assert.deepEqual(corners(null), ["miter", "round"]);
+    assert.deepEqual(corners(swept), ["miter", "round", "none"]);
+    const other = { ...swept, orientation: null, guide: undefined };
+    const v = { ...values(sweepOptionGroups(other)), ...picks };
+    assert.equal(v.orientation, "file");
+    assert.deepEqual(sweepEditValues(v, other), {});
   });
 });

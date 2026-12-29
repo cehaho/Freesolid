@@ -16,7 +16,8 @@ reconstruction, le moteur aligne les copies sur ces cotes
 (``_refresh_repetitions``) : il en ajoute, en retire, les déplace, et
 rebranche leurs lieurs quand la fonction lue change (supprimée, ou une
 autre amenée avant le réseau). Une copie supprimée à la main est sautée
-ensuite.
+ensuite, comme une occurrence à sauter (``engine/skipinstances.py``) : la
+réédition la fait revenir.
 
 Les pas et les angles d'une répétition (``linear_steps``,
 ``polar_angles``) servent aussi aux corps concernés
@@ -28,6 +29,10 @@ FreeCAD restent dans les méthodes.
 """
 
 import json
+
+from engine.skipinstances import (
+    body_skip_entries, body_skip_ranks, parse_skip,
+)
 
 #: Genres de réseau de corps, et le libellé de l'hôte.
 BODY_PATTERN_LABELS = {
@@ -167,7 +172,8 @@ class BodyPatternMixin:
     def add_body_pattern(self, kind, bodies, length=None, count=None,
                          axis=None, edge=None, spacing=False, reversed=False,
                          length2=None, count2=None, axis2=None, edge2=None,
-                         reversed2=False, angle=360.0, plane="YZ"):
+                         reversed2=False, angle=360.0, plane="YZ",
+                         skip=None):
         """Répète des corps entiers : chaque occurrence devient un corps.
 
         ``kind`` : ``linear`` (``length``, ``count``, ``spacing`` comme
@@ -175,6 +181,7 @@ class BodyPatternMixin:
         (``count``, ``angle`` total) ou ``mirror`` (``plane``). Direction :
         axe d'origine ou arête droite du corps actif, comme pour une
         répétition de fonctions. ``bodies`` : noms des corps à répéter.
+        ``skip`` : occurrences à sauter (``engine/skipinstances.py``).
         """
         from engine.kernel import KernelError
         kind = str(kind)
@@ -184,7 +191,9 @@ class BodyPatternMixin:
                 "polar ou mirror".format(kind))
         sources = self._pattern_source_bodies(bodies)
         spec = {"kind": kind, "sources": [b.Name for b in sources],
-                "skip": []}
+                "skip": body_skip_entries(
+                    [], [b.Name for b in sources], parse_skip(skip or []),
+                    kind == "linear")}
         numbers = {}
         if kind == "mirror":
             base, normal = self._global_plane(plane)
@@ -304,9 +313,10 @@ class BodyPatternMixin:
             return placement
         return body.getGlobalPlacement().inverse().multiply(placement)
 
-    def _link_line(self, obj, sub):
+    def _link_line(self, obj, sub, circular=False):
         """(point, direction unitaire) d'un axe d'origine ou d'une arête
-        droite, dans le repère du corps qui les porte."""
+        droite, dans le repère du corps qui les porte ; avec ``circular``,
+        aussi de l'axe d'une arête circulaire."""
         import FreeCAD as App
         from engine.kernel import KernelError
         if obj.TypeId == "App::Line":
@@ -315,6 +325,8 @@ class BodyPatternMixin:
                     placement.Rotation.multVec(App.Vector(1, 0, 0)))
         if sub.startswith("Edge") and getattr(obj, "Shape", None) is not None:
             edge = obj.Shape.getElement(sub)
+            if circular and type(edge.Curve).__name__ == "Circle":
+                return edge.Curve.Center, edge.Curve.Axis
             if type(edge.Curve).__name__ != "Line":
                 raise KernelError("choisissez une arête droite")
             start = edge.Vertexes[0].Point
@@ -345,7 +357,8 @@ class BodyPatternMixin:
     #: corps (``sources`` : ``bodies`` y désigne les corps concernés), sa
     #: direction, son sens, son plan, son mode, sa deuxième direction.
     _BODY_PATTERN_PICKS = ("sources", "axis", "edge", "reversed", "plane",
-                           "mode", "dir2", "axis2", "edge2", "reversed2")
+                           "mode", "dir2", "axis2", "edge2", "reversed2",
+                           "skip")
 
     def _body_pattern_state(self, host):
         """Ce qu'une répétition de corps re-choisit, dans les mots de sa
@@ -361,6 +374,11 @@ class BodyPatternMixin:
             state["plane"] = spec.get("plane")
             return state
         state.update(self._body_direction_state(spec, "", kind == "polar"))
+        first = int(_number(host, "Occurrences", 2))
+        second = int(_number(host, "Occurrences2", 1))
+        state["skip"] = [[i, j] for i, j in body_skip_ranks(
+            spec.get("skip") or (), state["sources"])
+            if i < first and j < second]
         if kind != "linear":
             return state
         state["mode"] = "spacing" if spec.get("spacing") else "extent"
@@ -459,7 +477,7 @@ class BodyPatternMixin:
                             if entry.rpartition("#")[0] in names]
         if kind == "mirror":
             refuse(("axis", "edge", "reversed", "mode", "dir2", "axis2",
-                    "edge2", "reversed2"))
+                    "edge2", "reversed2", "skip"))
             if "plane" in picks:
                 base, normal = self._global_plane(picks["plane"])
                 spec.update(base=base, normal=normal,
@@ -478,6 +496,10 @@ class BodyPatternMixin:
                 spec["spacing"] = picks["mode"] == "spacing"
             self._set_body_second(host, spec, picks, values, state, flag,
                                   previous)
+        if "skip" in picks:
+            spec["skip"] = body_skip_entries(
+                spec.get("skip") or [], spec.get("sources") or [],
+                parse_skip(picks["skip"]), kind == "linear")
         previous.append(("FreeSolidBodyPattern", None,
                          host.FreeSolidBodyPattern))
         host.FreeSolidBodyPattern = json.dumps(spec)

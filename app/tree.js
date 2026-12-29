@@ -22,7 +22,7 @@ import {
   extrudeEditInitial, extrudeEditProblem, extrudeEditValues, extrudeGroups,
   bodyChoiceGroups, bodyChoiceValues, extrudeMergeProblem,
   loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
-  sweepEditValues, sweptPick,
+  sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
   shellEditValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
@@ -2625,7 +2625,6 @@ export function installTree(ctx) {
   function editSweep(feature) {
     const swept = feature.swept;
     const tree = ctx.lastTree;
-    const problem = "Balayage : un profil puis une trajectoire (différents)";
     return editAtRank(feature, {
       icon: TREE_ICONS[feature.type_key] ?? "sweep",
       zone: {
@@ -2634,15 +2633,16 @@ export function installTree(ctx) {
                hint: "Cliquez l'esquisse du profil dans l'arbre",
                value: sweptPick(swept.profile) },
         changed: (v) => sweepEditValues(v, swept),
-        missing: problem,
+        missing: sweepProblem,
       },
       groups: [{ label: "Trajectoire", rows: [
         { type: "selection", key: "spine", accepts: ["sketch", "surface"],
           hint: "Puis la trajectoire : une esquisse ou une spline 3D",
           value: sweptPick(swept.spine) }] },
+               ...sweepOptionGroups(swept),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => withBodyChoices({}, v, feature, tree),
-      problem: () => problem,
+      problem: sweepProblem,
     });
   }
 
@@ -3254,7 +3254,8 @@ export function installTree(ctx) {
       onValues: (v) => arrow?.update(v),
       onClosed: () => arrow?.close(),
       groups: [...patternEditGroups(pattern, typeKey, dims,
-                                    { bodies: !!kind }),
+                                    { bodies: !!kind,
+                                      skips: tree?.can_skip !== false }),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => {
         const own = patternEditValues(v, pattern, typeKey);

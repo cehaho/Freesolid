@@ -847,13 +847,66 @@ export function sweptPick(entry) {
            label: entry.label ?? entry.name };
 }
 
-/** Balayage réédité : son profil et sa trajectoire, seulement ce qui
- *  change ; null s'il en manque un, ou si c'est le même. */
-export function sweepEditValues(v, swept) {
+/** Options d'un balayage : l'orientation du profil le long de la
+ *  trajectoire, sa courbe guide, ses coins vifs. `swept` : ceux de l'arbre,
+ *  à la réédition ; un réglage que la création n'offre pas (balayage
+ *  d'avant, fichier fait ailleurs) y a sa ligne, pour rester tel quel. */
+export function sweepOptionGroups(swept = null) {
+  const orientation = swept ? swept.orientation ?? "file" : "follow";
+  const corner = swept?.corner ?? "miter";
+  return [{ label: "Orientation du profil", rows: [
+    { type: "select", key: "orientation", value: orientation,
+      options: [["follow", "Suivre la trajectoire"],
+                ["fixed", "Garder la normale constante"],
+                ["curvature", "Suivre la courbure (hélice)"],
+                ["guide", "Suivre une courbe guide"],
+                ...(orientation === "file"
+                  ? [["file", "Celle du fichier"]] : [])] },
+    { type: "selection", key: "guide", accepts: ["sketch", "surface"],
+      hint: "Cliquez la courbe guide : une esquisse ou une courbe 3D",
+      value: sweptPick(swept?.guide),
+      showIf: (v) => v.orientation === "guide" },
+    { type: "note", readonly: true,
+      text: "La courbe guide fait tourner le profil sans changer sa " +
+            "taille. Elle doit dépasser la trajectoire aux deux bouts.",
+      showIf: (v) => v.orientation === "guide" },
+  ] }, { label: "Coins vifs", rows: [
+    { type: "select", key: "corner", value: corner,
+      options: [["miter", "En onglet"], ["round", "Arrondis"],
+                ...(corner === "none" ? [["none", "Sans traitement"]] : [])] },
+  ] }];
+}
+
+/** Ce qui manque à un balayage, ou null. */
+export function sweepProblem(v) {
   const profile = v.profile?.name;
   const spine = v.spine?.name;
-  if (!profile || !spine || profile === spine) return null;
+  if (!profile || !spine || profile === spine) {
+    return "Balayage : un profil puis une trajectoire (différents)";
+  }
+  const guide = v.guide?.name;
+  if (v.orientation === "guide"
+      && (!guide || guide === profile || guide === spine)) {
+    return "Balayage : une courbe guide, autre que le profil et la trajectoire";
+  }
+  return null;
+}
+
+/** Balayage réédité : son profil, sa trajectoire et ses options, seulement
+ *  ce qui change ; null s'il en manque un, ou si c'est le même. */
+export function sweepEditValues(v, swept) {
+  if (sweepProblem(v)) return null;
+  const profile = v.profile.name;
+  const spine = v.spine.name;
   const out = {};
+  for (const key of ["orientation", "corner"]) {
+    if (v[key] && v[key] !== "file" && v[key] !== swept?.[key]) {
+      out[key] = v[key];
+    }
+  }
+  if (v.orientation === "guide" && v.guide.name !== swept?.guide?.name) {
+    out.guide = v.guide.name;
+  }
   if (profile !== swept?.profile?.name) out.profile = profile;
   if (spine !== swept?.spine?.name) out.spine = spine;
   return out;
@@ -1534,19 +1587,22 @@ export const VOLUMES = [
       { label: "Options",
         rows: [{ type: "check", key: "subtractive",
                  label: "Enlever de la matière", value: false }] },
+      ...sweepOptionGroups(),
       ...mergeGroups(ctx?.lastTree?.bodies, { when: added }),
       ...cutGroups(ctx?.lastTree?.bodies, { when: (v) => !added(v) }),
     ],
     build: (v, ctx) => {
-      if (!v.profile || !v.spine) return null;
-      if (v.profile.name === v.spine.name) return null;
+      if (sweepProblem(v)) return null;
       return { op: "add_sweep", params: {
         profile: v.profile.name,
         spine: v.spine.name,
+        orientation: v.orientation,
+        corner: v.corner,
+        ...(v.orientation === "guide" ? { guide: v.guide.name } : {}),
         subtractive: !!v.subtractive,
         ...addedMergeParams(v, ctx) } };
     },
-    invalid: "Balayage : un profil puis une trajectoire (différents)",
+    invalid: (v) => sweepProblem(v) ?? "Valeurs invalides",
     refresh: "part",
   },
   withSketchProfile({
