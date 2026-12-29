@@ -26,6 +26,12 @@ OPS = (
                                        # optional: type (fixe|pivot|
                                        # cylindrique|glissiere|rotule|
                                        # distance), sub1, sub2, distance
+    Op("joint_params", Req(("joint", str))),   # lecture, pour la rééditer
+    Op("edit_joint", Req(("joint", str), ("component1", str),
+                         ("component2", str), ("type", str),
+                         optional={"angle": float, "flip": bool}), undo=True),
+                                       # optional : ceux d'add_joint ; une
+                                       # limite absente est levée
     Op("solve_assembly", undo=True),
     Op("spike_assembly"),              # rapport : joints Assembly headless ?
     Op("check_interference"),          # assemblage : volumes communs par paires
