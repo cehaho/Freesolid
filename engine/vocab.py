@@ -249,6 +249,7 @@ PARAM_KEYS: dict[str, dict[str, str]] = {
         "HoleCutCountersinkAngle": "cutAngle",
         # Type et condition de fin : les mots du formulaire.
         "HoleCutType": "cut", "DepthType": "cond",
+        "ThreadDepth": "threadDepth",
     },
     "linear_pattern": {
         "Length": "length", "Occurrences": "count",

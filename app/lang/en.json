@@ -1629,5 +1629,17 @@
  "Arête de la pièce": "Edge of the part",
  "Deux directions": "Two directions",
  "Cliquez une arête droite pour l'axe": "Click a straight edge for the axis",
- "Les deux angles dépassent un tour": "The two angles exceed one turn"
+ "Les deux angles dépassent un tour": "The two angles exceed one turn",
+ "Spécification": "Specification",
+ "Diamètre libre": "Free diameter",
+ "Jeu de passage": "Clearance hole",
+ "Trou taraudé": "Tapped hole",
+ "Ajustement": "Fit",
+ "Étroit": "Close",
+ "Normal": "Normal",
+ "Large": "Loose",
+ "Cotes de tête personnalisées": "Custom head sizes",
+ "Prof. filetage": "Thread depth",
+ "Profondeur du filetage": "Thread depth",
+ "Le filetage dépasse la profondeur du trou": "The thread is deeper than the hole"
 }

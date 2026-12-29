@@ -65,13 +65,29 @@ def _rejouer_helice(kernel, feat, sketch, cote):
 
 def _rejouer_percage(kernel, feat, sketch, cote):
     # add_hole consomme _latest_sketch — le profil a été cloné juste avant.
+    # ``hole`` : sa tête et sa norme (taille, taraudage, ajustement).
+    hole = feat.get("hole") or {}
+    head = {}
+    if hole.get("cut", "none") != "none":
+        head["cut"] = hole["cut"]
+        if hole.get("headCustom"):
+            head["cut_diameter"] = cote("HoleCutDiameter")
+            if hole["cut"] == "lamage":
+                head["cut_depth"] = cote("HoleCutDepth")
+            else:
+                head["cut_angle"] = cote("HoleCutCountersinkAngle")
+    if hole.get("size"):
+        head.update(size=hole["size"], tapped=hole["std"] == "taraude",
+                    fit=hole["fit"])
+        if hole.get("threadDepth"):
+            head["thread_depth"] = cote("ThreadDepth")
     diameter = cote("Diameter")
     if feat["through"]:
-        kernel.add_hole(diameter=diameter, through=True, bodies=[])
+        kernel.add_hole(diameter=diameter, through=True, bodies=[], **head)
     else:
         kernel.add_hole(
             diameter=diameter,
-            depth=cote("Depth"), bodies=[])
+            depth=cote("Depth"), bodies=[], **head)
 
 
 OPS = (
@@ -160,13 +176,19 @@ OPS = (
        replay=_rejouer_helice),        # optional: sketch
     Op("add_hole", Req(("diameter", float), optional={"face": int, "points": list,
                                                      "bodies": list,
-                                                     "dims": list}),
+                                                     "dims": list,
+                                                     "size": str,
+                                                     "tapped": bool,
+                                                     "thread_depth": float}),
        undo=True, preview=True, creates="PartDesign::Hole",
        replay=_rejouer_percage),
                                        # optional: depth | through, cut
                                        # (none|lamage|fraisage), cut_diameter,
                                        # cut_depth, cut_angle ; face + points :
                                        # les centres cliqués sur la face ;
+                                       # size (« M6 »), tapped, fit
+                                       # (etroit|normal|large) et
+                                       # thread_depth : perçage normalisé ;
                                        # dims : un booléen par centre, vrai
                                        # = coté depuis l'origine
     # Nervure : esquisse ouverte (sinon la dernière libre), épaisseur ;

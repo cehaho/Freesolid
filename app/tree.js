@@ -17,7 +17,7 @@ import {
   draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
   holePositionValues, holePositions, holePositionsPick,
-  holePositionsRow, textEditValues, textRows,
+  holePositionsRow, holeProblem, textEditValues, textRows,
   revolutionGroups, revolutionEditValues, revolutionProblem,
   extrudeEditInitial, extrudeEditProblem, extrudeEditValues, extrudeGroups,
   bodyChoiceGroups, bodyChoiceValues, extrudeMergeProblem,
@@ -154,6 +154,7 @@ export const PARAM_LABELS = {
   depth: ["Profondeur", "mm"],
   cutDiameter: ["Ø lamage/fraisage", "mm"],
   cutDepth: ["Profondeur du lamage", "mm"],
+  threadDepth: ["Profondeur du filetage", "mm"],
 };
 
 /** Une clé que deux genres partagent sous deux noms : la longueur d'une
@@ -2780,7 +2781,7 @@ export function installTree(ctx) {
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => withBodyChoices(holeEditValues(v, feature), v, feature,
                                      tree),
-      problem: () => "Valeurs du perçage invalides",
+      problem: holeProblem,
       onValues: (v) => depth?.update(sameWay(v) ? v : {}),
       onClosed: () => depth?.close(),
     });
