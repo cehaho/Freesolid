@@ -58,9 +58,16 @@ export function isHideableTarget(feature, { surface = false } = {}) {
     || (feature.type_key === "datum_plane" && !feature.body);
 }
 
+/** Contrainte d'assemblage que son panneau rouvre (`mate`, donné par le
+ *  moteur) ; la fixation d'une pièce n'en est pas une. */
+export function isMateTarget(feature) {
+  return !!feature?.mate;
+}
+
 /** « Modifier » quand le double-clic rouvre quelque chose (editkind.js).
  *  `surface` : la ligne est une surface de l'arbre. */
 export function canModifyMenuTarget(feature, { surface = false } = {}) {
+  if (isMateTarget(feature)) return true;
   if (!feature?.type_key || isBodyMenuTarget(feature)
       || typeof feature.grounded === "boolean") return false;
   return (surface ? surfaceEditor(feature) : featureEditor(feature)) !== null;
@@ -122,7 +129,9 @@ export function installContextMenu(ctx) {
   const onSurfaceRow = (feature) => isSurfaceRow(ctx.lastTree, feature.name);
 
   function modifyMenuTarget(feature) {
-    if (feature.type_key === "sketch") {
+    if (isMateTarget(feature)) {
+      ctx.editJoint(feature);
+    } else if (feature.type_key === "sketch") {
       onSketchRowDblClick(feature);
     } else if (onSurfaceRow(feature)) {
       editSurface(feature);

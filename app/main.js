@@ -1976,6 +1976,7 @@ selectComponentImpl = assemblyApi.selectComponent;
 clearAssemblyViewImpl = assemblyApi.clearAssemblyView;
 const { tickExplode } = assemblyApi;
 ctx.tickExplode = tickExplode;
+ctx.editJoint = assemblyApi.editJoint;
 
 // ---------- actions ----------
 

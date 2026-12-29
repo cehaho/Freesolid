@@ -292,6 +292,7 @@ def _etapes():
         assemblage.p175_assemblage_rouvert,
         assemblage.p176_liens_repares,
         assemblage.p177_piece_fixee,
+        assemblage.p178_modifier_contrainte,
         fonctions.p190_occurrences_sautees,
         fonctions.p191_options_du_balayage,
         assemblage.p152_piece_reenregistree_relue,
