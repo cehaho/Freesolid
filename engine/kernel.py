@@ -332,6 +332,7 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
         self._doc = None
         self._body = None
         self._assembly = False  # le document courant est un assemblage
+        self._provisional = None  # son fichier, tant qu'il n'est pas enregistré
         # Modifié depuis le dernier « nouveau / ouvrir / enregistrer » :
         # le client demande confirmation avant de l'abandonner.
         self._modified = False
@@ -922,12 +923,20 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
                 self._app().closeDocument(self._doc.Name)
             except Exception:
                 pass
+        self._drop_provisional()
         self._doc = self._body = None
         self._assembly = False
         self._scripts_authorized = False
         self._sketch_session = None
         self._drag_from = None
         self._plugins.reset_state()
+
+    def _drop_provisional(self):
+        """Efface le fichier provisoire d'un assemblage (son dossier)."""
+        path, self._provisional = self._provisional, None
+        if path:
+            import shutil
+            shutil.rmtree(os.path.dirname(path), ignore_errors=True)
 
     def _setup_doc(self, doc):
         """Active l'undo et borne la pile (mémoire en longue session).
@@ -960,7 +969,9 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
         le fichier .FCStd où il s'enregistre (``path``, None pour un
         document neuf ou importé) : Ctrl+S y écrit sans redemander."""
         path = getattr(self._doc, "FileName", "") if self._doc else ""
-        if not str(path or "").lower().endswith(".fcstd"):
+        # L'enregistrement provisoire d'un assemblage n'est pas le choix de
+        # l'utilisateur : Ctrl+S demande encore où écrire.
+        if not str(path or "").lower().endswith(".fcstd") or self._provisional:
             path = None
         return {"open": self._doc is not None, "modified": self._modified,
                 "path": path}

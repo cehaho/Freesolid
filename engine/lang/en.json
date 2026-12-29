@@ -104,6 +104,7 @@
  "clés en double pour la même cote : {}, {}": "duplicate keys for the same dimension: {}, {}",
  "colinéaire : deux lignes": "collinear: two lines",
  "composant inconnu : {}": "unknown component: {}",
+ "contrainte refusée : elle déplacerait une pièce fixée": "constraint rejected: it would move a fixed part",
  "concentrique : deux cercles ou arcs": "concentric: two circles or arcs",
  "contrainte inconnue « {} » — attendu : {}": "unknown constraint \"{}\" — expected: {}",
  "corps inconnu : {}": "unknown body: {}",

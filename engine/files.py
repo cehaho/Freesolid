@@ -163,7 +163,11 @@ class FilesMixin:
                 # dans le mode qui va avec.
                 self._doc, self._body = doc, None
                 self._assembly = True
-                return self.assembly_tree()
+                relinked, missing = self._repair_links(doc, path)
+                tree = self.assembly_tree()
+                tree["relinked"] = relinked
+                tree["missing"] = missing
+                return tree
             return self._import_part_workbench(doc, path)
         self._doc, self._body = doc, bodies[0]
         if self._bar_line() is not None:
@@ -333,5 +337,20 @@ class FilesMixin:
         if not path.endswith(".FCStd"):
             path += ".FCStd"
         path = self._user_path(path, (".FCStd",), must_exist=False)
-        doc.saveAs(path)
+        if self._assembly:
+            # Les liens partent du dossier où l'assemblage s'enregistre :
+            # refaits avant d'écrire, pour n'écrire (et ne garder en
+            # sauvegarde) qu'une fois.
+            before = doc.FileName
+            doc.FileName = path
+            self._relink(doc)
+            try:
+                doc.saveAs(path)
+            except Exception:
+                doc.FileName = before
+                self._relink(doc)
+                raise
+            self._drop_provisional()
+        else:
+            doc.saveAs(path)
         return {"path": path}
