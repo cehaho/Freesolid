@@ -183,6 +183,9 @@ describe("l'organisation transposée", () => {
       ["btn-linpattern", "btn-polpattern", "btn-mirror",
         "btn-sketch-pattern", "btn-table-pattern",
         "btn-repeat-variable"]);
+    assert.deepEqual(sequence(groupe("features", "Corps")),
+      ["btn-move-bodies", "btn-scale-bodies", "btn-split-bodies",
+        "btn-insert-part"]);
   });
 
   it("met en avant les commandes de tête (taille large)", () => {
@@ -278,7 +281,8 @@ describe("installCoreRibbons", () => {
     const labels = features.children.map(
       (g) => g.children.find((c) => c.className === "ribbon-group-label"));
     assert.deepEqual(labels.map((l) => l.textContent),
-      ["Préparation", "Modélisation", "Habillage", "Transformations"]);
+      ["Préparation", "Modélisation", "Habillage", "Transformations",
+       "Corps"]);
 
     const pad = doc.getElementById("btn-pad");
     assert.equal(pad.title, "Extrusion");

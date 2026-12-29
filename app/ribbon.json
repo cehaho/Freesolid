@@ -53,6 +53,15 @@
             {"id": "btn-table-pattern", "titre": "Répétition pilotée par table — une copie des fonctions par ligne de décalages X, Y, Z", "icon": "table_pattern", "libelle": "Rép. par table"},
             {"id": "btn-repeat-variable", "titre": "Réseau variable — rejoue un groupe avec des cotes différentes", "icon": "variable_pattern", "libelle": "Rés. variable"}
           ]
+        },
+        {
+          "libelle": "Corps",
+          "boutons": [
+            {"id": "btn-move-bodies", "titre": "Déplacer, tourner ou copier des corps entiers", "icon": "move_bodies", "libelle": "Déplacer/Copier"},
+            {"id": "btn-scale-bodies", "titre": "Échelle — agrandir ou réduire des corps, d'un facteur ou par axe", "icon": "scale_bodies", "libelle": "Échelle"},
+            {"id": "btn-split-bodies", "titre": "Fractionner — couper des corps en deux par un plan ou une surface, en gardant les deux côtés", "icon": "split_bodies", "libelle": "Fractionner"},
+            {"id": "btn-insert-part", "titre": "Insérer une pièce — les corps d'un autre fichier rejoignent celle-ci", "icon": "insert_part", "libelle": "Insérer une pièce"}
+          ]
         }
       ]
     },

@@ -169,10 +169,15 @@ def p192_echelle(self, mark, report, etat):
     host = _row(tree, "scale")["name"]
     center = _center(self, body.Name)
     twice = _near(body.Shape.Volume, 8000) and center == (10, 5, 2.5)
+    # Désactivée, elle ne donne plus son nom au corps.
+    self.set_suppressed([host])
+    named = (self.get_tree()["bodies"][0]["label"]
+             == self._doc.getObject(pad).Label)
+    self.set_suppressed([host], False)
     self.set_params(host, {"about": "origin"})
     origin = _center(self, body.Name) == (20, 10, 5)
     self.set_params(pad, {"length": 10})
-    report["p192_facteur"] = (twice and origin
+    report["p192_facteur"] = (twice and named and origin
                               and _near(body.Shape.Volume, 16000))
     self.set_params(host, {"fx": 1, "fy": 1, "fz": 3})
     box = body.Shape.BoundBox

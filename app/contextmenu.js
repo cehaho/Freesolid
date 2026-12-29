@@ -147,6 +147,15 @@ export function installContextMenu(ctx) {
       menuFeature = feature;
       return;
     }
+    if (feature.type_key === "body_op") {
+      // Travail sur des corps : pareil, mais il se désactive.
+      openOnly(event, ["ctx-modify", "ctx-rename", "ctx-suppress",
+        "ctx-rollback", "ctx-end", "ctx-delete"]);
+      document.getElementById("ctx-suppress").textContent =
+        t(feature.suppressed ? "Réactiver" : "Désactiver");
+      menuFeature = feature;
+      return;
+    }
     menuFeature = feature;
     for (const item of menuEl.children) {
       item.hidden = OWN_ITEMS.has(item.id);

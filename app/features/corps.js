@@ -1,0 +1,262 @@
+// Fonctions — corps entiers : déplacer, tourner ou copier, mettre à
+// l'échelle, fractionner, insérer une pièce.
+//
+// Création et réédition ont le même panneau. `state` : les réglages d'une
+// fonction de l'arbre (`op_state`), vide à la création. Les paramètres de
+// la création sont aussi ceux de `set_params`.
+
+import { num } from "../num.js";
+import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
+
+/** Ligne de l'arbre et panneau, par genre (`body_op`). */
+export const BODY_OP_ICONS = {
+  move: "move_bodies", scale: "scale_bodies", split: "split_bodies",
+  insert: "insert_part",
+};
+
+const AXES = [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]];
+
+/** La zone des corps ; un corps vide n'y entre pas. */
+export function bodyOpZoneRow(treeOf, bodies = []) {
+  return bodyZoneRow("bodies", {
+    value: bodyZoneValue(bodies),
+    allows: (pick) => (treeOf()?.bodies ?? []).some(
+      (body) => body.name === pick.name && body.has_solid === true),
+  });
+}
+
+function moveGroups(state) {
+  const rotate = (v) => v.mode === "rotate";
+  const slide = (v) => v.mode !== "rotate";
+  const onEdge = Number.isInteger(state.edge);
+  return [
+    { label: "Mouvement", rows: [
+      { type: "select", key: "mode", value: state.mode ?? "translate",
+        options: [["translate", "Translation"], ["rotate", "Rotation"]] },
+      ...[["dx", "ΔX"], ["dy", "ΔY"], ["dz", "ΔZ"]].map(([key, label]) => (
+        { type: "number", key, label, value: state[key] ?? 0, unit: "mm",
+          showIf: slide })),
+      { type: "select", key: "dirKind", value: onEdge ? "edge" : "axis",
+        options: [["axis", "Axe d'origine"], ["edge", "Arête"]],
+        showIf: rotate },
+      { type: "select", key: "axis", value: state.axis ?? "Z", options: AXES,
+        showIf: (v) => rotate(v) && v.dirKind !== "edge" },
+      { type: "select", key: "about", value: state.about ?? "centroid",
+        label: "Autour de",
+        options: [["centroid", "Centre de masse"], ["origin", "Origine"]],
+        showIf: (v) => rotate(v) && v.dirKind !== "edge" },
+      { type: "selection", key: "edge", accepts: ["edges"],
+        hint: "Cliquez une arête droite",
+        value: onEdge ? { kind: "edges", edges: [state.edge] } : null,
+        reveal: { key: "dirKind", value: "edge" },
+        showIf: (v) => rotate(v) && v.dirKind === "edge" },
+      { type: "number", key: "angle", label: "Angle",
+        value: state.angle ?? 90, unit: "°", showIf: rotate },
+    ] },
+    { label: "Copies", rows: [
+      { type: "check", key: "copy", label: "Copier (garder l'original)",
+        value: state.copies > 0 },
+      { type: "number", key: "copies", label: "Nombre de copies",
+        value: state.copies > 0 ? state.copies : 1, min: 1, step: 1,
+        showIf: (v) => !!v.copy },
+    ] },
+  ];
+}
+
+/** Déplacement → réglages du moteur, ou null. */
+export function moveParams(v) {
+  const copies = v.copy ? Number(v.copies) : 0;
+  if (!Number.isInteger(copies) || copies < 0 || (v.copy && copies < 1)) {
+    return null;
+  }
+  if (v.mode === "rotate") {
+    const angle = num(v.angle);
+    if (!angle) return null;
+    const spin = { mode: "rotate", angle, copies };
+    if (v.dirKind === "edge") {
+      const edge = v.edge?.edges?.[0];
+      return Number.isInteger(edge) ? { ...spin, edge } : null;
+    }
+    return { ...spin, axis: v.axis || "Z", about: v.about || "centroid" };
+  }
+  const [dx, dy, dz] = [v.dx, v.dy, v.dz].map((raw) => num(raw) || 0);
+  return dx || dy || dz ? { mode: "translate", dx, dy, dz, copies } : null;
+}
+
+function moveProblem(v) {
+  if (v.copy && !(Number.isInteger(Number(v.copies)) && v.copies >= 1)) {
+    return "Nombre de copies invalide";
+  }
+  if (v.mode !== "rotate") return "Indiquez un déplacement";
+  return v.dirKind === "edge" && !v.edge?.edges?.length
+    ? "Cliquez une arête droite" : "Indiquez un angle";
+}
+
+function scaleGroups(state) {
+  const uneven = state.fx != null;
+  return [{ label: "Échelle", rows: [
+    { type: "select", key: "about", value: state.about ?? "centroid",
+      label: "Autour de",
+      options: [["centroid", "Centre de masse"], ["origin", "Origine"]] },
+    { type: "check", key: "uniform", label: "Échelle uniforme",
+      value: !uneven },
+    { type: "number", key: "factor", label: "Facteur",
+      value: uneven ? 1 : state.factor ?? 2, min: 0.0001,
+      showIf: (v) => !!v.uniform },
+    ...[["fx", "Facteur X"], ["fy", "Facteur Y"], ["fz", "Facteur Z"]].map(
+      ([key, label]) => (
+        { type: "number", key, label, value: state[key] ?? 1, min: 0.0001,
+          showIf: (v) => !v.uniform })),
+  ] }];
+}
+
+/** Mise à l'échelle → réglages du moteur, ou null. */
+export function scaleParams(v) {
+  const about = v.about || "centroid";
+  if (v.uniform) {
+    const factor = num(v.factor);
+    return factor > 0 && factor !== 1 ? { factor, about } : null;
+  }
+  const [fx, fy, fz] = [v.fx, v.fy, v.fz].map(num);
+  if (![fx, fy, fz].every((f) => f > 0)
+      || (fx === 1 && fy === 1 && fz === 1)) return null;
+  return { fx, fy, fz, about };
+}
+
+function splitGroups(state, picked = null) {
+  const kind = state.datum ? "datum" : state.surface ? "surface" : null;
+  const tool = kind ? { kind, name: state[kind],
+                        label: state.tool_label ?? state[kind] } : picked;
+  return [{ label: "Outil de coupe", rows: [
+    { type: "select", key: "plane",
+      value: tool ? "pick" : state.plane ?? "YZ",
+      options: [["YZ", "Plan de droite"], ["XZ", "Plan de face"],
+                ["XY", "Plan de dessus"],
+                ["pick", "Plan de référence ou surface"]] },
+    { type: "selection", key: "tool", accepts: ["datum", "surface"],
+      value: tool, hint: "Cliquez un plan de référence ou une surface",
+      reveal: { key: "plane", value: "pick" },
+      showIf: (v) => v.plane === "pick" },
+  ] }];
+}
+
+/** Coupe → réglages du moteur, ou null. */
+export function splitParams(v) {
+  if (v.plane !== "pick") return { plane: v.plane || "YZ" };
+  const { kind, name } = v.tool ?? {};
+  return name && (kind === "datum" || kind === "surface")
+    ? { [kind]: name } : null;
+}
+
+export function insertGroups(state) {
+  return [{ label: "Position", rows: ["x", "y", "z"].map((axis) => (
+    { type: "number", key: axis, label: axis.toUpperCase(),
+      value: state[axis] ?? 0, unit: "mm" })) }];
+}
+
+/** Position d'une pièce insérée ; un champ vide vaut 0. */
+export function insertParams(v) {
+  const [x, y, z] = [v.x, v.y, v.z].map((raw) => num(raw) || 0);
+  return { x, y, z };
+}
+
+const KINDS = {
+  move: { groups: moveGroups, params: moveParams, problem: moveProblem },
+  scale: { groups: scaleGroups, params: scaleParams,
+           problem: () => "Le facteur doit être positif et différent de 1" },
+  split: { groups: splitGroups, params: splitParams,
+           problem: () => "Cliquez un plan de référence ou une surface" },
+  insert: { groups: insertGroups, params: insertParams,
+            problem: () => "Valeurs invalides" },
+};
+
+/** Ce qui manque, dit dans le panneau. */
+export const bodyOpProblem = (kind, v) => KINDS[kind].problem(v);
+
+export const BODIES_MISSING = "Choisissez au moins un corps";
+
+/** Groupes de la réédition, hors zone des corps. */
+export function bodyOpEditGroups(kind, state) {
+  const groups = KINDS[kind].groups(state);
+  if (kind !== "insert") return groups;
+  return [...groups, { label: "Fichier", rows: [
+    { type: "note", readonly: true, text: state.file ?? "" },
+    { type: "check", key: "reload", label: "Relire le fichier",
+      value: false }] }];
+}
+
+/** Ce qui change : les réglages, seulement s'ils diffèrent ; null si la
+ *  saisie est incomplète. Un réglage remplacé part avec ses voisins : le
+ *  moteur sait ainsi quel mode est voulu. */
+export function bodyOpEditValues(kind, v, state) {
+  const params = KINDS[kind].params(v);
+  if (!params) return null;
+  if (kind === "move" && params.edge === undefined
+      && Number.isInteger(state.edge) && params.mode === "rotate") {
+    return params;   // de l'arête à un axe
+  }
+  const same = (a, b) => (typeof a === "number" && typeof b === "number"
+    ? Math.abs(a - b) < 1e-9 : a === b);
+  const unchanged = Object.keys(params).every((k) => same(params[k], state[k]))
+    && !(kind === "scale" && params.factor !== undefined && state.fx != null);
+  return { ...(unchanged ? {} : params), ...(v.reload ? { reload: true } : {}) };
+}
+
+/** Les corps re-choisis : `{}` si ce sont les mêmes, null si vide. */
+export function bodyOpBodiesValues(v, state) {
+  const names = zoneNames(v.bodies);
+  if (!names.length) return null;
+  const known = new Set(state.bodies ?? []);
+  return names.length === known.size && names.every((n) => known.has(n))
+    ? {} : { bodies: names };
+}
+
+/** La zone d'une réédition : ses corps, sous leur nom du dossier. */
+export function bodyOpEditZone(treeOf, state) {
+  const bodies = treeOf()?.bodies ?? [];
+  return bodyOpZoneRow(treeOf, (state.bodies ?? []).map((name) => ({
+    name, label: bodies.find((body) => body.name === name)?.label ?? name })));
+}
+
+const hasBody = (ctx) => (ctx.lastTree?.bodies ?? []).some(
+  (body) => body.has_solid === true);
+
+function entry(kind, { button, op, title, label, note }) {
+  return {
+    button, op, title, note,
+    icon: BODY_OP_ICONS[kind],
+    guard: (ctx) => (hasBody(ctx) ? null
+      : "La pièce n'a pas encore de corps"),
+    groups: (ctx) => [
+      { label, rows: [bodyOpZoneRow(() => ctx.lastTree,
+        (ctx.lastTree?.bodies ?? []).filter((b) => b.active && b.has_solid))] },
+      ...KINDS[kind].groups({}, kind === "split"
+        ? ctx.selection?.(["datum", "surface"]) : null),
+    ],
+    build: (v) => {
+      const bodies = zoneNames(v.bodies);
+      const params = KINDS[kind].params(v);
+      return bodies.length && params
+        ? { op, params: { bodies, ...params } } : null;
+    },
+    invalid: (v) => (zoneNames(v.bodies).length
+      ? bodyOpProblem(kind, v) : BODIES_MISSING),
+    refresh: "part",
+  };
+}
+
+export const CORPS = [
+  entry("move", {
+    button: "btn-move-bodies", op: "add_move_bodies",
+    title: "Déplacer/Copier des corps", label: "Corps à déplacer",
+  }),
+  entry("scale", {
+    button: "btn-scale-bodies", op: "add_scale_bodies",
+    title: "Échelle", label: "Corps à mettre à l'échelle",
+  }),
+  entry("split", {
+    button: "btn-split-bodies", op: "add_split_bodies",
+    title: "Fractionner", label: "Corps à fractionner",
+    note: "Les deux côtés restent, chacun dans son corps.",
+  }),
+];

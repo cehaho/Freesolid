@@ -1210,8 +1210,13 @@ class TreeMixin:
         """La fonction où lire le nom du dossier de ``body`` : sa pointe, ou
         ``tip``. None s'il est nommé à la main ou vide."""
         tip = tip if tip is not None else getattr(body, "Tip", None)
-        while getattr(tip, "FreeSolidRemoveof", ""):
-            tip = tip.BaseFeature  # ôter un solide ne change pas les autres
+        # Ôter un solide ne change pas les autres ; l'étape désactivée d'un
+        # travail sur des corps ne change rien.
+        while getattr(tip, "FreeSolidRemoveof", "") or (
+                getattr(tip, "FreeSolidBodyOpOf", "")
+                and getattr(tip, "Suppressed", False)
+                and tip.BaseFeature is not None):
+            tip = tip.BaseFeature
         return None if getattr(body, _NAMED_PROP, False) else tip
 
     def _title_owner(self, body):

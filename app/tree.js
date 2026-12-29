@@ -33,6 +33,8 @@ import {
   patternFeaturesValues, patternSourcesPick, tableOffsetsGroup,
   tableOffsetsValues, patternSourcesValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
+  BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
+  bodyOpEditValues, bodyOpEditZone, bodyOpProblem,
   COMBINE_TYPES, combineEditOptions, combineEditValues,
   cutOptionValues, extendPick, extendTargetValues, filletEdgesPick,
   filletEdgesValues, flattenEditValues, freeformEditValues,
@@ -1569,6 +1571,37 @@ export function installTree(ctx) {
     treeEl.appendChild(row);
   }
 
+  /** Ligne d'un travail sur des corps (déplacer, échelle, fractionner,
+   *  pièce insérée) : comme un réseau de corps, et elle se désactive. */
+  function appendBodyOpRow(feature, rolledBack) {
+    const row = document.createElement("li");
+    row.className = "feat";
+    row.dataset.feat = feature.name;
+    row.dataset.line = feature.name;
+    if (rolledBack) row.classList.add("rolled-back");
+    if (feature.suppressed) row.classList.add("suppressed");
+    if (feature.error) row.classList.add("error");
+    if (ctx.selectedFeatureName === feature.name) row.classList.add("sel");
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    row.appendChild(arrow);
+    row.appendChild(treeIcon(BODY_OP_ICONS[feature.body_op] ?? "body"));
+    row.appendChild(document.createTextNode(feature.label));
+    row.title = `${feature.kind} — `
+      + t("double-clic : modifier · clic droit : modifier, barre de retour, renommer, supprimer");
+    if (feature.copies?.length) {
+      row.title += "\n" + t("Corps créés : {b}",
+                             { b: feature.copies.join(", ") });
+    }
+    row.addEventListener("dblclick", () => editFeature(feature));
+    row.addEventListener("contextmenu", (event) => ctx.openMenu(event, feature));
+    row.addEventListener("click", (event) => {
+      if (consumeTreeRenameClick(event, row, feature)) return;
+      ctx.selectedFeatureName = feature.name;
+    });
+    treeEl.appendChild(row);
+  }
+
   /** Ligne d'une suppression de corps : double-clic pour la rouvrir. La
    *  barre se pose dessous, ses corps reviennent quand on la recule ;
    *  elle ne se réordonne pas. */
@@ -1644,6 +1677,8 @@ export function installTree(ctx) {
         appendBodyPatternRow(row.item, rolledBack);
       } else if (row.item.type_key === "remove_bodies") {
         appendRemoveBodiesRow(row.item, rolledBack);
+      } else if (row.item.type_key === "body_op") {
+        appendBodyOpRow(row.item, rolledBack);
       } else {
         appendFeatureHistoryRow(row.item, rolledBack, !!folder,
           { lifted: !!row.parent });
@@ -2994,6 +3029,25 @@ export function installTree(ctx) {
     });
   }
 
+  /** Travail sur des corps : le panneau de la création, au rang. Une
+   *  pièce insérée ne prend aucun corps : ni zone, ni vue au rang. */
+  function editBodyOp(feature) {
+    const { body_op: kind, op_state: state } = feature;
+    return editAtRank(feature, {
+      icon: BODY_OP_ICONS[kind],
+      ...(kind === "insert" ? {} : { zone: {
+        label: "Corps",
+        row: bodyOpEditZone(() => ctx.lastTree, state),
+        changed: (v) => bodyOpBodiesValues(v, state),
+        missing: (v) => (bodyOpBodiesValues(v, state) === null
+          ? BODIES_MISSING : bodyOpProblem(kind, v)),
+      } }),
+      groups: bodyOpEditGroups(kind, state),
+      values: (v) => bodyOpEditValues(kind, v, state),
+      problem: (v) => bodyOpProblem(kind, v),
+    });
+  }
+
   /** Plan d'une esquisse (menu « Changer de plan… ») : un plan d'origine,
    *  un plan de référence ou une face de la pièce à son rang, avec
    *  l'aperçu des fonctions qui la prennent. */
@@ -3357,6 +3411,7 @@ export function installTree(ctx) {
     draft: (feature) => editDraft(feature),
     hole: (feature) => editHole(feature),
     remove_bodies: (feature) => editRemoveBodies(feature),
+    body_op: (feature) => editBodyOp(feature),
     pattern: (feature) => editPattern(feature),
     params: editParams,
   };
