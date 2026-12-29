@@ -433,6 +433,14 @@ def _profile_name(kernel, obj):
         # Son rejeu ne creuserait que le corps de la répétition.
         raise KernelError("capture refusée : {} creuse d'autres corps"
                           .format(obj.Label))
+    start = str(getattr(obj, "StartType", "Profile plane"))
+    if (obj.TypeId in ("PartDesign::Pad", "PartDesign::Pocket")
+            and (start != "Profile plane"
+                 or kernel._arrival_of(obj) is not None)):
+        # Son rejeu partirait de l'esquisse, ou s'arrêterait à sa longueur.
+        raise KernelError("capture refusée : {} part d'ailleurs que de son "
+                          "esquisse, ou s'arrête à un sommet ou à un corps"
+                          .format(obj.Label))
     if kernel._profile_copy_of(obj) is not None:
         sketch, _ = kernel._profile_of(obj)
         return getattr(sketch, "Name", None)
@@ -453,6 +461,8 @@ def _capture_feature(kernel, obj):
         through = str(getattr(obj, "Type", "")) == "ThroughAll"
     elif obj.TypeId == "PartDesign::Hole":
         through = str(getattr(obj, "DepthType", "")) == "ThroughAll"
+        # Un diamètre donné par une norme n'est pas une cote rééditable.
+        params.setdefault("Diameter", kernel._prop_float(obj, "Diameter"))
     edges, faces = _base_indices(obj)
     feat = {
         "name": obj.Name,
@@ -466,6 +476,8 @@ def _capture_feature(kernel, obj):
         "edges": edges,
         "faces": faces,
     }
+    if obj.TypeId == "PartDesign::Hole":
+        feat["hole"] = kernel._hole_state(obj)
     if obj.TypeId == "PartDesign::Chamfer":
         feat["chamfer_type"] = kernel._chamfer_kind(obj)
         feat["flip"] = bool(getattr(obj, "FlipDirection", False))

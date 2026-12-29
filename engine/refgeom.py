@@ -209,6 +209,8 @@ class RefGeomMixin:
         kind = _REFERENCE_KIND.get(obj.TypeId)
         if kind is None:
             return None
+        if kind == "plane" and self._plane_mode(obj):
+            return self._plane_spec(obj, self._plane_mode(obj))
         mode = str(getattr(obj, "MapMode", ""))
         spec = {"kind": kind}
         if kind == "plane":
@@ -270,6 +272,15 @@ class RefGeomMixin:
         ou des coordonnées (``point``) — et le décalage et l'angle d'un
         plan. Ce qui n'est pas donné reste. Tout ou rien."""
         from engine.kernel import KernelError, parse_user_number
+        if obj.TypeId == "PartDesign::Plane":
+            if values.get("mode", self._plane_mode(obj)) not in ("", "offset"):
+                # Trois points, arête et angle, courbe… : refplanes.py.
+                return self._set_plane_params(obj, values)
+            if values.pop("mode", None) and self._plane_mode(obj):
+                if not {"face", "base"} & set(values):
+                    raise KernelError("choisissez la face ou le plan "
+                                      "d'origine qui porte ce plan")
+                self._clear_plane_mode(obj)
         allowed = REFERENCE_KEYS[obj.TypeId]
         for key in values:
             if key not in allowed:

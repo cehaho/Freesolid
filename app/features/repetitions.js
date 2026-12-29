@@ -1,6 +1,7 @@
 // Fonctions — répétitions linéaire et circulaire, symétrie.
 
 import { num } from "../num.js";
+import { occurrenceItem } from "../occurrences.js";
 import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
 import { withSketchProfile } from "./volumes.js";
 
@@ -86,6 +87,39 @@ export function patternScopeParams(v, ctx) {
       ? zoneNames(v.scopeBodies).filter((name) => names.includes(name)) : [];
   return { scope: chosen };
 }
+
+/** Occurrences à sauter : une zone remplie par les points de l'aperçu
+ *  (`occurrences.js`). `skip` : les rangs déjà sautés. */
+export function skipGroup({ skip = [], two = false, showIf = null } = {}) {
+  return {
+    label: "Occurrences à sauter",
+    ...(showIf ? { showIf } : {}),
+    rows: [{ type: "selection", key: "skipped", accepts: ["occurrence"],
+             multiple: true, optional: true,
+             countText: "{n} occurrences sautées",
+             value: skip.length ? { kind: "occurrence", items: skip.map(
+               (at) => occurrenceItem(at, two)) } : null,
+             hint: "Cliquez leurs points dans la vue" }],
+  };
+}
+
+/** Sauter des occurrences d'une fonction demande FreeCAD 26.3
+ *  (`can_skip` de l'arbre) ; celles d'un corps, non. */
+const canSkip = (v, tree) => repeatsBodies(v) || tree?.can_skip !== false;
+
+/** Les rangs de la zone, triés : `[[i, j]…]`. */
+export function skippedRanks(v) {
+  return (v.skipped?.items ?? []).map((item) => [...item.at])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
+function skipParams(v, ctx) {
+  const skip = canSkip(v, ctx?.lastTree) ? skippedRanks(v) : [];
+  return skip.length ? { skip } : {};
+}
+
+const newSkipGroup = (ctx) => skipGroup({
+  showIf: (v) => canSkip(v, ctx?.lastTree) });
 
 /** Groupes d'une répétition : quoi répéter, puis `own` (direction, plan). */
 function patternGroups(ctx, own) {
@@ -287,6 +321,7 @@ export const REPETITIONS = [
             value: 2, min: 2, step: 1, showIf: (v) => v.dir2 },
         ],
       },
+      newSkipGroup(ctx),
     ]),
     build: (v, ctx) => {
       const length = num(v.length);
@@ -295,7 +330,8 @@ export const REPETITIONS = [
       return length && count >= 2 && second
         ? patternBuild(v, ctx, "add_linear_pattern", "linear",
           { ...patternDirectionParams(v), length, count,
-            spacing: v.mode === "spacing", ...second })
+            spacing: v.mode === "spacing", ...second,
+            ...skipParams(v, ctx) })
         : null;
     },
     invalid: patternInvalid,
@@ -342,13 +378,15 @@ export const REPETITIONS = [
             value: 4, min: 2, step: 1 },
         ],
       },
+      newSkipGroup(ctx),
     ]),
     build: (v, ctx) => {
       const angle = num(v.angle);
       const count = parseInt(v.count, 10);
       return angle && count >= 2
         ? patternBuild(v, ctx, "add_polar_pattern", "polar",
-          { ...patternDirectionParams(v), count, angle })
+          { ...patternDirectionParams(v), count, angle,
+            ...skipParams(v, ctx) })
         : null;
     },
     invalid: patternInvalid,
@@ -474,9 +512,11 @@ function directionEditRows(pattern, { circular = false } = {}) {
 
 /** Groupes d'une répétition rééditée, autour de ses cotes (`dims`, les
  *  rangées de get_params) : direction et sens, plan d'une symétrie ;
- *  pas ou longueur totale et deuxième direction d'un réseau linéaire. */
+ *  pas ou longueur totale et deuxième direction d'un réseau linéaire ;
+ *  occurrences sautées (`skips` : FreeCAD sait le faire, ou ce sont des
+ *  corps). */
 export function patternEditGroups(pattern, typeKey, dims = [],
-                                  { bodies = false } = {}) {
+                                  { bodies = false, skips = true } = {}) {
   if (typeKey === "mirror") {
     // Une face qui n'est plus sur la pièce : « Face ou plan de
     // référence », zone vide. Un corps se symétrise par rapport à un plan
@@ -515,6 +555,9 @@ export function patternEditGroups(pattern, typeKey, dims = [],
         showIf: (v) => v.dir2 },
     ] });
   }
+  if (bodies || skips) {
+    groups.push(skipGroup({ skip: pattern?.skip, two: !!pattern?.dir2 }));
+  }
   return groups;
 }
 
@@ -546,6 +589,8 @@ export function patternEditValues(v, pattern, typeKey) {
     values.axis = v.axis;
   }
   if (!!v.reversed !== !!pattern?.reversed) values.reversed = !!v.reversed;
+  const skip = skippedRanks(v);
+  if (String(skip) !== String(pattern?.skip ?? [])) values.skip = skip;
   if (typeKey !== "linear_pattern") return values;
   if (v.mode && v.mode !== (pattern?.mode ?? "extent")) {
     // La distance change de sens avec le mode : elle part avec lui,

@@ -160,8 +160,8 @@ class TreeMixin:
                 # Lissage, balayage : toutes leurs esquisses (sections,
                 # trajectoire) se rangent sous eux, comme dans les
                 # modeleurs courants — pas seulement le premier profil.
-                links = swept.get("profiles") or [swept.get("profile"),
-                                                  swept.get("spine")]
+                links = swept.get("profiles") or [
+                    swept.get(key) for key in ("profile", "spine", "guide")]
                 for link in links:
                     if link and not link.get("curve"):
                         consumed.setdefault(link["name"], obj.Name)
@@ -933,17 +933,18 @@ class TreeMixin:
         if was_active:
             self._body = self._body_of_newest()
 
-    @staticmethod
-    def _relink_chain(body, removed, base):
+    def _relink_chain(self, body, removed, base):
         """Rebranche sur ``base`` les fonctions qui partaient d'un objet
         supprimé. ``doc.removeObject`` leur laisse une base vide : une
-        fonction retirée au milieu de la chaîne emportait tout l'amont."""
+        fonction retirée au milieu de la chaîne emportait tout l'amont.
+        Un habillage y retrouve ses arêtes et ses faces."""
         for other in getattr(body, "Group", None) or ():
             if other in removed or not other.isDerivedFrom(
                     "PartDesign::Feature"):
                 continue
             if getattr(other, "BaseFeature", None) in removed:
                 other.BaseFeature = base
+                self._rebase_picks(other, base)
 
     def _body_has_solid(self, body):
         """Vrai si le corps porte un solide OCCT réel (état affiché)."""
@@ -1579,7 +1580,9 @@ class TreeMixin:
                 "surfaces": surfaces,
                 "variables": self.list_variables()["variables"],
                 "configurations": self.list_configurations(),
-                "options": self.document_options()}
+                "options": self.document_options(),
+                # Une répétition de fonctions sait sauter des occurrences.
+                "can_skip": self._can_skip()}
         self._plugins.contribute_tree(self, tree)
         return tree
 

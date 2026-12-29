@@ -75,6 +75,7 @@ export function installFeaturePanel(ctx) {
   function openFeaturePanel(entry, sketchOverride) {
     const ctx = {
       lastTree: app.lastTree,
+      engineInfo: app.engineInfo,
       selection: currentSelection,
       selectedSketch: sketchOverride ?? app.selectedSketch,
     };
@@ -237,6 +238,7 @@ export function installFeaturePanel(ctx) {
     const surface = entry.button === "btn-surf-extrude";
     const initial = resolveProfileSketch(featureCtx)?.name;
     const frames = new Map(); // esquisse → cadre (centre, normale)
+    const starts = new Map(); // face de départ → son centre
     const sketchOf = (v) => (surface ? v.profile?.name : null) ?? initial;
     const arrow = depthArrow((v) => {
       const frame = frames.get(sketchOf(v));
@@ -248,10 +250,30 @@ export function installFeaturePanel(ctx) {
       const half = cond === "milieu";
       const sign = (pocket ? -1 : 1) * (v.reversed && !half ? -1 : 1);
       const dir = frame.normal.map((c) => c * sign);
-      const reach = half ? length / 2 : length;
+      const start = startShift(v, frame, dir);
+      if (start === null) return null;
+      const reach = start + (half ? length / 2 : length);
       return { origin: frame.center.map((c, i) => c + dir[i] * reach), dir,
                length, factor: half ? 2 : 1, key: "length" };
     });
+    /** Du plan de l'esquisse au départ, dans le sens `dir` ; null tant que
+     *  la face de départ n'est pas connue. */
+    function startShift(v, frame, dir) {
+      if (v.start === "distance") return num(v.startOffset);
+      if (v.start !== "face") return 0;
+      const center = starts.get(v.startFace?.face);
+      return center ? center.reduce(
+        (sum, c, i) => sum + (c - frame.center[i]) * dir[i], 0) : null;
+    }
+    function loadStart(v) {
+      const face = v.start === "face" ? v.startFace?.face : null;
+      if (!Number.isInteger(face) || starts.has(face)) return;
+      starts.set(face, null);
+      call("face_frame", { face }).then((result) => {
+        starts.set(face, result.center);
+        arrow.ready();
+      }).catch(() => {});
+    }
     function load(sketch) {
       if (!sketch || frames.has(sketch)) return;
       frames.set(sketch, null);
@@ -265,6 +287,7 @@ export function installFeaturePanel(ctx) {
       ...arrow,
       update: (v) => {
         load(sketchOf(v));
+        loadStart(v);
         arrow.update(v);
       },
     };

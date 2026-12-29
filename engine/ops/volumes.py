@@ -1,13 +1,14 @@
 """Corps et fonctions volumiques : extrusions, révolutions, lissage,
 balayage, hélice, perçage, texte, Combiner.
 
-Méthodes : solids.py, text.py, sketchshare.py, directedit.py, rib.py.
+Méthodes : solids.py, text.py, sketchshare.py, directedit.py, rib.py,
+extrudeends.py.
 """
 
 from engine.ops._base import Op, Req
 
 #: Conditions de fin d'extrusion communes au bossage et à l'enlèvement.
-_EXTRUDE_OPTIONAL = {"cond": str, "face": int, "offset": float, "taper": float, "midplane": bool, "reversed": bool, "cond2": str, "length2": float, "face2": int, "offset2": float, "taper2": float, "sketch": str, "thin": dict}
+_EXTRUDE_OPTIONAL = {"cond": str, "face": int, "offset": float, "taper": float, "midplane": bool, "reversed": bool, "cond2": str, "length2": float, "face2": int, "offset2": float, "taper2": float, "sketch": str, "thin": dict, "vertex": list, "to_body": str, "start": str, "start_offset": float, "start_face": int}
 
 
 # Le rejeu ne fond ni ne creuse aucun autre corps (``bodies=[]``) : il
@@ -65,13 +66,29 @@ def _rejouer_helice(kernel, feat, sketch, cote):
 
 def _rejouer_percage(kernel, feat, sketch, cote):
     # add_hole consomme _latest_sketch — le profil a été cloné juste avant.
+    # ``hole`` : sa tête et sa norme (taille, taraudage, ajustement).
+    hole = feat.get("hole") or {}
+    head = {}
+    if hole.get("cut", "none") != "none":
+        head["cut"] = hole["cut"]
+        if hole.get("headCustom"):
+            head["cut_diameter"] = cote("HoleCutDiameter")
+            if hole["cut"] == "lamage":
+                head["cut_depth"] = cote("HoleCutDepth")
+            else:
+                head["cut_angle"] = cote("HoleCutCountersinkAngle")
+    if hole.get("size"):
+        head.update(size=hole["size"], tapped=hole["std"] == "taraude",
+                    fit=hole["fit"])
+        if hole.get("threadDepth"):
+            head["thread_depth"] = cote("ThreadDepth")
     diameter = cote("Diameter")
     if feat["through"]:
-        kernel.add_hole(diameter=diameter, through=True, bodies=[])
+        kernel.add_hole(diameter=diameter, through=True, bodies=[], **head)
     else:
         kernel.add_hole(
             diameter=diameter,
-            depth=cote("Depth"), bodies=[])
+            depth=cote("Depth"), bodies=[], **head)
 
 
 OPS = (
@@ -149,9 +166,12 @@ OPS = (
        undo=True, preview=True,
        no_replay="plusieurs profils (Sections), pas get_params"),
                                        # optional: subtractive, ruled, closed
+    # orientation follow | fixed | curvature | guide (avec ``guide``) ;
+    # corner miter | round.
     Op("add_sweep", Req(("profile", str), ("spine", str),
                         optional={"merge": bool, "body": str,
-                                  "bodies": list}),
+                                  "bodies": list, "orientation": str,
+                                  "guide": str, "corner": str}),
        undo=True, preview=True,
        no_replay="Profile + Spine, pas get_params"),  # optional: subtractive
     Op("add_helix", Req(("pitch", float), ("height", float),
@@ -160,13 +180,19 @@ OPS = (
        replay=_rejouer_helice),        # optional: sketch
     Op("add_hole", Req(("diameter", float), optional={"face": int, "points": list,
                                                      "bodies": list,
-                                                     "dims": list}),
+                                                     "dims": list,
+                                                     "size": str,
+                                                     "tapped": bool,
+                                                     "thread_depth": float}),
        undo=True, preview=True, creates="PartDesign::Hole",
        replay=_rejouer_percage),
                                        # optional: depth | through, cut
                                        # (none|lamage|fraisage), cut_diameter,
                                        # cut_depth, cut_angle ; face + points :
                                        # les centres cliqués sur la face ;
+                                       # size (« M6 »), tapped, fit
+                                       # (etroit|normal|large) et
+                                       # thread_depth : perçage normalisé ;
                                        # dims : un booléen par centre, vrai
                                        # = coté depuis l'origine
     # Nervure : esquisse ouverte (sinon la dernière libre), épaisseur ;

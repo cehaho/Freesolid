@@ -846,7 +846,7 @@ export function installPicking(ctx) {
     // Un panneau qui attend un sommet : le coin le plus proche du clic,
     // qu'on ait touché une arête ou une face.
     if ((ctx.hoveredEdgeGroup >= 0 || ctx.hoveredGroup >= 0)
-        && panel.accepts("vertex")) {
+        && panel.wantsVertex()) {
       const corner = nearestVertex(event);
       if (corner) {
         panel.notifyPick("vertex", { kind: "vertex", ...corner });

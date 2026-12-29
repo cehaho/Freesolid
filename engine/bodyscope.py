@@ -252,27 +252,38 @@ class BodyScopeMixin:
         return items
 
     def _occurrences(self, pattern):
-        """Placements de toutes les occurrences, la première comprise."""
+        """Placements des occurrences, la première comprise, sans celles
+        que la répétition saute."""
         import FreeCAD as App
         if self._is_cut_source(pattern):
             return [("move", App.Placement())]
+        skipped = set(self._skipped_ranks(pattern)) - {(0, 0)}
+        return [item for rank, item in self._ranked_occurrences(pattern)
+                if rank not in skipped]
+
+    def _ranked_occurrences(self, pattern):
+        """``[((i, j), placement)]`` de toutes les occurrences d'une
+        répétition, sautées comprises."""
+        import FreeCAD as App
         kind = pattern.TypeId
         if kind == "PartDesign::Mirrored":
             obj, subs = pattern.MirrorPlane
             base, normal = self._link_plane(obj, subs[0] if subs else "")
-            return [("move", App.Placement()), ("mirror", base, normal)]
+            return [((0, 0), ("move", App.Placement())),
+                    ((1, 0), ("mirror", base, normal))]
         if kind == "PartDesign::PolarPattern":
             obj, subs = pattern.Axis
-            base, direction = self._link_line(obj, subs[0] if subs else "")
+            base, direction = self._link_line(obj, subs[0] if subs else "",
+                                              circular=True)
             if pattern.Reversed:
                 direction = direction * -1
             angles = polar_angles(
                 pattern.Mode, pattern.Occurrences, pattern.Angle.Value,
                 pattern.Offset.Value, list(pattern.Spacings),
                 list(getattr(pattern, "SpacingPattern", ()) or ()))
-            return [("move", App.Placement(App.Vector(),
-                                           App.Rotation(direction, a), base))
-                    for a in angles]
+            return [((i, 0), ("move", App.Placement(
+                        App.Vector(), App.Rotation(direction, a), base)))
+                    for i, a in enumerate(angles)]
         obj, subs = pattern.Direction
         _, first = self._link_line(obj, subs[0] if subs else "")
         if pattern.Reversed:
@@ -291,9 +302,9 @@ class BodyScopeMixin:
                 pattern.Mode2, pattern.Occurrences2, pattern.Length2.Value,
                 pattern.Offset2.Value, list(pattern.Spacings2),
                 list(pattern.SpacingPattern2))
-        return [("move", App.Placement(first * a + second * b,
-                                       App.Rotation()))
-                for a in steps for b in steps2]
+        return [((i, j), ("move", App.Placement(first * a + second * b,
+                                                App.Rotation())))
+                for i, a in enumerate(steps) for j, b in enumerate(steps2)]
 
     def _scope_signature(self, pattern, target):
         """Empreinte de ce dont dépend l'outil : il n'est refait que si

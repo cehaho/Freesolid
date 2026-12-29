@@ -17,12 +17,12 @@ import {
   draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
   holePositionValues, holePositions, holePositionsPick,
-  holePositionsRow, textEditValues, textRows,
+  holePositionsRow, holeProblem, textEditValues, textRows,
   revolutionGroups, revolutionEditValues, revolutionProblem,
   extrudeEditInitial, extrudeEditProblem, extrudeEditValues, extrudeGroups,
   bodyChoiceGroups, bodyChoiceValues, extrudeMergeProblem,
   loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
-  sweepEditValues, sweptPick,
+  sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
   shellEditValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
@@ -56,6 +56,7 @@ import {
   REFERENCE_ICONS,
   datumPlaneEditValues,
   datumPlaneGroups,
+  datumPlaneProblem,
   datumPlaneSpecValues,
   referenceEditValues,
   referenceGroups,
@@ -156,6 +157,7 @@ export const PARAM_LABELS = {
   depth: ["Profondeur", "mm"],
   cutDiameter: ["Ø lamage/fraisage", "mm"],
   cutDepth: ["Profondeur du lamage", "mm"],
+  threadDepth: ["Profondeur du filetage", "mm"],
 };
 
 /** Une clé que deux genres partagent sous deux noms : la longueur d'une
@@ -2562,6 +2564,9 @@ export function installTree(ctx) {
     const kind = feature.type_key === "pocket" ? "pocket" : "pad";
     const initial = extrudeEditInitial(feature);
     const tree = ctx.lastTree;
+    const abilities = {
+      start: ctx.engineInfo?.extrude_start !== false,
+      body: feature.body ?? tree?.bodies?.find((b) => b.active)?.name ?? null };
     const toFace = extrudeGroups(kind, initial).flatMap((g) => g.rows)
       .find((row) => row.key === "cond").options.some(([c]) => c === "face");
     const atRank = toFace
@@ -2571,7 +2576,8 @@ export function installTree(ctx) {
     // La flèche du moteur vaut pour le sens d'avant : elle s'efface tant
     // que le sens ou la condition change.
     const depth = ctx.editDepthHandle?.(feature);
-    const sameWay = (values) => !["cond", "midplane", "reversed", "cond2"]
+    const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
+      "start", "start_offset", "start_face"]
       .some((key) => key in values);
     const build = (v) => (extrudeMergeProblem(v, feature, tree) ? null
       : withBodyChoices(extrudeEditValues(v, feature), v, feature, tree));
@@ -2592,7 +2598,7 @@ export function installTree(ctx) {
       title: feature.label,
       groups: [{ label: "Profil", rows: [{ type: "note",
                  text: t("Profil : {p}", { p: sketch?.label ?? "—" }) }] },
-               ...extrudeGroups(kind, initial),
+               ...extrudeGroups(kind, initial, abilities),
                ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
       onChange: (v, how) => {
         const values = preview(v, how);
@@ -2654,7 +2660,6 @@ export function installTree(ctx) {
   function editSweep(feature) {
     const swept = feature.swept;
     const tree = ctx.lastTree;
-    const problem = "Balayage : un profil puis une trajectoire (différents)";
     return editAtRank(feature, {
       icon: TREE_ICONS[feature.type_key] ?? "sweep",
       zone: {
@@ -2663,15 +2668,16 @@ export function installTree(ctx) {
                hint: "Cliquez l'esquisse du profil dans l'arbre",
                value: sweptPick(swept.profile) },
         changed: (v) => sweepEditValues(v, swept),
-        missing: problem,
+        missing: sweepProblem,
       },
       groups: [{ label: "Trajectoire", rows: [
         { type: "selection", key: "spine", accepts: ["sketch", "surface"],
           hint: "Puis la trajectoire : une esquisse ou une spline 3D",
           value: sweptPick(swept.spine) }] },
+               ...sweepOptionGroups(swept),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => withBodyChoices({}, v, feature, tree),
-      problem: () => problem,
+      problem: sweepProblem,
     });
   }
 
@@ -2815,7 +2821,7 @@ export function installTree(ctx) {
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => withBodyChoices(holeEditValues(v, feature), v, feature,
                                      tree),
-      problem: () => "Valeurs du perçage invalides",
+      problem: holeProblem,
       onValues: (v) => depth?.update(sameWay(v) ? v : {}),
       onClosed: () => depth?.close(),
     });
@@ -3086,7 +3092,9 @@ export function installTree(ctx) {
   function editReference(feature) {
     const spec = feature.reference;
     if (spec.kind === "plane") {
-      const [support, position] = datumPlaneGroups(datumPlaneSpecValues(spec));
+      const [support, position] = datumPlaneGroups({
+        ...datumPlaneSpecValues(spec),
+        middle: ctx.engineInfo?.plane_middle !== false });
       return editAtRank(feature, {
         icon: REFERENCE_ICONS.plane,
         zone: {
@@ -3095,11 +3103,13 @@ export function installTree(ctx) {
           changed: () => ({}),
           missing: "Valeurs invalides",
           select: () => (Number.isInteger(spec.face)
-            ? ctx.selectFaceId?.(spec.face) : null),
+            ? ctx.selectFaceId?.(spec.face)
+            : Number.isInteger(spec.edge)
+              ? ctx.selectEdgeIds?.([spec.edge]) : null),
         },
         groups: [position],
         values: (v) => datumPlaneEditValues(v, spec),
-        problem: () => "Valeurs invalides",
+        problem: (v) => datumPlaneProblem(v) ?? "Valeurs invalides",
       });
     }
     const [group] = referenceGroups(spec.kind, referenceSpecValues(spec));
@@ -3298,7 +3308,8 @@ export function installTree(ctx) {
       onValues: (v) => arrow?.update(v),
       onClosed: () => arrow?.close(),
       groups: [...patternEditGroups(pattern, typeKey, dims,
-                                    { bodies: !!kind }),
+                                    { bodies: !!kind,
+                                      skips: tree?.can_skip !== false }),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => {
         const own = patternEditValues(v, pattern, typeKey);

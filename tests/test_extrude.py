@@ -4,8 +4,10 @@ import pytest
 
 from engine.extrude import (ExtrudeError, cavity_plan, check_cavity,
                             check_new_body, extrude_options, extrude_settings,
-                            extrude_state, offset_factor, thin_cap_offsets,
-                            thin_offsets, thin_settings)
+                            extrude_state, offset_factor, start_settings,
+                            start_state, thin_cap_offsets, thin_offsets,
+                            thin_settings)
+from engine.refplanes import curve_spot
 
 
 def test_borgne_par_defaut():
@@ -168,3 +170,53 @@ def test_nouveau_corps_en_profondeur_borgne():
                         ("borgne", "dernier")):
         with pytest.raises(ExtrudeError):
             check_new_body(cond, cond2)
+
+
+@pytest.mark.parametrize("kind", ["pad", "pocket"])
+def test_jusqu_au_sommet_ou_au_corps(kind):
+    """Un objet caché porte l'arrivée ; direction 1 seulement."""
+    for cond, native in (("sommet", "UpToFace"), ("corps", "UpToShape")):
+        props = extrude_options(kind, cond=cond)
+        assert props["Type"] == native
+        assert props["Offset"] == 0.0
+        assert extrude_state(kind, dict(props, Arrival=cond))["cond"] == cond
+        with pytest.raises(ExtrudeError):
+            extrude_options(kind, cond2=cond)
+    # Sans objet caché : une face ordinaire, et rien pour un corps.
+    assert extrude_state(kind, {"Type": "UpToFace"})["cond"] == "face"
+    assert extrude_state(kind, {"Type": "UpToShape"}) is None
+
+
+def test_depart():
+    assert start_settings() == {"StartType": "Profile plane",
+                                "StartOffset": 0.0}
+    assert start_settings("distance", -4) == {"StartType": "Offset",
+                                              "StartOffset": -4.0}
+    assert start_settings("face", 3, 2) == {
+        "StartType": "Reference", "StartOffset": 0.0, "StartReference": 2}
+    for wrong in (("ailleurs",), ("face",)):
+        with pytest.raises(ExtrudeError):
+            start_settings(*wrong)
+
+
+def test_depart_relu():
+    assert start_state({"StartType": "Offset", "StartOffset": -4}) == (
+        "distance", -4.0)
+    assert start_state({"StartType": "Reference"}) == ("face", 0.0)
+    # FreeCAD 1.1 n'a pas ces propriétés.
+    assert start_state({"StartType": None}) == ("esquisse", 0.0)
+
+
+def test_nouveau_corps_sans_face_de_depart():
+    check_new_body(start="distance")
+    with pytest.raises(ExtrudeError):
+        check_new_body(start="face")
+
+
+def test_place_sur_une_courbe():
+    """L'arête où tombe un pourcentage de la longueur, et à quelle distance de
+    son début."""
+    assert curve_spot([10, 30], 0) == (0, 0.0)
+    assert curve_spot([10, 30], 12.5) == (0, 5.0)
+    assert curve_spot([10, 30], 62.5) == (1, 15.0)
+    assert curve_spot([10, 30], 100) == (1, 30.0)
