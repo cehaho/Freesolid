@@ -1675,5 +1675,17 @@
  "Nouveau corps : départ depuis l'esquisse ou à une distance": "New body: start from the sketch or at an offset",
  "Jusqu'au sommet ou au corps : fusionnez avec le corps actif": "Up to vertex or body: merge with the active body",
  "Départ depuis une face : fusionnez avec le corps actif": "From a face: merge with the active body",
- "Automatique": "Automatic"
+ "Automatique": "Automatic",
+ "Spécification": "Specification",
+ "Diamètre libre": "Free diameter",
+ "Jeu de passage": "Clearance hole",
+ "Trou taraudé": "Tapped hole",
+ "Ajustement": "Fit",
+ "Étroit": "Close",
+ "Normal": "Normal",
+ "Large": "Loose",
+ "Cotes de tête personnalisées": "Custom head sizes",
+ "Prof. filetage": "Thread depth",
+ "Profondeur du filetage": "Thread depth",
+ "Le filetage dépasse la profondeur du trou": "The thread is deeper than the hole"
 }

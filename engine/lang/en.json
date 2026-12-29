@@ -833,5 +833,16 @@
  "Plan d'arrivée": "End plane",
  "Corps d'arrivée": "End body",
  "Normale du plan de référence": "Reference plane normal",
- "Point de tangence": "Tangent point"
+ "Point de tangence": "Tangent point",
+ "perçage : cette norme ne se change pas ici": "hole: this standard cannot be changed here",
+ "perçage : cotes de tête personnalisées, booléen attendu": "hole: custom head sizes, boolean expected",
+ "perçage : taille « {} » inconnue — attendu : M6, M8…": "hole: unknown size \"{}\" — expected: M6, M8…",
+ "perçage : choisissez une taille": "hole: choose a size",
+ "perçage : la taille donne le diamètre": "hole: the size sets the diameter",
+ "perçage : la profondeur du filetage doit être positive": "hole: the thread depth must be positive",
+ "perçage : le filetage dépasse la profondeur du trou": "hole: the thread is deeper than the hole",
+ "Trou taraudé M{}": "Tapped hole M{}",
+ "Perçage M{}": "Hole M{}",
+ "Lamage M{}": "Counterbore M{}",
+ "Fraisage M{}": "Countersink M{}"
 }

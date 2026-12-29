@@ -2950,24 +2950,29 @@ class SolidsMixin:
 
     def _hole_state(self, obj):
         """Perçage relu pour la réédition, dans les mots de la création :
-        ``{cut, cond, depth, cutDiameter, cutDepth, cutAngle}`` — une cote
-        que le type ne prend pas vaut None. None pour un perçage taraudé
-        ou d'un type que le panneau n'a pas."""
-        cuts = {value: word for word, value in self._HOLE_CUTS.items()}
+        ``{cut, cond, diameter, depth, cutDiameter, cutDepth, cutAngle}``, sa norme
+        ``{std, size, fit, headCustom, threadDepth}`` — une cote que le type
+        ne prend pas vaut None. None pour un perçage d'un type ou d'une
+        norme que le panneau n'a pas."""
+        from engine.holestandard import head_of, standard_of, tapped_blind
         depths = {value: word for word, value in self._HOLE_DEPTHS.items()}
-        cut = cuts.get(str(getattr(obj, "HoleCutType", "")))
         cond = depths.get(str(getattr(obj, "DepthType", "")))
-        if cut is None or cond is None or getattr(obj, "Threaded", False):
+        standard = standard_of(obj)
+        if standard is None or cond is None:
             return None
+        cut = head_of(obj)[0]
         def size(prop, wanted):
             value = self._prop_float(obj, prop) if wanted else 0.0
             return value if value > 0 else None
         return {
             "cut": cut, "cond": cond,
+            "diameter": size("Diameter", True),
             "depth": size("Depth", cond == "borgne"),
             "cutDiameter": size("HoleCutDiameter", cut != "none"),
             "cutDepth": size("HoleCutDepth", cut == "lamage"),
             "cutAngle": size("HoleCutCountersinkAngle", cut == "fraisage"),
+            **standard,
+            "threadDepth": size("ThreadDepth", tapped_blind(obj)),
         }
 
     #: Habillages dont les arêtes (ou la face) se re-choisissent.
@@ -3161,7 +3166,8 @@ class SolidsMixin:
 
     def add_hole(self, diameter, depth=None, through=False, cut="none",
                  cut_diameter=None, cut_depth=None, cut_angle=None,
-                 face=None, points=None, bodies=None, dims=None):
+                 face=None, points=None, bodies=None, dims=None,
+                 size=None, tapped=False, fit=None, thread_depth=None):
         """Perçage.
 
         Avec ``face`` et ``points`` (les centres cliqués sur la face, en
@@ -3175,6 +3181,13 @@ class SolidsMixin:
         tapé au clavier, ses deux coordonnées deviennent des cotes depuis
         l'origine de l'esquisse (comme une position cotée dans les
         modeleurs courants).
+
+        ``size`` (« M6 ») : perçage normalisé, la norme donne le diamètre
+        (``diameter`` ne sert plus) — celui de l'avant-trou si ``tapped``,
+        sinon le jeu de passage selon ``fit`` (etroit, normal, large). La
+        tête suit la norme, sauf si ``cut_diameter`` est donné.
+        ``thread_depth`` : profondeur du filetage d'un trou borgne (celle
+        du trou par défaut).
         """
         from engine.kernel import (
             KernelError,
@@ -3189,6 +3202,8 @@ class SolidsMixin:
                 "fraisage".format(cut))
         if float(diameter) <= 0:
             raise KernelError("le diamètre doit être positif")
+        if not size and (tapped or fit or thread_depth is not None):
+            raise KernelError("perçage : choisissez une taille")
         if points:
             if face is None:
                 raise KernelError("perçage : la face des positions manque")
@@ -3205,7 +3220,23 @@ class SolidsMixin:
         else:
             hole.DepthType = "Dimension"
             hole.Depth = float(depth)
-        hole.HoleCutType = cut_type
+        if not size:
+            hole.HoleCutType = cut_type
+        else:
+            try:
+                self._set_hole_standard(hole, {
+                    "std": "taraude" if tapped else "passage",
+                    "size": size, "fit": fit or "normal", "cut": cut,
+                    "headCustom": bool(cut_diameter)})
+                self._check_thread_depth(hole, thread_depth)
+                self._set_thread_depth(hole, thread_depth)
+            except KernelError:
+                doc.removeObject(hole.Name)
+                if points:
+                    doc.removeObject(profile.Name)
+                raise
+            if not cut_diameter:
+                cut_type = "None"  # la tête a déjà les cotes de la norme
         if cut_type != "None" and cut_diameter:
             hole.HoleCutDiameter = float(cut_diameter)
         if cut_type == "Counterbore" and cut_depth:
@@ -3215,7 +3246,10 @@ class SolidsMixin:
                 hole.HoleCutCountersinkAngle = float(cut_angle)
             except AttributeError:
                 pass  # renommée selon les versions ; l'angle par défaut sert
-        hole.Label = label_for_type("PartDesign::Hole", self.lang)
+        if size:
+            self._name_hole(hole)
+        else:
+            hole.Label = label_for_type("PartDesign::Hole", self.lang)
         try:
             self._recompute()
             self._cut_others(body, hole, bodies)
