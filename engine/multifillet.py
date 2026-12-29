@@ -61,7 +61,8 @@ def common_radius(plan):
 class MultiFilletMixin:
     """Création, réédition et suivi du congé à plusieurs rayons."""
 
-    #: Nom de la fonction -> (empreinte, [(arête, rayon)]) pour le document
+    #: Nom de la fonction -> (empreinte, nombre d'arêtes de sa base,
+    #: [(arête, rayon)], [(numéro, rayon)]) pour le document
     #: ``_fillet_doc`` : de quoi retrouver ses arêtes sur une autre base.
     _fillet_picks = None
     _fillet_doc = None
@@ -485,7 +486,8 @@ class MultiFilletMixin:
             self._fillet_picks[owner.Name] = (
                 key, len(shapes), [(shapes[int(n) - 1], r)
                                    for n, r, _ in edges
-                                   if 0 < int(n) <= len(shapes)])
+                                   if 0 < int(n) <= len(shapes)],
+                [(int(n), r) for n, r, _ in edges])
 
     @staticmethod
     def _fillet_lost(fillet):
@@ -502,7 +504,7 @@ class MultiFilletMixin:
         noted = (self._fillet_picks or {}).get(owner.Name)
         if noted is None or self._fillet_doc != self._doc.Name:
             return None
-        _key, count, picks = noted
+        _key, count, picks, numbers = noted
         plan = {}
         for old, radius in picks:
             names = match_picks([("Edge", old)], shape, self._picks_exact)
@@ -513,7 +515,49 @@ class MultiFilletMixin:
             return plan
         if len(shape.Edges) != count or self._picks_exact:
             return None
-        return {int(n) - 1: r for n, r, _ in _key[1]}
+        return {n - 1: r for n, r in numbers}
+
+    def _carry_fillet_edges(self, part, old, new):
+        """Un travail sur le corps (déplacer, échelle) mène la pièce de
+        ``old`` à ``new`` à l'étape ``part`` : les arêtes retenues des congés
+        d'après y vont aussi. Il garde les numéros des arêtes."""
+        from engine.pickrepair import match_picks
+        if (not self._fillet_picks or self._fillet_doc != self._doc.Name
+                or old.isNull() or new.isNull()
+                or len(old.Edges) != len(new.Edges)):
+            return
+        group = list(part.getParentGeoFeatureGroup().Group)
+        for owner in group[group.index(part) + 1:]:
+            noted = self._fillet_picks.get(owner.Name)
+            if noted is None:
+                continue
+            _key, count, picks, numbers = noted
+            carried = []
+            for edge, radius in picks:
+                names = match_picks([("Edge", edge)], old)
+                carried.append((new.Edges[int(names[0][4:]) - 1]
+                                if names else edge, radius))
+            # Sans empreinte : relevé de nouveau dès que le congé est sain,
+            # aussi quand l'opération est refusée.
+            self._fillet_picks[owner.Name] = (None, count, carried, numbers)
+
+    def _sync_body_op(self, host, *args, **kwargs):
+        before = {name: part.Shape
+                  for name, part in self._body_op_parts(host).items()}
+        changed = super()._sync_body_op(host, *args, **kwargs)
+        for name, part in self._body_op_parts(host).items():
+            old = before.get(name)
+            if old is None:
+                old = getattr(part.BaseFeature, "Shape", None)
+            if old is not None and old.hashCode() != part.Shape.hashCode():
+                self._carry_fillet_edges(part, old, part.Shape)
+        return changed
+
+    def _drop_body_op_part(self, part):
+        base = getattr(part.BaseFeature, "Shape", None)
+        if base is not None:
+            self._carry_fillet_edges(part, part.Shape, base)
+        super()._drop_body_op_part(part)
 
     def _refresh_multi_fillets(self):
         """Chaque arrondi part de la fonction juste avant la sienne, et ses

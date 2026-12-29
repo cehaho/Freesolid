@@ -203,10 +203,36 @@ def p205_conge_plusieurs_rayons(self, mark, report, etat):
     self.set_tip(pad.Name)
     lost = dispatch(self, "add_chamfer", {
         "size": 10, "edges": [_at(tip().Shape, 40, 30, 15)]})
+    healthy = clean()  # sans recalcul entre les deux
     self.tip_to_end()
     report["p205_arete_disparue_refusee"] = (
         not lost.get("ok") and "disparu" in str(lost.get("error"))
         and close(volume(), full) and clean())
+
+    report["p205_refus_sans_erreur_restante"] = (
+        not lost.get("ok") and healthy)
+
+    # Un corps déplacé avant lui, puis un trou qui n'est entier qu'à une
+    # des deux places : le déplacement se change et se supprime.
+    pad = _bloc(self, "Déplacé", 100, 60)
+    a, b = (_at(pad.Shape, *p) for p in ((100, 60, 10), (0, 0, 10)))
+    self.add_fillet(radius=5, edges=[a, b], radii=[{"edge": b, "radius": 8}])
+    round_part = volume()
+    self.set_tip(pad.Name)
+    dispatch(self, "add_move_bodies", {
+        "bodies": [self._require_body().Name], "dx": 10})
+    host = next(o.Name for o in self._doc.Objects
+                if "FreeSolidBodyOp" in o.PropertiesList)
+    _trou(self, dispatch, 20, 20, 3)
+    self.tip_to_end()
+    whole = round_part - math.pi * 9 * 20
+    first = close(volume(), whole) and clean()
+    dispatch(self, "set_params", {"feature": host, "values": {"dx": 20}})
+    half = close(volume(), round_part - math.pi * 9 * 10) and clean()
+    gone = dispatch(self, "delete_feature", {"feature": host})
+    report["p205_suit_un_corps_deplace"] = (
+        first and half and bool(gone.get("ok"))
+        and close(volume(), whole) and clean())
 
     # Enregistré, rouvert : il se réédite encore.
     pad = _bloc(self, "Rouvert")

@@ -1463,6 +1463,9 @@ def _dispatch(kernel, op, params):
         # ne s'enregistre ni ne s'annule sur la vue au rang d'une fonction.
         kernel._end_rank_view()
     doc = kernel._doc if _transactional(kernel, op) else None
+    # Une op refusée, ou un aperçu, rend la pièce : les erreurs relevées en
+    # route partent avec elle.
+    failures = dict(getattr(kernel, "_frozen_failures", None) or {})
     if doc is not None or op == "preview":
         # Ce que prend chaque habillage, avant que l'opération ne change
         # la pièce (un noyau de test peut ne pas le savoir).
@@ -1483,13 +1486,17 @@ def _dispatch(kernel, op, params):
     except (KernelError, PluginError) as exc:
         _abort(doc)
         _settle(doc)
+        kernel._frozen_failures = failures
         return protocol.err(str(exc),
                             confirm=getattr(exc, "question", "") or "")
     except Exception as exc:  # noqa: BLE001 - the envelope is the handler
         _abort(doc)
         _settle(doc)
+        kernel._frozen_failures = failures
         return protocol.err(_explain(exc),
                             hint="erreur moteur non traduite — à signaler")
+    if op == "preview":
+        kernel._frozen_failures = failures
     if doc is not None:
         try:
             doc.commitTransaction()
