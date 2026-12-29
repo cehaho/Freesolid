@@ -2474,7 +2474,15 @@ async function openDocument(path) {
       if (gen !== viewGen) return;
       showAssemblyMeshes(meshes);
       showTab("assembly");
-      say("Assemblage ouvert.");
+      // Pièces introuvables : le dire, plutôt qu'une vue vide sans un mot.
+      const lost = tree.missing?.length
+        ? " " + t("Pièces introuvables : {names}.", { names: tree.missing.join(", ") })
+        : "";
+      const found = tree.relinked > 0
+        ? " " + t("{n} lien(s) réparé(s) : enregistrez l'assemblage pour les garder.",
+          { n: tree.relinked })
+        : "";
+      say(t("Assemblage ouvert.") + found + lost, Boolean(lost));
       rememberRecent(localStore, path);
       return;
     }
@@ -2523,7 +2531,7 @@ async function saveDocument({ askPath = false } = {}) {
       path = null;
     }
   }
-  if (!path) path = await pickFile("save");
+  if (!path) path = await pickFile(assemblyState ? "saveAssembly" : "save");
   if (!path) return;
   try {
     const saved = await call("save_part", { path });

@@ -4,6 +4,48 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+import os
+
+
+def _same_path(a, b):
+    """Même fichier : FreeCAD garde « / », Windows écrit « \\ »."""
+    return (os.path.normcase(os.path.normpath(a))
+            == os.path.normcase(os.path.normpath(b)))
+
+
+def stored_links(path):
+    """Les liens externes écrits dans un .FCStd : ``{lien: (fichier,
+    objet)}``. Lu dans le fichier : FreeCAD ne rend pas un lien cassé."""
+    import xml.etree.ElementTree as ElementTree
+    import zipfile
+    links = {}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            root = ElementTree.fromstring(archive.read("Document.xml"))
+    except (OSError, KeyError, zipfile.BadZipFile, ElementTree.ParseError):
+        return links
+    for obj in root.iterfind("ObjectData/Object"):
+        for prop in obj.iterfind("Properties/Property"):
+            if prop.get("name") != "LinkedObject":
+                continue
+            link = prop.find("XLink")
+            if link is not None and link.get("file"):
+                links[obj.get("name")] = (link.get("file"),
+                                          link.get("name") or "")
+    return links
+
+
+def link_candidates(file, folder, temp):
+    """Où chercher la pièce d'un lien cassé, dans l'ordre : le chemin
+    enregistré pris du dossier temporaire, puis son nom à côté de
+    l'assemblage."""
+    file = file.replace("\\", "/")
+    places = [os.path.normpath(os.path.join(base, file))
+              for base in (temp, os.path.realpath(temp))]
+    places.append(os.path.join(folder, file.rsplit("/", 1)[-1]))
+    return list(dict.fromkeys(places))
+
+
 class AssemblyMixin:
     # -- assemblage -------------------------------------------------------
 
@@ -100,12 +142,14 @@ class AssemblyMixin:
         if not getattr(doc, "FileName", ""):
             # Un App::Link externe exige un document propriétaire déjà
             # enregistré (« Owner document not saved » sinon) : première
-            # insertion = enregistrement temporaire ; « Enregistrer »
-            # le déplacera où l'utilisateur veut, FreeCAD réécrit les
-            # chemins relatifs au saveAs.
+            # insertion = enregistrement provisoire, dans un dossier à lui
+            # (deux assemblages ne s'écrasent pas). « Enregistrer » demande
+            # où l'écrire ; ``_save_document`` y refait les liens.
             import tempfile
-            doc.saveAs(os.path.join(tempfile.gettempdir(),
-                                    "freesolid-assemblage.FCStd"))
+            self._provisional = os.path.join(
+                tempfile.mkdtemp(prefix="freesolid-"),
+                "freesolid-assemblage.FCStd")
+            doc.saveAs(self._provisional)
         part_doc = None
         opened_here = False
         def same_file(other):
@@ -215,6 +259,80 @@ class AssemblyMixin:
             App.Vector(base.x + shift, base.y, base.z),
             link.Placement.Rotation)
 
+    def _relink(self, doc):
+        """Refait les liens vers les pièces, depuis le fichier du document.
+
+        FreeCAD calcule le chemin relatif d'un lien quand on le pose, et ne
+        le revoit pas au ``saveAs`` ; reposer la même valeur ne change rien,
+        il faut passer par ``None``. Les positions ne bougent pas."""
+        for obj in doc.Objects:
+            if obj.TypeId != "App::Link":
+                continue
+            target = obj.LinkedObject
+            if target is None or target.Document is doc:
+                continue
+            obj.LinkedObject = None
+            obj.LinkedObject = target
+
+    def _repair_links(self, doc, path):
+        """Retrouve les pièces d'un assemblage dont les liens sont cassés.
+
+        Jusqu'à la 0.11.0, le chemin enregistré partait du dossier
+        temporaire, pas de celui de l'assemblage. On l'essaie de là, puis
+        la pièce du même nom à côté de l'assemblage.
+
+        Returns:
+            ``(retrouvées, fichiers introuvables)``.
+        """
+        import os
+        import tempfile
+        from engine.kernel import KernelError
+        App = self._app()
+        broken = [o for o in doc.Objects
+                  if o.TypeId == "App::Link" and o.LinkedObject is None]
+        if not broken:
+            return 0, []
+        stored = stored_links(path)
+        found, missing = 0, []
+        for link in broken:
+            file, name = stored.get(link.Name, ("", ""))
+            if not file:
+                missing.append(link.Label)
+                continue
+            target = None
+            for candidate in link_candidates(
+                    file, os.path.dirname(path), tempfile.gettempdir()):
+                try:
+                    candidate = self._user_path(
+                        candidate, (".FCStd",), must_exist=True)
+                except KernelError:
+                    continue
+                part_doc = next(
+                    (d for d in App.listDocuments().values()
+                     if d is not doc and d.FileName and _same_path(
+                         d.FileName, candidate)), None)
+                opened_here = part_doc is None
+                if opened_here:
+                    try:
+                        part_doc = App.openDocument(candidate, True)
+                    except Exception:  # noqa: BLE001 — illisible : la suivante
+                        continue
+                target = part_doc.getObject(name)
+                if target is not None:
+                    if opened_here:
+                        self._setup_doc(part_doc)
+                    break
+                if opened_here:
+                    App.closeDocument(part_doc.Name)
+            if target is None:
+                base = os.path.basename(file.replace("\\", "/"))
+                if base not in missing:
+                    missing.append(base)
+                continue
+            link.LinkedObject = target
+            found += 1
+        return found, missing
+
     def _ground(self, link):
         """Fixer un composant (GroundedJoint du module natif)."""
         import JointObject
@@ -289,6 +407,17 @@ class AssemblyMixin:
             links[name] = obj
         if str(component1) == str(component2):
             raise KernelError("choisissez deux composants différents")
+
+        # Le solveur garde la première pièce et amène la seconde : celle
+        # qui tient déjà au bâti passe devant, quel que soit l'ordre des
+        # clics. Les contraintes mécaniques gardent le leur (rayon 1, 2).
+        clicked = (component1, component2)
+        if (target not in ("Gears", "RackPinion", "Screw", "Belt")
+                and self._connected(asm, links[component2])
+                and not self._connected(asm, links[component1])):
+            component1, component2 = component2, component1
+            sub1, sub2 = sub2, sub1
+        held = self._grounded_placements(doc)
 
         joint = doc.addObject("App::FeaturePython", "Joint")
         self._joint_group().addObject(joint)
@@ -377,15 +506,35 @@ class AssemblyMixin:
         joint.Label = self._t("{} — {} / {}").format(
             self._t(mate_labels.get(str(type).lower(),
                                     labels.get(target, target))),
-            links[component1].Label, links[component2].Label)
+            links[clicked[0]].Label, links[clicked[1]].Label)
         doc.recompute()
         try:
             self._solve_assembly()
+            if any(not link.Placement.isSame(placement, 1e-6)
+                   for link, placement in held):
+                raise KernelError(
+                    "contrainte refusée : elle déplacerait une pièce fixée")
         except KernelError:
             doc.removeObject(joint.Name)
             doc.recompute()
             raise
         return self.assembly_tree()
+
+    @staticmethod
+    def _connected(asm, link):
+        """Vrai si le composant tient au bâti : fixé, ou relié à un
+        composant fixé."""
+        try:
+            return bool(asm.isPartConnected(link))
+        except AttributeError:  # 1.0.x
+            return False
+
+    @staticmethod
+    def _grounded_placements(doc):
+        """``[(composant fixé, position)]``."""
+        return [(o.ObjectToGround, o.ObjectToGround.Placement.copy())
+                for o in doc.Objects
+                if getattr(o, "ObjectToGround", None) is not None]
 
     def solve_assembly(self):
         """Relancer le solveur — après un déplacement à la main."""

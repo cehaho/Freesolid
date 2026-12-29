@@ -219,3 +219,25 @@ modeleurs courants.
 | 62 | Face cliquée puis Perçage : la position venue de la face n'a pas ses champs X / Y (#292) ; un clic dans le panneau les a. | **Corrigé** (#298) : la position porte la normale de la face ; ses champs X / Y s'affichent. |
 | 63 | Perçage : un clic sur la seconde embase (autre face, même plan) remplace la position au lieu de l'ajouter ; il faut une symétrie. | **Corrigé** (#302) : les faces au même plan reçoivent les trous d'un même perçage ; chaque centre aimanté reste lié à son embase (selftest p174). |
 | — | Les relations se posent sur une sélection faite avant (Ctrl+clic pour ajouter), et les axes de l'origine ne se cliquent pas : une ligne d'axe sert de symétrie. | Voulu : comme dans les modeleurs courants. |
+
+## 13. Assemblage : palier, arbre, bride, vis
+
+Premier parcours d'assemblage. Pièces préparées par script (palier à
+semelle, arbre Ø25 à épaulement, bride Ø70 à quatre trous, vis), puis
+tout à la souris : insertion, arbre concentrique au palier et plaqué
+contre lui, bride concentrique à l'arbre (Alt+glisser) à 17 mm du
+palier, vis dans la bride, répétition, interférences, vue éclatée,
+enregistrement, bride passée de 12 à 16 mm, réouverture.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 64 | Assemblage enregistré puis rouvert : l'arbre est là, la vue est vide. Les liens partaient du dossier temporaire de la première insertion. | **Corrigé** : les liens sont refaits depuis le dossier choisi ; ceux d'un fichier plus ancien sont retrouvés à l'ouverture, une pièce introuvable est nommée (selftest p175, p176). |
+| 65 | Pièce libre cliquée avant la pièce fixée : la pièce fixée se déplace, et un ensemble déjà contraint se défait sous « Assemblage à jour ». | **Corrigé** : la pièce qui tient au bâti ne bouge pas, quel que soit l'ordre des clics ; une contrainte qui déplacerait une pièce fixée est refusée (selftest p177). |
+| 66 | Ctrl+S sur un assemblage neuf l'écrit sans rien demander dans le dossier temporaire, où le suivant l'écrase. | **Corrigé** : le premier enregistrement demande où l'écrire (selftest p175). |
+| 67 | Une contrainte posée ne se modifie pas (renommer, commenter, supprimer seulement). | À discuter. |
+| 68 | Distance : le côté dépend de l'ordre des clics ; une valeur négative ferme le panneau et perd les faces choisies. | À discuter. |
+| 69 | Supprimer un composant laisse ses contraintes dans l'arbre. | À discuter. |
+| 70 | Répéter : en ligne seulement, pas autour d'un axe ; les copies n'ont pas de contrainte. | À discuter. |
+| 71 | Choisir une face pour une contrainte allume tout le composant ; les flèches de déplacement couvrent des faces ; les faces se comptent depuis 0. | À discuter. |
+| 72 | Glisser un composant contraint : il quitte son axe à l'écran, le solveur ne l'y ramène qu'au lâcher. | À discuter. |
+| 73 | Pas d'« Ouvrir la pièce » depuis un composant. | À discuter. |

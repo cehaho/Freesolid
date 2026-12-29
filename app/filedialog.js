@@ -36,6 +36,17 @@ const FILE_MODES = {
       { label: "Pièce (.FCStd)", extensions: [".FCStd"] },
     ],
   },
+  // Enregistrer un assemblage : le même dialogue, un autre nom proposé.
+  saveAssembly: {
+    title: "Enregistrer sous",
+    accept: "Enregistrer",
+    mustExist: false,
+    overwrite: true,
+    defaultName: "assemblage-freesolid.FCStd",
+    filters: [
+      { label: "Assemblage (.FCStd)", extensions: [".FCStd"] },
+    ],
+  },
   // Insérer une pièce dans l'assemblage : un .FCStd qui existe.
   component: {
     title: "Insérer une pièce",
