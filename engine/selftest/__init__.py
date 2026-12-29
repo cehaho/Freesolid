@@ -293,6 +293,7 @@ def _etapes():
         assemblage.p175_assemblage_rouvert,
         assemblage.p176_liens_repares,
         assemblage.p177_piece_fixee,
+        assemblage.p178_modifier_contrainte,
         plans.p185_plans_a_plusieurs_appuis,
         plans.p186_depart_et_arret_d_extrusion,
         assemblage.p152_piece_reenregistree_relue,
