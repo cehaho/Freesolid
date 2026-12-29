@@ -230,7 +230,10 @@ export function installAssembly(ctx) {
       row.className = "child";
       row.appendChild(treeIcon("mate"));
       row.appendChild(document.createTextNode(joint.label));
-      row.title = `${joint.type} — ` + t("clic droit : renommer, supprimer");
+      row.title = joint.mate
+        ? `${joint.type} — ` + t("double-clic : modifier · clic droit : renommer, supprimer")
+        : `${joint.type} — ` + t("clic droit : renommer, supprimer");
+      if (joint.mate) row.addEventListener("dblclick", () => editJoint(joint));
       row.addEventListener("contextmenu", (e) => openMenu(e, joint));
       treeEl.appendChild(row);
     }
@@ -464,6 +467,29 @@ export function installAssembly(ctx) {
       say("Contrainte : insérez au moins deux composants", true);
       return;
     }
+    openJointPanel();
+  });
+
+  /** Rouvre le panneau d'une contrainte posée, rempli de ce qu'elle a pris. */
+  async function editJoint(joint) {
+    try {
+      openJointPanel(await call("joint_params", { joint: joint.name }));
+    } catch (error) {
+      say(error.message, true);
+    }
+  }
+
+  /** Une face relue par le moteur, telle qu'un clic la donne ; ou null. */
+  function jointZone(component, sub) {
+    const comp = ctx.assemblyState?.components.find((c) => c.name === component);
+    const face = /^Face(\d+)$/.exec(sub ?? "");
+    return comp && face ? { kind: "asmface", component,
+      componentLabel: comp.label, face: Number(face[1]) - 1 } : null;
+  }
+
+  /** Panneau de contrainte ; `joint` (``joint_params``) : on la modifie. */
+  function openJointPanel(joint = null) {
+    const limit = (value) => (value == null ? "" : String(value));
     const MECHANICAL = ["engrenages", "cremaillere", "vis", "courroie"];
     const build = (v) => {
       if (!v.a || !v.b || v.a.component === v.b.component) return null;
@@ -488,11 +514,14 @@ export function installAssembly(ctx) {
           params.distance2 = d2;
         }
       }
-      // Limites optionnelles : champ vide = pas de limite.
-      for (const [key, param] of [["angleMin", "angle_min"],
-                                  ["angleMax", "angle_max"],
-                                  ["lengthMin", "length_min"],
-                                  ["lengthMax", "length_max"]]) {
+      // Limites optionnelles : champ vide = pas de limite. Celles d'un
+      // autre type, cachées, ne partent pas.
+      const limits = [
+        ...(["pivot", "cylindrique"].includes(v.type)
+          ? [["angleMin", "angle_min"], ["angleMax", "angle_max"]] : []),
+        ...(["glissiere", "cylindrique"].includes(v.type)
+          ? [["lengthMin", "length_min"], ["lengthMax", "length_max"]] : [])];
+      for (const [key, param] of limits) {
         const raw = String(v[key] ?? "").trim();
         if (raw) {
           const parsed = num(raw);
@@ -503,13 +532,15 @@ export function installAssembly(ctx) {
     };
     panel.open({
       icon: "mate",
-      title: t("Contrainte d'assemblage"),
+      title: joint ? t("Modifier — {c}", { c: joint.label })
+        : t("Contrainte d'assemblage"),
       groups: [
         { label: t("Type de contrainte"),
           rows: [
             // Standard d'abord (les gestes courants), puis les liaisons
             // cinématiques et mécaniques.
-            { type: "select", key: "type", value: "coincidente",
+            { type: "select", key: "type",
+              value: joint?.type ?? "coincidente",
               options: [["coincidente", "Coïncidente"],
                         ["concentrique", "Concentrique"],
                         ["parallele", "Parallèle"],
@@ -523,19 +554,23 @@ export function installAssembly(ctx) {
                         ["engrenages", "Engrenages"],
                         ["cremaillere", "Crémaillère-pignon"],
                         ["vis", "Vis"], ["courroie", "Courroie"]] },
-            { type: "number", key: "angle", label: t("Angle"), value: 90,
+            { type: "number", key: "angle", label: t("Angle"),
+              value: joint?.type === "angle" ? joint.angle : 90,
               unit: "°", showIf: (v) => v.type === "angle" },
-            { type: "check", key: "flip", label: t("Opposé (retourner l'alignement)"),
+            { type: "check", key: "flip", label: joint
+                ? t("Retourner l'alignement") : t("Opposé (retourner l'alignement)"),
               value: false,
               showIf: (v) => ["coincidente", "concentrique", "parallele",
                 "distance", "tangente", "pivot", "cylindrique",
                 "glissiere"].includes(v.type) },
             { type: "number", key: "distance",
-              label: t("Distance / rayon 1 / pas"), value: 10,
+              label: t("Distance / rayon 1 / pas"),
+              value: joint?.distance || (joint?.type === "distance" ? 0 : 10),
               unit: "mm", min: 0,
               showIf: (v) => v.type === "distance"
                 || MECHANICAL.includes(v.type) },
-            { type: "number", key: "distance2", label: t("Rayon 2"), value: 10,
+            { type: "number", key: "distance2", label: t("Rayon 2"),
+              value: joint?.distance2 || 10,
               unit: "mm", min: 0,
               showIf: (v) => ["engrenages", "courroie"].includes(v.type) },
             { type: "note",
@@ -543,24 +578,30 @@ export function installAssembly(ctx) {
                     "composants, la contrainte couple ensuite leurs " +
                     "mouvements.",
               showIf: (v) => MECHANICAL.includes(v.type) },
-            { type: "text", key: "angleMin", label: t("Angle min"), unit: "°",
+            { type: "text", key: "angleMin",
+              value: limit(joint?.angle_min), label: t("Angle min"), unit: "°",
               placeholder: t("aucune limite"),
               showIf: (v) => ["pivot", "cylindrique"].includes(v.type) },
-            { type: "text", key: "angleMax", label: t("Angle max"), unit: "°",
+            { type: "text", key: "angleMax",
+              value: limit(joint?.angle_max), label: t("Angle max"), unit: "°",
               placeholder: t("aucune limite"),
               showIf: (v) => ["pivot", "cylindrique"].includes(v.type) },
-            { type: "text", key: "lengthMin", label: t("Longueur min"),
+            { type: "text", key: "lengthMin",
+              value: limit(joint?.length_min), label: t("Longueur min"),
               unit: "mm", placeholder: t("aucune limite"),
               showIf: (v) => ["glissiere", "cylindrique"].includes(v.type) },
-            { type: "text", key: "lengthMax", label: t("Longueur max"),
+            { type: "text", key: "lengthMax",
+              value: limit(joint?.length_max), label: t("Longueur max"),
               unit: "mm", placeholder: t("aucune limite"),
               showIf: (v) => ["glissiere", "cylindrique"].includes(v.type) },
           ] },
         { label: t("Élément 1"),
           rows: [{ type: "selection", key: "a", accepts: ["asmface"],
+                   value: joint && jointZone(joint.component1, joint.sub1),
                    hint: t("Cliquez une face du premier composant") }] },
         { label: t("Élément 2"),
           rows: [{ type: "selection", key: "b", accepts: ["asmface"],
+                   value: joint && jointZone(joint.component2, joint.sub2),
                    hint: t("Puis une face du second composant") }] },
       ],
       note: t("Le solveur natif repositionne les composants — le premier " +
@@ -571,10 +612,12 @@ export function installAssembly(ctx) {
           say("Contrainte : deux faces de deux composants différents", true);
           return;
         }
-        refreshAssembly(call("add_joint", params));
+        refreshAssembly(joint
+          ? call("edit_joint", { joint: joint.joint, ...params })
+          : call("add_joint", params));
       },
     });
-  });
+  }
 
   document.getElementById("btn-solve").addEventListener("click", () => {
     if (!ctx.assemblyState) {
@@ -698,6 +741,6 @@ export function installAssembly(ctx) {
 
   return {
     refreshAny, refreshAssembly, showAssemblyMeshes, renderAssemblyTree,
-    selectComponent, clearAssemblyView, tickExplode,
+    selectComponent, clearAssemblyView, tickExplode, editJoint,
   };
 }

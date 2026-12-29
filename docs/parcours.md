@@ -234,7 +234,7 @@ enregistrement, bride passée de 12 à 16 mm, réouverture.
 | 64 | Assemblage enregistré puis rouvert : l'arbre est là, la vue est vide. Les liens partaient du dossier temporaire de la première insertion. | **Corrigé** : les liens sont refaits depuis le dossier choisi ; ceux d'un fichier plus ancien sont retrouvés à l'ouverture, une pièce introuvable est nommée (selftest p175, p176). |
 | 65 | Pièce libre cliquée avant la pièce fixée : la pièce fixée se déplace, et un ensemble déjà contraint se défait sous « Assemblage à jour ». | **Corrigé** : la pièce qui tient au bâti ne bouge pas, quel que soit l'ordre des clics ; une contrainte qui déplacerait une pièce fixée est refusée (selftest p177). |
 | 66 | Ctrl+S sur un assemblage neuf l'écrit sans rien demander dans le dossier temporaire, où le suivant l'écrase. | **Corrigé** : le premier enregistrement demande où l'écrire (selftest p175). |
-| 67 | Une contrainte posée ne se modifie pas (renommer, commenter, supprimer seulement). | À discuter. |
+| 67 | Une contrainte posée ne se modifie pas (renommer, commenter, supprimer seulement). | **Corrigé** : double-clic ou « Modifier » rouvre le panneau (selftest p178). |
 | 68 | Distance : le côté dépend de l'ordre des clics ; une valeur négative ferme le panneau et perd les faces choisies. | À discuter. |
 | 69 | Supprimer un composant laisse ses contraintes dans l'arbre. | À discuter. |
 | 70 | Répéter : en ligne seulement, pas autour d'un axe ; les copies n'ont pas de contrainte. | À discuter. |

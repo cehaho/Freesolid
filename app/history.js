@@ -54,6 +54,7 @@ export const STEP_LABELS = {
   insert_component: "Insérer un composant",
   move_component: "Déplacer un composant",
   add_joint: "Contrainte d'assemblage",
+  edit_joint: "Contrainte modifiée",
   // Ces ops tombaient sur le repli générique : même texte, désormais
   // explicite (tests/js/coherence.test.mjs). Un libellé précis viendra.
   add_curve3d: "Fonction", add_delete_face: "Fonction",
