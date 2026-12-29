@@ -387,3 +387,39 @@ def p178_modifier_contrainte(self, mark, report, etat):
     self._doc.getObject(lu["joint"]).removeProperty("FreeSolidMate")
     report["p178_fichier_ancien"] = self.joint_params(
         lu["joint"])["type"] == "concentrique"
+
+
+def p216_corps_insere(self, mark, report, etat):
+    mark("p216: assemblage — le corps inséré est celui qui reste")
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+
+    def bloc(x, merge=True):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, x, 0, x + 10, 10)
+        self.sketch_finish(sketch)
+        self.add_pad(10, sketch=sketch, merge=merge)
+        return self._require_body().Name
+
+    # Le premier corps fond dans le second.
+    self.new_part("Fondus")
+    outil = bloc(0)
+    garde = bloc(5, merge=False)
+    self.set_active_body(garde)
+    self.add_boolean(outil, type="fuse")
+    fondus = os.path.join(dossier, "fondus.FCStd")
+    self.save_part(fondus)
+    # Deux corps qui restent.
+    self.new_part("Deux corps")
+    bloc(0)
+    bloc(30, merge=False)
+    deux = os.path.join(dossier, "deux.FCStd")
+    self.save_part(deux)
+
+    self.new_assembly()
+    un = self.insert_component(fondus)
+    lien = self._doc.getObject(un["components"][0]["name"])
+    report["p216_corps_fondu"] = (
+        lien.LinkedObject.Name == garde and "left_out" not in un
+        and abs(lien.LinkedObject.Shape.Volume - 1500) < 1e-6)
+    report["p216_corps_laisses_dits"] = (
+        self.insert_component(deux).get("left_out") == 1)

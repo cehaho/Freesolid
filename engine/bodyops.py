@@ -30,7 +30,8 @@ BODYOP_PROP = "FreeSolidBodyOp"
 BODYOP_OF = "FreeSolidBodyOpOf"
 
 BODYOP_LABELS = {
-    "move": "Déplacer/Copier des corps",
+    # Court : le dossier montre « Déplacer/Copier1[2] » en entier.
+    "move": "Déplacer/Copier",
     "scale": "Échelle",
     "split": "Fractionner",
     "insert": "Pièce insérée",
