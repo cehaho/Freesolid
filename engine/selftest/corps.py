@@ -350,3 +350,154 @@ def p195_travail_sur_corps_rouvert(self, mark, report, etat):
     report["p195_rouvrir_et_modifier"] = (
         same and kinds == ["split", "scale", "move"]
         and volumes == [8000, 1000, 8000])
+
+
+def p198_piece_inseree_suit_son_fichier(self, mark, report, etat):
+    mark("p198: une pièce insérée suit son fichier, sans rien perdre")
+    from engine.kernel import dispatch
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    part = os.path.join(folder, "socle.FCStd")
+    whole = os.path.join(folder, "ensemble.FCStd")
+    self.new_part("Socle")
+    pad = _box(self, 0, 0, 20, 20, 10)
+    self.save_part(part)
+    self.new_part("Ensemble")
+    host = _row(self.add_part(part), "insert")["name"]
+    name = self._require_body().Name
+
+    def corner():
+        """L'arête verticale du coin (20, 20) : son rang."""
+        return next(i for i, e in enumerate(self._require_body().Shape.Edges)
+                    if all(abs(v.X - 20) < 1e-6 and abs(v.Y - 20) < 1e-6
+                           for v in e.Vertexes))
+
+    self.add_fillet(3, edges=[corner()])
+    self.save_part(whole)
+
+    def edit(change):
+        """Modifie le socle, puis rouvre la pièce."""
+        self.open_part(part)
+        change()
+        self.save_part(part)
+        self.open_part(whole)
+        return _row(self.get_tree(), "insert")["op_state"]["file_state"]
+
+    def rounds():
+        return [tuple(round(c) for c in f.CenterOfMass)
+                for f in self._doc.getObject(name).Shape.Faces
+                if f.Surface.TypeId == "Part::GeomCylinder"]
+
+    def update():
+        reply = dispatch(self, "update_inserted_part", {"feature": host})
+        return reply["ok"]
+
+    def notch():
+        state = self.sketch_start(plane="XY")
+        self.sketch_add_rectangle(state["sketch"], -1, -1, 5, 5)
+        self.sketch_finish(state["sketch"])
+        self.add_pocket(50, sketch=state["sketch"], reversed=True)
+
+    # Réenregistré sans changement : rien à mettre à jour.
+    same = (edit(lambda: None) == "changed"
+            and self.inserted_parts_check() == {"parts": []}
+            and _row(self.get_tree(), "insert")["op_state"]["file_state"]
+            == "ok")
+    changed = (edit(lambda: self.set_params(pad, {"length": 16})) == "changed"
+               and [p["state"] for p in self.inserted_parts_check()["parts"]]
+               == ["changed"])
+    higher = update() and rounds() == [(19, 19, 8)]
+    self.undo()
+    undone = rounds() == [(19, 19, 5)]
+    self.redo()
+    self.save_part(whole)
+    report["p198_suivre"] = same and changed and higher and undone
+    # Une encoche change l'ordre des arêtes : le congé garde la sienne,
+    # aussi quand la pièce insérée se déplace.
+    edit(notch)
+    kept = update() and rounds() == [(19, 19, 8)]
+    self.set_params(host, {"x": 100})
+    report["p198_conge_garde_son_arete"] = kept and rounds() == [
+        (119, 19, 8)]
+    self.set_params(host, {"x": 0})
+    self.save_part(whole)
+    # L'arête du congé disparaît du fichier : refusé, rien ne bouge.
+    volume = self._doc.getObject(name).Shape.Volume
+
+    def eat():
+        self.add_chamfer(2, edges=[corner()])
+
+    edit(eat)
+    refused = (not update() and _near(
+        self._doc.getObject(name).Shape.Volume, volume)
+        and self._doc.getObject(host) is not None
+        and _row(self.get_tree(), "insert")["op_state"]["file_state"]
+        == "changed")
+    self.set_params(host, {"follow": False})
+    locked = (_row(self.get_tree(), "insert")["op_state"]["file_state"]
+              == "locked" and self.inserted_parts_check() == {"parts": []})
+    self.set_params(host, {"follow": True})
+    # Fichier illisible, puis absent : la pièce garde ce qu'elle avait.
+    with open(part, "wb") as broken:
+        broken.write(b"pas une piece")
+    unreadable = [p["state"] for p in self.inserted_parts_check()["parts"]]
+    os.remove(part)
+    missing = [p["state"] for p in self.inserted_parts_check()["parts"]]
+    report["p198_rien_perdu"] = (
+        refused and locked and unreadable == ["unreadable"]
+        and missing == ["missing"] and not update()
+        and _near(self._doc.getObject(name).Shape.Volume, volume))
+
+
+def p199_corps_du_fichier_insere(self, mark, report, etat):
+    mark("p199: un corps ajouté ou ôté dans le fichier d'une pièce insérée")
+    from engine.kernel import dispatch
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    part = os.path.join(folder, "goupilles.FCStd")
+    whole = os.path.join(folder, "ensemble.FCStd")
+    self.new_part("Goupilles")
+    _box(self, 0, 0, 4, 4, 10)
+    first = self._require_body().Name
+    self.add_body()
+    _box(self, 10, 0, 4, 4, 10)
+    self.save_part(part)
+    self.new_part("Ensemble")
+    host = _row(self.add_part(part), "insert")["name"]
+    pins = [b["name"] for b in self.get_tree()["bodies"] if b["has_solid"]]
+    self.set_active_body(pins[1])
+    self.add_chamfer(1, edges=[0])
+    volume = self._doc.getObject(pins[1]).Shape.Volume
+    self.save_part(whole)
+
+    def edit(change):
+        self.open_part(part)
+        change()
+        self.save_part(part)
+        self.open_part(whole)
+        return dispatch(self, "update_inserted_part", {"feature": host})
+
+    def third():
+        self.add_body()
+        _box(self, 20, 0, 4, 4, 10)
+
+    added = edit(third)["ok"] and len(
+        [b for b in self.get_tree()["bodies"] if b["has_solid"]]) == 3
+    self.save_part(whole)
+    # Le premier corps s'en va : le chanfrein reste sur le deuxième.
+    gone = edit(lambda: self.add_remove_bodies([{"name": first}]))["ok"]
+    left = [b["name"] for b in self.get_tree()["bodies"] if b["has_solid"]]
+    report["p199_corps_ajoute_ou_ote"] = (
+        added and gone and pins[0] not in left and len(left) == 2
+        and _near(self._doc.getObject(pins[1]).Shape.Volume, volume))
+    self.save_part(whole)
+    # Celui qui porte un chanfrein ne part pas tout seul.
+    second = [b for b in left if b != pins[1]]
+
+    def drop():
+        name = next(b["name"] for b in self.get_tree()["bodies"]
+                    if b["has_solid"])
+        self.add_remove_bodies([{"name": name}])
+
+    reply = edit(drop)
+    report["p199_corps_utilise_garde"] = (
+        not reply["ok"] and "confirm" not in reply and len(second) == 1
+        and _near(self._doc.getObject(pins[1]).Shape.Volume, volume))

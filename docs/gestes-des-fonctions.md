@@ -46,7 +46,7 @@ Tenir la grille à jour : une fonction ajoutée ou corrigée met sa ligne à jou
 | Déplacer/Copier des corps | oui | le panneau de la création, au rang : corps, translation ou rotation (axe ou arête), nombre de copies | — | oui | oui (drapeau) | oui (rotation, arête, copies, refus) |
 | Échelle | oui | le panneau de la création, au rang : corps, facteur unique ou par axe, centre | — | oui | oui (drapeau) | oui (facteur, centre, par axe) |
 | Fractionner | oui | le panneau de la création, au rang : corps, plan d'origine, plan de référence ou surface | — | oui | oui (drapeau) | oui (plan de référence décalé, refus d'une surface née après) |
-| Insérer une pièce | oui, après le choix du fichier | position ; « Relire le fichier » reprend la pièce d'origine | le fichier (on supprime et on insère l'autre) | oui | oui (drapeau) | oui (position, relire) |
+| Insérer une pièce | oui, après le choix du fichier | position, suivre ou non le fichier, le relire, en choisir un autre | — | oui | oui (drapeau) | oui (position, relire, fichier changé, absent ou illisible, corps ajouté ou ôté) |
 | Plan de référence | oui + fantôme | le panneau de la création, sur la pièce à son rang : sa définition (décalé d'une face ou d'un plan d'origine, trois points, arête et angle, perpendiculaire à une courbe, tangent à un cylindre, mi-distance de deux faces avec FreeCAD 26.3), ses appuis, ses cotes | — | oui + fantôme | oui (drapeau) | oui |
 | Axe de référence | oui | le panneau de la création, sur la pièce à son rang : axe d'origine ou arête droite ou circulaire | — | oui | oui (drapeau) | oui |
 | Point de référence | oui | le panneau de la création, sur la pièce à son rang : sommet, centre d'une arête circulaire ou coordonnées | — | oui | oui (drapeau) | oui |
