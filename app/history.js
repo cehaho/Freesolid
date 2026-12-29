@@ -95,8 +95,8 @@ export function undoStepLabel(op) {
   return "Modification";
 }
 
-/** Les lignes d'arbre (fonctions, leurs esquisses, surfaces) que garde
- *  `keep`, chacune une fois : nom -> ligne. */
+/** Les lignes d'arbre (fonctions de tous les corps, leurs esquisses,
+ *  surfaces) que garde `keep`, chacune une fois : nom -> ligne. */
 function treeRows(tree, keep) {
   const rows = new Map();
   const visit = (items) => {
@@ -106,6 +106,7 @@ function treeRows(tree, keep) {
     }
   };
   visit(tree?.features);
+  visit(tree?.other_features);
   visit(tree?.surfaces);
   return rows;
 }

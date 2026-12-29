@@ -202,6 +202,15 @@ describe("newTreeProblem", () => {
     assert.equal(newTreeProblem(tree("a"), tree()), null);
     assert.equal(newTreeProblem(null, tree("a")), "a");
   });
+
+  it("voit aussi les autres corps, sans se répéter en changeant de corps", () => {
+    const lost = { name: "Fillet", error: true, problem: "a" };
+    const other = { features: [], other_features: [lost] };
+    const active = { features: [lost], other_features: [] };
+    assert.equal(newTreeProblem(tree(), other), "a");
+    assert.equal(newTreeProblem(other, active), null);
+    assert.equal(countTreeErrors(other), 1);
+  });
 });
 
 // Bossage (Pad) sur son esquisse, enlèvement (Pocket) sur la sienne : les
