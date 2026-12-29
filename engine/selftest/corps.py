@@ -37,8 +37,8 @@ def _refused(call):
     return False
 
 
-def p190_deplacer_un_corps(self, mark, report, etat):
-    mark("p190: déplacer, tourner un corps — la suite et l'amont suivent")
+def p196_deplacer_un_corps(self, mark, report, etat):
+    mark("p196: déplacer, tourner un corps — la suite et l'amont suivent")
     from engine.kernel import dispatch
     self.new_part("Déplacer un corps")
     pad = _box(self, 0, 0, 20, 10, 5)
@@ -59,7 +59,7 @@ def p190_deplacer_un_corps(self, mark, report, etat):
     feature = {g.get("feature") for g in self.tessellate()["groups"]}
     # En 1.x les noms de faces ne passent pas le déplacement : elle le désigne.
     named = feature in ({pad, fillet}, {host["name"], fillet})
-    report["p190_deplacer"] = (moved and follows and named
+    report["p196_deplacer"] = (moved and follows and named
                                and host["op_state"]["dx"] == 30)
     # Rééditer : tourner de 90° autour du centre, à son rang.
     ghost = self.preview("set_params", {
@@ -75,7 +75,7 @@ def p190_deplacer_un_corps(self, mark, report, etat):
         abs(v.X) < 1e-6 and abs(v.Y) < 1e-6 for v in e.Vertexes))
     self.set_params(host["name"], {"edge": edge, "angle": 180})
     box = body.Shape.BoundBox
-    report["p190_tourner"] = (
+    report["p196_tourner"] = (
         turned and len(ghost["positions"]) > 0
         and _near(box.XMin, -20) and _near(box.XMax, 0)
         and _near(box.YMin, -10) and _near(box.YMax, 0))
@@ -96,17 +96,17 @@ def p190_deplacer_un_corps(self, mark, report, etat):
     back = _near(self._doc.getObject(name).Shape.BoundBox.XMin, -20)
     self.rebuild()
     rebuilt = _near(self._doc.getObject(name).Shape.BoundBox.XMin, -20)
-    report["p190_barre_desactiver_supprimer"] = (
+    report["p196_barre_desactiver_supprimer"] = (
         above and below and off and on and gone and back and rebuilt)
-    report["p190_refus"] = (
+    report["p196_refus"] = (
         _refused(lambda: self.add_move_bodies(dx=0))
         and _refused(lambda: self.add_move_bodies(mode="rotate", angle=0))
         and _refused(lambda: self.add_move_bodies(["Absent"], dx=1))
         and len(self._body_op_hosts()) == 1)
 
 
-def p191_copier_des_corps(self, mark, report, etat):
-    mark("p191: copier un corps — les copies suivent, se modifient, partent")
+def p197_copier_des_corps(self, mark, report, etat):
+    mark("p197: copier un corps — les copies suivent, se modifient, partent")
     from engine.kernel import dispatch
     self.new_part("Copier un corps")
     pad = _box(self, 0, 0, 10, 10, 5)
@@ -115,7 +115,7 @@ def p191_copier_des_corps(self, mark, report, etat):
     tree = self.add_move_bodies([source], dx=20, copies=2)
     host = _row(tree, "move")
     copies = [b["name"] for b in tree["bodies"] if b["name"] != source]
-    report["p191_copies"] = (
+    report["p197_copies"] = (
         [_center(self, n) for n in [source] + copies]
         == [(5, 5, 2.5), (25, 5, 2.5), (45, 5, 2.5)]
         and tree["tip"] == pad
@@ -147,7 +147,7 @@ def p191_copier_des_corps(self, mark, report, etat):
     off = [b["name"] for b in self.get_tree()["bodies"]] == [source]
     self.set_suppressed([host["name"]], False)
     on = len(self.get_tree()["bodies"]) == 3
-    report["p191_suivre_et_barre"] = (follow and alone and asked and hidden
+    report["p197_suivre_et_barre"] = (follow and alone and asked and hidden
                                       and off and on)
     # Ne plus copier : le corps se déplace lui-même.
     self._confirmed = True
@@ -155,7 +155,7 @@ def p191_copier_des_corps(self, mark, report, etat):
         tree = self.set_params(host["name"], {"copies": 0})
     finally:
         self._confirmed = False
-    report["p191_copier_devient_deplacer"] = (
+    report["p197_copier_devient_deplacer"] = (
         [b["name"] for b in tree["bodies"]] == [source]
         and _center(self, source) == (25, 5, 4.5))
 
