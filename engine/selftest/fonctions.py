@@ -207,6 +207,46 @@ def p2_depouille_coque(self, mark, report, etat):
     report["p2_thickness_ok"] = not any(
         f["error"] for f in tree["features"])
 
+    # Comme dans les modeleurs courants : les quatre flancs d'un coup,
+    # par rapport à la face du dessous ; le sens s'inverse, et la
+    # réédition relit faces, face neutre et sens.
+    from engine.kernel import dispatch
+    self.new_part("Pièce dépouille")
+    self.add_rect_sketch(40, 20)
+    self.add_pad(10)
+    tip = self._require_body().Tip
+    faces = tip.Shape.Faces
+    sides = [i for i, f in enumerate(faces) if abs(f.normalAt(0, 0).z) < 0.1]
+    bottom = next(i for i, f in enumerate(faces) if f.normalAt(0, 0).z < -0.9)
+    vol = float(self._require_body().Shape.Volume)
+    out = dispatch(self, "add_draft", {"faces": sides, "angle": 5,
+                                       "neutral_face": bottom})
+    body = self._require_body()
+    draft = body.Tip
+    entry = next(f for f in out["result"]["features"]
+                 if f["name"] == draft.Name) if out.get("ok") else {}
+    inward = float(body.Shape.Volume)
+    report["p2_draft_plusieurs_faces_face_neutre"] = (
+        out.get("ok") is True and inward < vol - 1
+        and entry.get("draft", {}).get("faces") == sides
+        and entry.get("draft", {}).get("neutral_face") == bottom)
+    edit = dispatch(self, "set_params", {"feature": draft.Name,
+                                         "values": {"reversed": True}})
+    report["p2_draft_sens_inverse"] = (
+        edit.get("ok") is True and float(body.Shape.Volume) > vol + 1
+        and bool(draft.Reversed))
+    # Deux flancs seulement : la face neutre reste la sienne.
+    edit = dispatch(self, "set_params", {"feature": draft.Name,
+                                         "values": {"faces": sides[:2]}})
+    report["p2_draft_faces_reeditees"] = (
+        edit.get("ok") is True
+        and self._draft_neutral_face_id(draft) == bottom
+        and len(draft.Base[1]) == 2)
+    bad = dispatch(self, "add_draft", {"faces": sides, "angle": 5,
+                                       "neutral_face": sides[0]})
+    report["p2_draft_face_neutre_depouillee_refusee"] = (
+        bad.get("ok") is False)
+
 
 def p4_apercu_jaune(self, mark, report, etat):
     mark("p4: aperçu jaune (exécuté puis annulé)")
@@ -498,6 +538,13 @@ def p8_plan_decale_lissage(self, mark, report, etat):
                  if f["type"] == "PartDesign::Plane")
     report["p8_datum_has_placement"] = any(
         "placement" in f for f in tree["features"])
+    # Comme un corps, un plan de référence se masque et se réaffiche.
+    hidden = self.set_hidden([datum], True)
+    shown = self.set_hidden([datum], False)
+    report["p8_datum_hides"] = (
+        any(f["name"] == datum and f.get("hidden") for f in hidden["features"])
+        and not any(f["name"] == datum and f.get("hidden")
+                    for f in shown["features"]))
     self.add_rect_sketch(40, 40)
     base_sk = self._latest_sketch().Name
     state = self.sketch_start(datum=datum)
@@ -809,6 +856,21 @@ def p44_trou_place_par_cote(self, mark, report, etat):
     report["p44_cotation_intelligente"] = corner_ok and unmoved and kinds == [
         ("Radius", 5.0), ("Distance", 20.0), ("Distance", 30.0),
         ("DistanceX", 10.0)]
+    # Cercles concentriques : la cote de diamètre posée à gauche y reste
+    # (angle vu du centre), loin de celle de l'autre cercle.
+    import math
+    name = self.sketch_start()["sketch"]
+    self.sketch_add_circle(name, 0, 0, 20)
+    self.sketch_add_circle(name, 0, 0, 18)
+    loose = self.sketch_dim(name, 1)["dims"][-1]
+    ring = self.sketch_dim(name, 0, at=[-30, 0])["dims"][-1]
+    turned = self.sketch_place_dim(name, ring["id"], math.pi / 2)
+    turned = next(d for d in turned["dims"] if d["id"] == ring["id"])
+    report["p44_cote_cercle_posee"] = (
+        loose["offset"] is None
+        and ring["type"] == "Diameter" and ring["offset"] is not None
+        and abs(ring["offset"] - math.pi) < 1e-6
+        and abs(turned["offset"] - math.pi / 2) < 1e-6)
     report["p44_cotes_hv"] = (
         [d["type"] for d in dims] == ["DistanceX", "DistanceY"]
         and all(d["value"] > 0 for d in dims)
@@ -845,6 +907,24 @@ def p41_percage_centres_cliques(self, mark, report, etat):
         abs(removed - 2 * math.pi * 9 * 8) < 1e-2
         and tree["features"][-1]["type"] == "PartDesign::Hole"
         and len(tree["features"]) == 2)
+    # Le diamètre du perçage tient les rayons : centres placés, l'esquisse
+    # est définie (avant : sous-contrainte à jamais, rayons libres).
+    import Sketcher
+    sketch = self._require_doc().getObject(
+        tree["features"][-1]["name"]).Profile[0]
+    loose = self.sketch_state(sketch.Name)
+    for index, geo in enumerate(sketch.Geometry):
+        sketch.addConstraint(Sketcher.Constraint(
+            "DistanceX", -1, 1, index, 3, geo.Center.x))
+        sketch.addConstraint(Sketcher.Constraint(
+            "DistanceY", -1, 1, index, 3, geo.Center.y))
+    self._recompute()
+    placed = self.sketch_state(sketch.Name)
+    report["p41_esquisse_percage_definie"] = (
+        loose["definition"] == "under"
+        and placed["definition"] == "full" and placed["dof"] == 0
+        and placed["fullyConstrained"]
+        and self._sketch_definition(sketch) == "full")
 
 
 def p57_chanfrein_sommet(self, mark, report, etat):
@@ -4679,13 +4759,16 @@ def p114_coque_depouille_rechoisissent(self, mark, report, etat):
     moved = (done.get("ok") is True
              and list(draft.Base[1]) == ["Face{}".format(other + 1)]
              and entry(done["result"], draft.Name).get("draft")
-             == {"face": other, "neutral": "XY"} and clean())
+             == {"faces": [other], "face": other, "neutral": "XY",
+                 "neutral_face": None, "reversed": False} and clean())
     parallel = call("set_params", feature=draft.Name,
                     values={"neutral": "XZ"})
     unknown = call("set_params", feature=draft.Name, values={"neutral": "AB"})
     foreign = call("set_params", feature=pad.Name, values={"neutral": "XY"})
     report["p114_depouille_rechoisit_face_et_plan"] = (
-        listed == {"face": side, "neutral": "XY"} and at_rank and moved
+        listed == {"faces": [side], "face": side, "neutral": "XY",
+                   "neutral_face": None, "reversed": False}
+        and at_rank and moved
         and parallel.get("ok") is False
         and self._draft_neutral_token(draft) == "XY"
         and unknown.get("ok") is False and foreign.get("ok") is False
@@ -4744,7 +4827,9 @@ def p115_percage_rechoisit_ses_positions(self, mark, report, etat):
     flank = call("set_params", feature=hole.Name, values={
         "positions": {"face": side, "points": [[20, 0, 5]]}})
     moved = (flank.get("ok") is True
-             and (entry(flank["result"], hole.Name).get("positions") or {})
+             and {k: v for k, v in (entry(flank["result"], hole.Name)
+                                     .get("positions") or {}).items()
+                  if k != "normal"}
              == {"face": side, "points": [[20, 0, 5]]} and clean())
     call("undo")
     back = entry(self.get_tree(), hole.Name).get("positions") or {}
@@ -7464,6 +7549,18 @@ def p154_numerotation_des_fonctions(self, mark, report, etat):
     dispatch(self, "add_pad", {"length": 5})
     report["p154_numero_libre_apres_annuler"] = (
         self._require_body().Tip.Label == self._t("Extrusion") + "2")
+    # Une esquisse qui s'ouvre a déjà son numéro (pas « Esquisse001 »).
+    opened = dispatch(self, "sketch_start", {})["result"]["sketch"]
+    report["p154_esquisse_numerotee_des_l_ouverture"] = (
+        self._require_doc().getObject(opened).Label
+        == self._t("Esquisse") + "3")
+    # La page rechargée retrouve l'esquisse ouverte (ping), plus rien
+    # une fois quittée.
+    report["p154_ping_dit_l_esquisse_ouverte"] = (
+        self.ping()["sketch"] == opened)
+    dispatch(self, "sketch_cancel", {"sketch": opened})
+    report["p154_ping_sans_esquisse_apres_sortie"] = (
+        self.ping()["sketch"] == "")
 
 
 def p153_face_rognee_reste_a_sa_creatrice(self, mark, report, etat):
@@ -7514,3 +7611,749 @@ def p153_face_rognee_reste_a_sa_creatrice(self, mark, report, etat):
                and f.Surface.__class__.__name__ == "Plane")
     drag = self.face_drag_info(top)["drag"] or {}
     report["p153_tirer_le_dessus"] = drag.get("feature") == pad
+
+
+def p157_coque_sur_piece_chanfreinee(self, mark, report, etat):
+    mark("p157: coque d'une pièce chanfreinée")
+    # Comme dans les modeleurs courants : un bloc dont une face est
+    # chanfreinée se creuse. Le mode par défaut d'OpenCascade y rend un
+    # solide invalide ; la coque réessaie avec l'intersection des faces.
+    self.new_part("Coque chanfreinée")
+    self.add_rect_sketch(100, 40)
+    self.add_pad(30)
+    body = self._require_body()
+
+    def plane_at(axis, value):
+        for index, face in enumerate(body.Shape.Faces):
+            if (abs(getattr(face.CenterOfMass, axis) - value) < 0.05
+                    and face.Surface.__class__.__name__ == "Plane"):
+                return index
+        return None
+
+    self.add_chamfer(size=2, face=plane_at("y", -20))
+    before = float(body.Shape.Volume)
+    self.add_thickness(faces=[plane_at("x", 50)], thickness=2)
+    shell = body.Tip
+    report["p157_coque_sur_piece_chanfreinee"] = (
+        shell.TypeId == "PartDesign::Thickness" and shell.Shape.isValid()
+        and 20000 < float(body.Shape.Volume) < before / 2)
+
+
+def p161_decalage_de_la_face_d_arrivee(self, mark, report, etat):
+    mark("p161: jusqu'à la face, décalage avant la face ou au-delà")
+    # Comme dans les modeleurs courants : un décalage positif arrête la
+    # fonction avant la face, « Inverser le décalage » (négatif) la mène
+    # au-delà — en extrusion comme en enlèvement, quel que soit le côté
+    # d'où la face est abordée.
+    from engine.kernel import dispatch
+    self.new_part("Décalage d'arrivée")
+
+    def sketch(x1, y1, x2, y2, **where):
+        name = self.sketch_start(**where)["sketch"]
+        self.sketch_add_rectangle(name, x1, y1, x2, y2)
+        self.sketch_finish(name)
+        return name
+
+    sketch(0, 0, 10, 10, plane="XY")
+    self.add_pad(30)                          # bloc 10 × 10 × 30
+    body = self._require_body()
+
+    def face_at(z):
+        return next(i for i, f in enumerate(body.Shape.Faces)
+                    if abs(f.CenterOfMass.z - z) < 1e-6)
+
+    top, bottom = face_at(30), face_at(0)
+
+    def volume(op, offset, **where):
+        sketch(*where.pop("rect"), **where)
+        answer = dispatch(self, op, {"cond": "face", "offset": offset,
+                                     "face": where.pop("face", top)})
+        value = float(self._require_body().Shape.Volume)
+        if answer.get("ok"):
+            dispatch(self, "undo", {})
+        dispatch(self, "undo", {})
+        return value
+
+    def near(a, b):
+        return abs(a - b) < 1e-6
+
+    # Extrusion à côté du bloc, jusqu'au plan de sa face du dessus.
+    beside = dict(rect=(20, 0, 30, 10), plane="XY")
+    pad_short = volume("add_pad", 5, **dict(beside))
+    pad_beyond = volume("add_pad", -5, **dict(beside))
+    # Enlèvement depuis le dessus jusqu'à la face du dessous.
+    sketch(2, 2, 8, 8, face=top)
+    out = dispatch(self, "add_pocket", {"cond": "face", "face": bottom,
+                                        "offset": 5})
+    pocket_short = float(body.Shape.Volume) if out.get("ok") else None
+    dispatch(self, "undo", {})
+    dispatch(self, "undo", {})
+    sketch(2, 2, 8, 8, face=top)
+    out = dispatch(self, "add_pocket", {"cond": "face", "face": bottom,
+                                        "offset": -5})
+    pocket_beyond = float(body.Shape.Volume) if out.get("ok") else None
+    dispatch(self, "undo", {})
+    dispatch(self, "undo", {})
+    report["p161_avant_la_face_ou_au_dela"] = (
+        near(pad_short, 3000 + 2500) and near(pad_beyond, 3000 + 3500)
+        and pocket_short is not None and near(pocket_short, 3000 - 36 * 25)
+        and pocket_beyond is not None and near(pocket_beyond, 3000 - 36 * 30))
+
+    # Réédition : le décalage relu garde son sens, l'inverser le retourne.
+    sketch(20, 0, 30, 10, plane="XY")
+    dispatch(self, "add_pad", {"cond": "face", "face": top, "offset": 5})
+    pad = body.Tip
+    read = self._extrude_state(pad)["offset"]
+    edit = dispatch(self, "set_params", {"feature": pad.Name,
+                                         "values": {"offset": -5}})
+    report["p161_reedition_du_decalage"] = (
+        near(read, 5) and edit.get("ok") is True
+        and near(self._extrude_state(pad)["offset"], -5)
+        and near(float(body.Shape.Volume), 3000 + 3500))
+
+
+def p162_symetrie_par_une_face(self, mark, report, etat):
+    mark("p162: symétrie par rapport à une face plane de la pièce")
+    # Comme dans les modeleurs courants : le plan de symétrie peut être
+    # une face plane cliquée, pas seulement un plan d'origine.
+    from engine.kernel import dispatch
+    self.new_part("Symétrie par une face")
+
+    def block(x1, y1, x2, y2, height):
+        name = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(name, x1, y1, x2, y2)
+        self.sketch_finish(name)
+        self.add_pad(height)
+
+    block(0, 0, 10, 10, 10)                     # cube 1000
+    block(10, 3, 15, 7, 10)                     # bossage 200, x 10 → 15
+    body = self._require_body()
+    boss = body.Tip
+
+    def face_at_x(x):
+        return next(i for i, f in enumerate(body.Shape.Faces)
+                    if abs(f.CenterOfMass.x - x) < 1e-6
+                    and abs(f.normalAt(0, 0).x) > 0.99)
+
+    def near(a, b):
+        return abs(a - b) < 1e-6
+
+    out = dispatch(self, "add_mirror", {"features": [boss.Name],
+                                        "face": face_at_x(15)})
+    mirror = body.Tip
+    box = body.Shape.BoundBox
+    state = self._pattern_state(mirror)
+    report["p162_symetrie_par_une_face"] = (
+        out.get("ok") is True and near(float(body.Shape.Volume), 1400)
+        and near(box.XMax, 20) and state.get("plane") is None
+        and isinstance(state.get("face"), int))
+
+    # Réédition : la face droite du cube (x = 10) — la copie rentre dans
+    # le cube, seul le bossage d'origine dépasse.
+    base = mirror.BaseFeature
+    side = next(i for i, f in enumerate(base.Shape.Faces)
+                if abs(f.CenterOfMass.x - 10) < 1e-6
+                and f.normalAt(0, 0).x > 0.99)
+    edit = dispatch(self, "set_params", {"feature": mirror.Name,
+                                         "values": {"mirror_face": side}})
+    box = body.Shape.BoundBox
+    report["p162_reedition_de_la_face"] = (
+        edit.get("ok") is True and near(float(body.Shape.Volume), 1200)
+        and near(box.XMin, 0) and near(box.XMax, 15)
+        and self._pattern_state(mirror).get("face") == side)
+
+    # Une face qui n'existe pas est refusée, la pièce ne bouge pas.
+    bad = dispatch(self, "set_params", {"feature": mirror.Name,
+                                        "values": {"mirror_face": 999}})
+    report["p162_face_inconnue_refusee"] = (
+        bad.get("ok") is False and near(float(body.Shape.Volume), 1200)
+        and self._pattern_state(mirror).get("face") == side)
+
+    # Un plan de référence sert aussi de plan de symétrie : décalé de
+    # 15 mm du plan de droite, il rejoue le bout du bossage (x = 15).
+    tree = self.add_datum_plane(base="YZ", offset=15)
+    datum = next(f["name"] for f in tree["features"]
+                 if f["type"] == "PartDesign::Plane")
+    edit = dispatch(self, "set_params", {"feature": mirror.Name,
+                                         "values": {"mirror_datum": datum}})
+    box = body.Shape.BoundBox
+    state = self._pattern_state(mirror)
+    report["p162_symetrie_par_un_plan_de_reference"] = (
+        edit.get("ok") is True and near(float(body.Shape.Volume), 1400)
+        and near(box.XMax, 20) and state.get("datum") == datum
+        and state.get("face") is None and state.get("plane") is None)
+    # Créée d'emblée sur ce plan ; un nom qui n'en est pas un est refusé.
+    out = dispatch(self, "add_mirror", {"features": [boss.Name],
+                                        "datum": datum})
+    bad = dispatch(self, "add_mirror", {"features": [boss.Name],
+                                        "datum": boss.Name})
+    report["p162_symetrie_creee_sur_un_plan"] = (
+        out.get("ok") is True
+        and self._pattern_state(body.Tip).get("datum") == datum
+        and bad.get("ok") is False)
+
+
+def p163_revolution_deux_directions_et_arete(self, mark, report, etat):
+    mark("p163: révolution en deux directions, autour d'une arête cliquée")
+    # Comme dans les modeleurs courants : l'axe peut être une arête droite
+    # de la pièce, et la révolution peut tourner des deux côtés du profil
+    # (deux angles, un tour au plus).
+    import math
+    from engine.kernel import dispatch
+    self.new_part("Révolution deux directions")
+
+    def sketch(x1, y1, x2, y2, **where):
+        name = self.sketch_start(**where)["sketch"]
+        self.sketch_add_rectangle(name, x1, y1, x2, y2)
+        self.sketch_finish(name)
+        return name
+
+    sketch(0, 0, 10, 10, plane="XY")
+    self.add_pad(10)                          # cube 10³
+    body = self._require_body()
+    edge = next(i for i, e in enumerate(body.Shape.Edges)
+                if all(abs(v.X - 10) < 1e-6 and abs(v.Y) < 1e-6
+                       for v in e.Vertexes))
+
+    def near(a, b):
+        return abs(a - b) < 1e-6
+
+    # Profil 4 × 4 contre l'arête verticale (x = 10, y = 0), en haut :
+    # un tour complet creuse un quart de cylindre r = 4, h = 4 dans le cube.
+    quarter = 16 * math.pi
+    sketch(6, 6, 10, 10, plane="XZ")
+    out = dispatch(self, "add_groove", {"angle": 30, "angle2": 60,
+                                        "axis": "edge:{}".format(edge)})
+    groove = body.Tip
+    state = self._revolution_state(groove) if out.get("ok") else {}
+    first = float(body.Shape.Volume)
+    flip = dispatch(self, "set_params", {"feature": groove.Name,
+                                         "values": {"reversed": True}})
+    second = float(body.Shape.Volume)
+    # L'angle de la seconde direction est une cote, comme le premier.
+    keys = [p["key"] for p in self.get_params(groove.Name)["params"]]
+    report["p163_angle2_est_une_cote"] = keys.count("angle2") == 1
+    report["p163_deux_angles_autour_de_l_arete"] = (
+        out.get("ok") is True and flip.get("ok") is True
+        and state.get("axis") == "edge:{}".format(edge)
+        and near(state.get("angle2") or 0, 60)
+        and sorted([round(first, 6), round(second, 6)]) == sorted(
+            [round(1000 - quarter / 3, 6), round(1000 - quarter * 2 / 3, 6)]))
+
+    # Réédition : la seconde direction change, puis se ferme.
+    same = dispatch(self, "set_params", {"feature": groove.Name,
+                                         "values": {"angle2": 30}})
+    both30 = float(body.Shape.Volume)
+    closed = dispatch(self, "set_params", {"feature": groove.Name,
+                                           "values": {"angle2": 0,
+                                                      "angle": 360}})
+    report["p163_reedition_de_la_seconde_direction"] = (
+        same.get("ok") is True and near(both30, 1000 - quarter / 3)
+        and closed.get("ok") is True
+        and self._revolution_state(groove)["angle2"] is None
+        and near(float(body.Shape.Volume), 1000 - quarter))
+
+    # La pièce change (cube plus haut) : l'arête née de l'extrusion reste
+    # l'axe, la gorge suit — un lien direct à l'arête s'y perdait.
+    pad = self._require_doc().getObject("Pad")
+    taller = dispatch(self, "set_params", {"feature": pad.Name,
+                                           "values": {"length": 12}})
+    report["p163_l_arete_suit_la_cote"] = (
+        taller.get("ok") is True
+        and self._revolution_state(groove)["axis"] == "edge:{}".format(edge)
+        and near(float(body.Shape.Volume), 1200 - quarter))
+
+    # Refus : plus d'un tour, plan milieu avec deux directions, arête
+    # inconnue — la pièce ne bouge pas.
+    before = float(body.Shape.Volume)
+    count = len(body.Group)
+    refused = [
+        dispatch(self, "set_params", {"feature": groove.Name,
+                                      "values": {"angle": 200,
+                                                 "angle2": 200}}),
+    ]
+    sketch(6, 0, 10, 4, plane="XZ")
+    refused += [
+        dispatch(self, "add_groove", {"angle": 30, "angle2": 30,
+                                      "midplane": True}),
+        dispatch(self, "add_groove", {"angle": 30, "axis": "edge:999"}),
+    ]
+    report["p163_refus"] = (
+        all(r.get("ok") is False for r in refused)
+        and near(float(body.Shape.Volume), before)
+        and len(body.Group) == count + 1)     # la seule esquisse ajoutée
+
+
+def p164_nervure(self, mark, report, etat):
+    mark("p164: nervure d'une équerre")
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    # Équerre en L dans le plan de face, extrudée des deux côtés : le plan
+    # de face la coupe en son milieu.
+    self.new_part("Nervure")
+    sk = self.sketch_start(plane="XZ")["sketch"]
+    corners = [(0, 0), (40, 0), (40, 5), (5, 5), (5, 40), (0, 40)]
+    for (x1, y1), (x2, y2) in zip(corners, corners[1:] + corners[:1]):
+        self.sketch_add_line(sk, x1, y1, x2, y2)
+    self.sketch_finish(sk)
+    self.add_pad(length=30, midplane=True)
+    body = self._require_body()
+    before = float(body.Shape.Volume)
+    count = len(body.Group)
+
+    def rib_sketch(points):
+        name = self.sketch_start(plane="XZ")["sketch"]
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            self.sketch_add_line(name, x1, y1, x2, y2)
+        self.sketch_finish(name)
+        return name
+
+    # Gousset : la ligne d'une aile à l'autre, 3 mm d'épaisseur — le
+    # triangle de 25 × 25 mm.
+    gusset = rib_sketch([(5, 30), (30, 5)])
+    out = call("add_rib", thickness=3)
+    owner = body.Tip
+    tree = out.get("result") or {}
+    item = next((f for f in tree.get("features", ())
+                 if f["name"] == owner.Name), {})
+    added = float(body.Shape.Volume) - before
+    report["p164_gousset"] = (
+        out.get("ok") is True and abs(added - 937.5) < 0.5
+        and len(body.Shape.Solids) == 1
+        and item.get("rib") == {"sketch": gusset, "thickness": 3.0,
+                                "direction": "parallel", "flip": False}
+        and gusset not in [s.Name for s in self._free_sketches()])
+    edit = call("set_params", feature=owner.Name, values={"thickness": 4})
+    report["p164_epaisseur_reeditee"] = (
+        edit.get("ok") is True
+        and abs(float(body.Shape.Volume) - before - 1250) < 0.5)
+    # L'esquisse rééditée : la ligne part plus haut, la nervure suit.
+    sketch = self._get_sketch(gusset)
+    import FreeCAD
+    line = sketch.Geometry[0]
+    line.StartPoint = FreeCAD.Vector(5, 35, 0)
+    sketch.Geometry = [line]
+    self._recompute()
+    report["p164_suit_son_esquisse"] = (
+        float(body.Shape.Volume) - before > 1250 + 10)
+    call("undo")
+    call("undo")
+    report["p164_annulee"] = abs(float(body.Shape.Volume) - before) < 1e-6
+
+    # Réseau linéaire de la nervure, comme d'un bossage : la copie à
+    # 10 mm, puis l'épaisseur rééditée que la copie suit.
+    out = call("add_rib", thickness=3,
+               sketch=rib_sketch([(5, 30), (30, 5)]))
+    rib = body.Tip.Name
+    pattern = call("add_linear_pattern", length=10, count=2, axis="Y",
+                   features=[rib], spacing=True)
+    twice = float(body.Shape.Volume) - before
+    edit = call("set_params", feature=rib, values={"thickness": 4})
+    report["p164_repetee"] = (
+        out.get("ok") is True and pattern.get("ok") is True
+        and abs(twice - 2 * 937.5) < 1 and edit.get("ok") is True
+        and abs(float(body.Shape.Volume) - before - 2 * 1250) < 1)
+    for _ in range(3):
+        call("undo")
+
+    # Ligne trop courte : ses bouts se prolongent jusqu'aux ailes.
+    rib_sketch([(10, 20), (20, 10)])
+    out = call("add_rib", thickness=3)
+    report["p164_prolongee"] = (
+        out.get("ok") is True
+        and abs(float(body.Shape.Volume) - before - 600) < 0.5)
+    call("undo")
+
+    # Normale à l'esquisse : une ligne au-dessus de la semelle descend
+    # jusqu'à elle — 35 × 15 mm sur 2 mm.
+    name = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_line(name, 5, 0, 40, 0)
+    self.sketch_finish(name)
+    sketch = self._get_sketch(name)
+    sketch.AttachmentOffset = FreeCAD.Placement(
+        FreeCAD.Vector(0, 0, 20), FreeCAD.Rotation())
+    self._recompute()
+    out = call("add_rib", thickness=2, direction="normal")
+    report["p164_normale"] = (
+        out.get("ok") is True
+        and abs(float(body.Shape.Volume) - before - 1050) < 0.5)
+    call("undo")
+
+    # Refus : un contour fermé, une ligne dans le vide.
+    closed = self.sketch_start(plane="XZ")["sketch"]
+    self.sketch_add_rectangle(closed, 10, 10, 20, 20)
+    self.sketch_finish(closed)
+    refused = [call("add_rib", thickness=3, sketch=closed)]
+    far = rib_sketch([(60, 60), (80, 70)])
+    refused.append(call("add_rib", thickness=3, sketch=far))
+    refused.append(call("add_rib", thickness=0, sketch=far))
+    report["p164_refus"] = (
+        all(r.get("ok") is False for r in refused)
+        and abs(float(body.Shape.Volume) - before) < 1e-6
+        and not any(getattr(o, "FreeSolidRibspec", "") for o in body.Group)
+        and len(body.Group) > count)
+
+
+def p165_fleche_de_repetition(self, mark, report, etat):
+    mark("p165: flèche de direction d'une répétition linéaire")
+    from engine.kernel import dispatch
+    # La flèche dit le sens où les occurrences partent : celui du
+    # modeleur, sur chaque arête droite, inversée ou non.
+    self.new_part("Flèche de répétition")
+    self.add_rect_sketch(60, 30)
+    self.add_pad(10)
+    name = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(name, 0, 0, 3)
+    self.sketch_finish(name)
+    self.add_pad(20)
+    body = self._require_body()
+    boss = body.Tip
+    before = body.Shape.BoundBox
+    agree = []
+    for index, edge in enumerate(boss.Shape.Edges):
+        if type(edge.Curve).__name__ != "Line" or abs(edge.tangentAt(
+                edge.FirstParameter).z) > 0.5:
+            continue
+        for reversed_ in (False, True):
+            frame = self.pattern_frame(edge=index, reversed=reversed_)
+            dispatch(self, "add_linear_pattern", {
+                "length": 5, "count": 2, "edge": index, "spacing": True,
+                "reversed": reversed_})
+            after = body.Shape.BoundBox
+            grow = [after.XMax - before.XMax + after.XMin - before.XMin,
+                    after.YMax - before.YMax + after.YMin - before.YMin]
+            agree.append(all(abs(g) < 1e-6 or (g > 0) == (d > 0)
+                             for g, d in zip(grow, frame["dir"][:2])))
+            dispatch(self, "undo", {})
+    axis = self.pattern_frame(axis="Y", reversed=True)
+    report["p165_fleche_suit_le_sens"] = (
+        len(agree) >= 8 and all(agree)
+        and axis["dir"] == [-0.0, -1.0, -0.0])
+
+
+def p166_repetition_pilotee_par_esquisse(self, mark, report, etat):
+    mark("p166: répétition pilotée par esquisse")
+    import FreeCAD
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    self.new_part("Répétition par esquisse")
+    self.add_rect_sketch(60, 30)
+    self.add_pad(10)
+    name = self.sketch_start(face=self._top_face_id())["sketch"]
+    self.sketch_add_circle(name, -20, 0, 3)
+    self.sketch_finish(name)
+    self.add_pocket(length=5)
+    body = self._require_body()
+    hole = body.Tip
+    one = float(hole.AddSubShape.Volume)
+    before = float(body.Shape.Volume)
+    count = len(body.Group)
+
+    # Trois points, dont un sur l'original : deux copies.
+    points = self.sketch_start(face=self._top_face_id())["sketch"]
+    for x, y in ((-20, 0), (0, 0), (15, 5)):
+        self.sketch_add_point(points, x, y)
+    self.sketch_finish(points)
+    out = call("add_sketch_pattern")
+    owner = body.Tip
+    item = next((f for f in (out.get("result") or {}).get("features", ())
+                 if f["name"] == owner.Name), {})
+    report["p166_copies_sur_les_points"] = (
+        out.get("ok") is True
+        and abs(before - float(body.Shape.Volume) - 2 * one) < 1e-3
+        and item.get("sketch_pattern") == {"sketch": points,
+                                           "features": [hole.Name]}
+        and points not in [s.Name for s in self._free_sketches()])
+    # Un point ajouté à l'esquisse : une copie de plus.
+    sketch = self._get_sketch(points)
+    import Part
+    sketch.addGeometry(Part.Point(FreeCAD.Vector(20, -8, 0)))
+    self._recompute()
+    report["p166_suit_son_esquisse"] = (
+        abs(before - float(body.Shape.Volume) - 3 * one) < 1e-3)
+    call("undo")
+    report["p166_annulee"] = abs(float(body.Shape.Volume) - before) < 1e-6
+
+    # Un bossage aussi : la matière s'ajoute aux points.
+    boss = self.sketch_start(face=self._top_face_id())["sketch"]
+    self.sketch_add_circle(boss, 20, 0, 2)
+    self.sketch_finish(boss)
+    self.add_pad(length=4)
+    pad = body.Tip
+    grown = float(body.Shape.Volume)
+    spots = self.sketch_start(face=self._top_face_id())["sketch"]
+    self.sketch_add_point(spots, 20, 10)
+    self.sketch_finish(spots)
+    out = call("add_sketch_pattern", features=[pad.Name, hole.Name])
+    added = float(pad.AddSubShape.Volume)
+    report["p166_bossage_et_trou"] = (
+        out.get("ok") is True
+        and abs(float(body.Shape.Volume) - grown - added + one) < 1e-3)
+    owner = body.Tip
+    edit = call("set_params", feature=owner.Name,
+                values={"features": [pad.Name]})
+    # La réédition ouverte sans rien changer : son aperçu passe.
+    same = dispatch(self, "preview", {
+        "op": "set_params",
+        "params": {"feature": owner.Name, "values": {}}})
+    report["p166_fonctions_rechoisies"] = (
+        edit.get("ok") is True and same.get("ok") is True
+        and abs(float(body.Shape.Volume) - grown - added) < 1e-3)
+    call("undo")
+    call("undo")
+
+    # Refus : une esquisse sans point.
+    empty = self.sketch_start(face=self._top_face_id())["sketch"]
+    self.sketch_add_line(empty, 0, 0, 10, 0)
+    self.sketch_finish(empty)
+    refused = call("add_sketch_pattern", sketch=empty)
+    report["p166_refus"] = (
+        refused.get("ok") is False
+        and abs(float(body.Shape.Volume) - grown) < 1e-6
+        and len(body.Group) > count)
+
+
+def p167_repetition_pilotee_par_table(self, mark, report, etat):
+    mark("p167: répétition pilotée par table")
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    self.new_part("Répétition par table")
+    self.add_rect_sketch(60, 30)
+    self.add_pad(10)
+    name = self.sketch_start(face=self._top_face_id())["sketch"]
+    self.sketch_add_circle(name, -20, 0, 3)
+    self.sketch_finish(name)
+    self.add_pocket(length=5)
+    body = self._require_body()
+    hole = body.Tip
+    one = float(hole.AddSubShape.Volume)
+    before = float(body.Shape.Volume)
+
+    # Deux décalages (et une ligne sur l'original) : deux copies.
+    out = call("add_table_pattern",
+               offsets=[[15, 0, 0], [0, 0, 0], [30, 8]])
+    owner = body.Tip
+    item = next((f for f in (out.get("result") or {}).get("features", ())
+                 if f["name"] == owner.Name), {})
+    report["p167_copies_aux_decalages"] = (
+        out.get("ok") is True
+        and abs(before - float(body.Shape.Volume) - 2 * one) < 1e-3
+        and item.get("table_pattern") == {
+            "offsets": [[15.0, 0.0, 0.0], [0.0, 0.0, 0.0], [30.0, 8.0, 0.0]],
+            "features": [hole.Name]}
+        and "sketch_pattern" not in item)
+    edit = call("set_params", feature=owner.Name,
+                values={"offsets": [[15, 0, 0], [30, 8, 0], [40, -8, 0]]})
+    report["p167_table_reeditee"] = (
+        edit.get("ok") is True
+        and abs(before - float(body.Shape.Volume) - 3 * one) < 1e-3)
+    # Le trou d'origine change : les copies suivent.
+    hole.Length = 2
+    self._recompute()
+    small = float(hole.AddSubShape.Volume)
+    report["p167_suit_la_fonction"] = abs(
+        float(body.Shape.Volume) - (60 * 30 * 10 - 4 * small)) < 1e-3
+    hole.Length = 5
+    self._recompute()
+    call("undo")
+    call("undo")
+    report["p167_annulee"] = abs(float(body.Shape.Volume) - before) < 1e-6
+    refused = [call("add_table_pattern", offsets=rows)
+               for rows in ([], [[0, 0, 0]], [["x", 1, 2]])]
+    report["p167_refus"] = (
+        all(r.get("ok") is False for r in refused)
+        and abs(float(body.Shape.Volume) - before) < 1e-6)
+
+
+def p168_percage_suit_le_centre(self, mark, report, etat):
+    mark("p168: un perçage posé au centre d'un bossage le suit")
+    import Sketcher
+    self.new_part("Perçage lié au centre")
+    sk = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(sk, 0, 0, 20)
+    self.sketch_add_circle(sk, 80, 0, 16)
+    self.sketch_finish(sk)
+    sketch = self._get_sketch(sk)
+    entraxe = sketch.addConstraint(
+        Sketcher.Constraint("DistanceX", 0, 3, 1, 3, 80))
+    self.add_pad(10)
+    body = self._require_body()
+    top = next(i for i, f in enumerate(body.Shape.Faces)
+               if abs(f.CenterOfMass.z - 10) < 1e-6
+               and f.CenterOfMass.x > 40)
+    # Un centre aimanté au bossage, un autre posé à côté : libre.
+    tree = self.add_hole(4, through=True, face=top,
+                         points=[[80, 0, 10], [80, 7, 10]])
+    hole = self._doc.getObject([f["name"] for f in tree["features"]
+                                if f["type"] == "PartDesign::Hole"][-1])
+    profile = hole.Profile[0]
+    linked = (len(profile.ExternalGeometry) == 1
+              and [c.Type for c in profile.Constraints] == ["Coincident"])
+    sketch.setDatum(entraxe, 90)
+    self._recompute()
+    points = self._hole_positions(hole)["points"]
+    report["p168_percage_suit_le_centre"] = (
+        linked and points == [[90.0, 0.0, 10.0], [80.0, 7.0, 10.0]]
+        and hole.Shape.isValid())
+
+
+def p170_habillage_aretes_et_faces(self, mark, report, etat):
+    mark("p170: un congé mêle arêtes et faces")
+    self.new_part("Congé mêlé")
+    self.add_rect_sketch(20, 20)
+    self.add_pad(10)
+    body = self._require_body()
+    top = self._top_face_id()
+    # Une arête du dessous : elle ne touche pas la face du dessus.
+    bottom = next(i for i, e in enumerate(body.Shape.Edges)
+                  if abs(e.BoundBox.ZMax) < 1e-6)
+    tree = self.add_fillet(1, edges=[bottom], faces=[top])
+    fillet = body.Tip
+    item = next(f for f in tree["features"] if f["name"] == fillet.Name)
+    mixed = (item.get("dressup") == {"edges": [bottom], "faces": [top]}
+             and fillet.Shape.isValid()
+             and sorted(fillet.Base[1]) == sorted(
+                 ["Edge{}".format(bottom + 1), "Face{}".format(top + 1)]))
+    # Re-choisi : la face sort, l'arête reste.
+    tree = self.set_params(fillet.Name, {"edges": [bottom]})
+    item = next(f for f in tree["features"] if f["name"] == fillet.Name)
+    report["p170_habillage_aretes_et_faces"] = (
+        mixed and item.get("dressup") == {"edges": [bottom]}
+        and fillet.Shape.isValid())
+
+
+def p171_percage_positions_cotees(self, mark, report, etat):
+    mark("p171: les positions tapées d'un perçage sont cotées")
+    from engine.kernel import KernelError
+    self.new_part("Perçage coté")
+    self.add_rect_sketch(100, 50)
+    self.add_pad(15)
+    body = self._require_body()
+    top = self._top_face_id()
+    # Le premier centre est tapé (X = -40, sur l'axe), le second cliqué.
+    tree = self.add_hole(9, through=True, face=top,
+                         points=[[-40, 0, 15], [30, 10, 15]],
+                         dims=[True, False])
+    hole = body.Tip
+    sketch = hole.Profile[0]
+    kinds = sorted(c.Type for c in sketch.Constraints)
+    item = next(f for f in tree["features"] if f["name"] == hole.Name)
+    listed = item.get("positions") or {}
+    typed = (kinds == ["DistanceX", "PointOnObject"]
+             and sketch.solve() == 0
+             and listed.get("dims") == [True, False]
+             and listed.get("normal") == [0.0, 0.0, 1.0]
+             and hole.Shape.isValid())
+    # Re-choisies : le second devient tapé, le premier ne l'est plus.
+    tree = self.set_params(hole.Name, {"positions": {
+        "face": top, "points": [[-40, 0, 15], [30, 10, 15]],
+        "dims": [False, True]}})
+    item = next(f for f in tree["features"] if f["name"] == hole.Name)
+    kinds = sorted(c.Type for c in hole.Profile[0].Constraints)
+    swapped = ((item.get("positions") or {}).get("dims") == [False, True]
+               and kinds == ["DistanceX", "DistanceY"]
+               and hole.Shape.isValid())
+    try:
+        self.add_hole(9, through=True, face=top, points=[[0, 20, 15]],
+                      dims=[1])
+        refused = False
+    except KernelError:
+        refused = body.Tip is hole
+    report["p171_percage_positions_cotees"] = typed and swapped and refused
+
+
+def p172_balayage_absorbe_trajectoire(self, mark, report, etat):
+    mark("p172: le balayage range son profil ET sa trajectoire")
+    self.new_part("Balayage rangé")
+    spine = self.sketch_start(plane="XZ")["sketch"]
+    self.sketch_add_line(spine, -20, 0, -20, 30)
+    self.sketch_add_line(spine, -20, 30, 20, 30)
+    self.sketch_finish(spine)
+    profile = self.sketch_start()["sketch"]
+    self.sketch_add_circle(profile, -20, 0, 4)
+    self.sketch_finish(profile)
+    tree = self.add_sweep(profile=profile, spine=spine)
+    top = [f["name"] for f in tree["features"]]
+    sweep = next((f for f in tree["features"]
+                  if {c["name"] for c in f.get("children") or []}
+                  >= {profile, spine}), None)
+    report["p172_balayage_absorbe_trajectoire"] = (
+        sweep is not None and spine not in top and profile not in top
+        and not sweep.get("error"))
+
+
+def p173_accroche_autre_esquisse(self, mark, report, etat):
+    mark("p173: un centre s'accroche au bout d'une autre esquisse")
+    from engine.kernel import KernelError
+    self.new_part("Accroche autre esquisse")
+    spine = self.sketch_start(plane="XZ")["sketch"]
+    self.sketch_add_line(spine, -20, 0, -20, 30)
+    self.sketch_add_line(spine, -20, 30, 20, 30)
+    self.sketch_finish(spine)
+    state = self.sketch_start(plane="XY")
+    profile = state["sketch"]
+    offered = [p for p in state.get("foreign_points") or []
+               if p["sketch"] == spine and abs(p["x"] + 20) < 1e-6
+               and abs(p["y"]) < 1e-6]
+    if not offered:
+        report["p173_accroche_autre_esquisse"] = False
+        return
+    foot = {"sketch": spine, "vertex": offered[0]["vertex"]}
+    state = self.sketch_add_circle(profile, -20.3, 0.2, 4,
+                                   snaps={"center": {"geo": foot,
+                                                     "point": 1}})
+    circle = next(e for e in state["entities"]
+                  if e["type"] == "circle" and not e.get("external"))
+    centered = (abs(circle["c"][0] + 20) < 1e-6
+                and abs(circle["c"][1]) < 1e-6)
+    # Seul le rayon reste libre : le centre tient au bout de la trajectoire.
+    held = state["dof"] == 1
+    # Un sommet inconnu est refusé.
+    try:
+        self.sketch_add_circle(profile, 5, 5, 2, snaps={
+            "center": {"geo": {"sketch": spine, "vertex": 99},
+                       "point": 1}})
+        refused = False
+    except KernelError:
+        refused = True
+    self.sketch_finish(profile)
+    tree = self.add_sweep(profile=profile, spine=spine)
+    report["p173_accroche_autre_esquisse"] = (
+        centered and held and refused
+        and not any(f.get("error") for f in tree["features"]))
+
+
+def p174_percage_faces_coplanaires(self, mark, report, etat):
+    mark("p174: un perçage pose ses trous sur deux faces au même plan")
+    self.new_part("Perçage deux embases")
+    self.add_rect_sketch(100, 40)
+    self.add_pad(5)
+    top = self._top_face_id()
+    sketch = self.sketch_start(face=top)["sketch"]
+    self.sketch_add_circle(sketch, -30, 0, 8)
+    self.sketch_add_circle(sketch, 30, 0, 8)
+    self.sketch_finish(sketch)
+    self.add_pad(4)
+    body = self._require_body()
+    face = self._top_face_id()
+    self.add_hole(5, through=True, face=face,
+                  points=[[-30, 0, 9], [30, 0, 9]])
+    hole = body.Tip
+    positions = hole.Profile[0]
+    linked = sorted(c.Type for c in positions.Constraints)
+    # Deux trous, chacun lié au bord de son embase (au centre aimanté).
+    bores = [f for f in hole.Shape.Faces
+             if f.Surface.TypeId == "Part::GeomCylinder"
+             and abs(f.Surface.Radius - 2.5) < 1e-6]
+    report["p174_percage_faces_coplanaires"] = (
+        hole.Shape.isValid() and len(bores) == 2
+        and linked == ["Coincident", "Coincident"])

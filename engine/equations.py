@@ -73,6 +73,13 @@ class EquationsMixin:
                 and set(values) <= {"plane", "datum", "face"}):
             # Une esquisse : son plan, re-choisi à son rang.
             return self._set_sketch_plane_params(obj, dict(values))
+        if getattr(obj, "FreeSolidSpatspec", ""):
+            # Une répétition pilotée par esquisse (ses fonctions) ou par
+            # table (aussi ses décalages).
+            return self._set_sketch_pattern_params(obj, dict(values))
+        if getattr(obj, "FreeSolidRibspec", ""):
+            # Une nervure : épaisseur, direction, côté.
+            return self._set_rib_params(obj, dict(values))
         if getattr(obj, "FreeSolidVchamferspec", ""):
             # Un chanfrein de sommet : ses distances, et son coin.
             return self._set_vertex_chamfer_params(obj, dict(values))
@@ -146,11 +153,22 @@ class EquationsMixin:
         # de la pièce à son rang, posée avec les conditions de fin.
         arrival = (values.pop("face", None)
                    if obj.TypeId in self._EXTRUDE_KINDS else None)
+        # Deux directions d'une révolution : l'angle de la seconde, ou
+        # 0 / None pour revenir à une direction. Posé avant les cotes.
+        two_way = ("angle2" in values and obj.TypeId in (
+            "PartDesign::Revolution", "PartDesign::Groove"))
+        angle2 = values.pop("angle2", None) if two_way else None
         picks = {key: values.pop(key) for key in ("edges", "face", "faces")
                  if key in values}
         targets = self._picked_subs(obj, picks) if picks else None
         draft = obj.TypeId == "PartDesign::Draft"
         neutral = values.pop("neutral", None) if draft else None
+        # Plan neutre pris sur une face de la pièce à son rang, et sens
+        # d'une dépouille.
+        neutral_face = (values.pop("neutral_face", None)
+                        if draft else None)
+        draft_reversed = (values.pop("reversed", None)
+                          if draft else None)
         # Positions d'un perçage (face et centres), re-choisies au rang :
         # son esquisse se réécrit, avant les cotes.
         positions = (values.pop("positions", None)
@@ -227,18 +245,40 @@ class EquationsMixin:
             except Exception as exc:  # noqa: BLE001
                 self._restore_props(obj, previous)
                 raise KernelError(_explain(exc))
-        if draft and (targets is not None or neutral is not None):
-            # Le plan neutre se repose sur la face (peut-être nouvelle) :
-            # une face parallèle de la base, autre que celle qu'on dépouille.
-            plane = neutral or self._draft_neutral_token(obj)
-            face = (self._base_face_ids(obj) or [None])[0]
+        draft_neutral = draft and (targets is not None or neutral is not None
+                                   or neutral_face is not None)
+        if draft_neutral:
+            # Une face choisie comme plan neutre reste la sienne ; sinon le
+            # plan neutre se repose sur la face (peut-être nouvelle) : une
+            # face parallèle de la base, autre que celle qu'on dépouille.
+            kept = (self._draft_neutral_face_id(obj)
+                    if neutral is None else None)
+            # La marque existe avant d'être retenue : un refus la remet.
+            self._mark_draft_neutral_face(obj, kept is not None, force=True)
             previous.append(("NeutralPlane", None, obj.NeutralPlane))
+            previous.append(("FreeSolidNeutralFace", None,
+                             obj.FreeSolidNeutralFace))
+            chosen = neutral_face if neutral_face is not None else kept
             try:
-                obj.NeutralPlane = self._draft_neutral_ref(
-                    self._pick_base(obj), plane, face)
+                if chosen is not None:
+                    obj.NeutralPlane = self._draft_neutral_face_ref(
+                        self._pick_base(obj), chosen, list(obj.Base[1]))
+                    self._mark_draft_neutral_face(obj, True)
+                else:
+                    plane = neutral or self._draft_neutral_token(obj)
+                    face = (self._base_face_ids(obj) or [None])[0]
+                    obj.NeutralPlane = self._draft_neutral_ref(
+                        self._pick_base(obj), plane, face)
+                    self._mark_draft_neutral_face(obj, False)
+            except KernelError:
+                self._restore_props(obj, previous)
+                raise
             except Exception as exc:  # noqa: BLE001
                 self._restore_props(obj, previous)
                 raise KernelError(_explain(exc))
+        if draft and draft_reversed is not None:
+            previous.append(("Reversed", None, obj.Reversed))
+            obj.Reversed = bool(draft_reversed)
         editable = (() if obj.TypeId in self._NO_DIMENSIONS
                     else self._EDITABLE_PROPS)
         thin = self._thin_spec(obj) is not None
@@ -248,6 +288,12 @@ class EquationsMixin:
             editable = editable + ("Size2", "ChamferType", "FlipDirection")
         if revolved:
             editable = editable + ("Reversed", "Midplane", "axis")
+        if two_way:
+            try:
+                self._set_revolution_two_way(obj, angle2, values, previous)
+            except KernelError:
+                self._restore_props(obj, previous)
+                raise
         shelled = obj.TypeId == "PartDesign::Thickness"
         if shelled:
             editable = editable + ("Reversed",)
@@ -468,9 +514,9 @@ class EquationsMixin:
                 invalid = self._invalid_dressup_message(obj)
                 if invalid is not None:
                     raise KernelError(invalid)
-            if shelled and self._shell_left_full(obj):
+            if shelled and not self._settle_shell(obj):
                 raise KernelError(shell_too_thick_message())
-            if (draft and (targets is not None or neutral is not None)
+            if ((draft_neutral or (draft and draft_reversed is not None))
                     and self._draft_without_effect(obj)):
                 raise KernelError(self._DRAFT_NO_EFFECT)
         except KernelError as exc:
@@ -486,6 +532,34 @@ class EquationsMixin:
                 "{} — la pièce n'a pas été modifiée".format(exc))
         self._drop_unused_axis_tools()
         return self.get_tree()
+
+    def _settle_shell(self, obj):
+        """La coque a-t-elle donné un solide évidé et valide ? Sinon, on
+        réessaie une fois avec l'intersection des faces décalées
+        d'OpenCascade : sur une pièce chanfreinée, le mode par défaut rend
+        un solide invalide là où celui-ci réussit."""
+        def good():
+            shape = getattr(obj, "Shape", None)
+            broken = shape is not None and (shape.isNull()
+                                            or not shape.isValid())
+            return not broken and not self._shell_left_full(obj)
+        if good():
+            return True
+        if not hasattr(obj, "Intersection") or obj.Intersection:
+            return False
+        obj.Intersection = True
+        try:
+            self._recompute()
+        except Exception:  # noqa: BLE001
+            pass
+        if good():
+            return True
+        obj.Intersection = False
+        try:
+            self._recompute()
+        except Exception:  # noqa: BLE001
+            pass
+        return False
 
     @staticmethod
     def _shell_left_full(obj):
@@ -521,6 +595,35 @@ class EquationsMixin:
             asked[prop] = str(key)
         return props, asked
 
+    def _set_revolution_two_way(self, obj, angle2, values, previous):
+        """Ouvre (``angle2`` > 0) ou ferme (0, None) la seconde direction
+        d'une révolution ; ``values`` : les cotes rééditées en même temps
+        (angle, plan milieu), vérifiées avec elle."""
+        from engine.kernel import KernelError, _explain, parse_user_number
+        if isinstance(angle2, str):
+            angle2 = parse_user_number(angle2)
+        if angle2 is not None and (isinstance(angle2, bool) or not isinstance(
+                angle2, (int, float))):
+            raise KernelError("angle de révolution invalide")
+        second = float(angle2) if angle2 else None
+        angle = values.get("Angle", self._prop_float(obj, "Angle"))
+        if isinstance(angle, str):
+            angle = parse_user_number(angle)
+        midplane = bool(values.get("Midplane",
+                                   getattr(obj, "Midplane", False)))
+        if second is not None:
+            self._revolution_angles(angle, second, midplane)
+        for prop in ("Type", "Angle2"):
+            previous.append((prop, None, getattr(obj, prop, None)))
+        try:
+            if second is None:
+                obj.Type = "Angle"
+            else:
+                obj.Type = "TwoAngles"
+                obj.Angle2 = second
+        except Exception as exc:  # noqa: BLE001
+            raise KernelError(_explain(exc))
+
     @staticmethod
     def _restore_props(obj, previous):
         """Défait ``set_params`` : remet liaisons et valeurs mémorisées."""
@@ -555,6 +658,13 @@ class EquationsMixin:
                     + (("HoleCutDepth",) if cut == "Counterbore" else ())
                     + (("HoleCutCountersinkAngle",) if cut == "Countersink"
                        else ()))
+        if getattr(obj, "TypeId", "") in ("PartDesign::Revolution",
+                                          "PartDesign::Groove"):
+            # Révolution : l'angle de la seconde direction quand elle existe
+            # (sa cote se change comme la première ; ``set_params`` la
+            # reçoit sous ``angle2``).
+            two = str(getattr(obj, "Type", "")) == "TwoAngles"
+            return self._EDITABLE_PROPS + (("Angle2",) if two else ())
         if getattr(obj, "TypeId", "") in self._EXTRUDE_KINDS:
             # Extrusion : la profondeur du côté 2 quand il existe.
             two = str(getattr(obj, "SideType", "")) == "Two sides"

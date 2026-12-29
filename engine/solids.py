@@ -323,6 +323,7 @@ class SolidsMixin:
         if (obj.TypeId != "PartDesign::Boolean"
                 or any(getattr(obj, prop, "") for prop in (
                     "FreeSolidCutsurface", "FreeSolidVchamferspec",
+                    "FreeSolidRibspec", "FreeSolidSpatspec",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",
                     "FreeSolidRepeatJson", self._THIN_HELPER))):
@@ -908,6 +909,29 @@ class SolidsMixin:
                         "jusqu'à la face : la pièce n'a pas encore de face")
                 value = (tip, ["Face{}".format(int(value) + 1)])
             setattr(obj, name, value)
+        if props.get("Offset"):
+            obj.Offset = props["Offset"] * self._offset_factor(obj)
+
+    def _offset_factor(self, obj):
+        """Facteur ±1 entre le décalage client et ``Offset`` de ``obj``
+        (``engine.extrude.offset_factor``) : d'après la normale de la face
+        d'arrivée et le côté de l'esquisse où elle se trouve."""
+        from engine.extrude import offset_factor
+        kind = self._EXTRUDE_KINDS.get(getattr(obj, "TypeId", ""))
+        try:
+            base, subs = obj.UpToFace
+            face = base.Shape.getElement(subs[0])
+            u0, u1, v0, v1 = face.ParameterRange
+            normal = face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
+            profile = obj.Profile[0].Shape
+            plane = profile.findPlane()
+            axis = plane.Axis
+            toward = face.CenterOfMass - profile.BoundBox.Center
+            if toward.dot(axis) < 0:
+                axis = axis * -1
+            return offset_factor(kind, normal.dot(axis))
+        except Exception:  # noqa: BLE001
+            return 1.0
 
     #: Conditions d'une extrusion que ``set_params`` réédite : propriété
     #: (``Type`` et ``Type2`` reçoivent la condition de la création) ->
@@ -938,6 +962,8 @@ class SolidsMixin:
                                  else "One side")
         state = extrude_state(kind, props)
         if state is not None:
+            if state["offset"]:
+                state["offset"] *= self._offset_factor(obj)
             state["face"] = self._arrival_face(obj)
             # Premier volume de son corps : aucun « jusqu'à » ne l'arrête.
             state["alone"] = getattr(obj, "BaseFeature", None) is None
@@ -1023,6 +1049,11 @@ class SolidsMixin:
                 "deuxième direction : FreeCAD {} requis".format("1.1"))
         else:
             props["Midplane"] = side == "Symmetric"
+        # Le décalage se pose une fois la face d'arrivée en place : son
+        # signe FreeCAD en dépend (``_offset_factor``).
+        offset = props.pop("Offset", None)
+        if offset is not None:
+            props["Offset"] = offset
         for prop, value in props.items():
             previous.append((prop, exprs_before.get(prop),
                              getattr(obj, prop, None)))
@@ -1030,6 +1061,8 @@ class SolidsMixin:
                 obj.setExpression(prop, None)
             except Exception:  # noqa: BLE001
                 pass
+            if prop == "Offset" and value:
+                value = value * self._offset_factor(obj)
             try:
                 setattr(obj, prop, value)
             except Exception as exc:  # noqa: BLE001
@@ -1527,6 +1560,17 @@ class SolidsMixin:
             return (profile, [self._SKETCH_AXES[token]])
         if token.upper() in self._AXIS_ROLES:
             return (self._origin_axis(token, body), [""])
+        if token.startswith("edge:"):
+            # Une arête droite de la pièce, comptée à partir de 0 sur la
+            # pièce au rang de la fonction — comme dans les modeleurs
+            # courants, où l'on clique l'arête qui sert d'axe.
+            base = (getattr(feature, "BaseFeature", None)
+                    if feature is not None else getattr(body, "Tip", None))
+            rank = self._revolution_edge_rank(base, token.split(":", 1)[1])
+            # Une ligne cachée calée sur l'arête la porte : le lien direct
+            # à une arête née de l'extrusion se perd quand sa cote change
+            # (FreeCAD 1.1 n'en retrouve plus le nom).
+            return (self._edge_axis_datum(base, rank, body), [""])
         if token.startswith("line:"):
             try:
                 gid = int(token.split(":", 1)[1])
@@ -1553,6 +1597,95 @@ class SolidsMixin:
             raise KernelError("l'axe de révolution doit être une ligne")
         raise KernelError(
             "axe de révolution inconnu « {} »".format(token))
+
+    @staticmethod
+    def _revolution_edge(base, rank):
+        """L'arête droite ``rank`` (base 0) de la pièce ``base``."""
+        from engine.kernel import KernelError
+        shape = getattr(base, "Shape", None)
+        edges = list(getattr(shape, "Edges", []) or []) if shape else []
+        if not edges:
+            raise KernelError("aucune arête : la pièce est vide")
+        try:
+            index = int(rank)
+        except (TypeError, ValueError):
+            index = -1
+        if index < 0 or index >= len(edges):
+            raise KernelError("arête inconnue : {}".format(rank))
+        edge = edges[index]
+        curve = getattr(edge, "Curve", None)
+        if "Line" not in type(curve).__name__:
+            raise KernelError("l'axe de révolution doit être une arête droite")
+        return edge
+
+    def _revolution_edge_rank(self, base, rank):
+        """``rank`` vérifié : une arête droite de ``base``."""
+        self._revolution_edge(base, rank)
+        return int(rank)
+
+    def _edge_axis_datum(self, base, rank, body=None):
+        """Ligne de référence cachée, calée sur l'arête ``rank`` de
+        ``base`` ; ``_refresh_edge_axes`` la recale après chaque
+        reconstruction de la pièce."""
+        body = body or self._require_body()
+        for obj in body.Group:
+            if (getattr(obj, "FreeSolidAxisTool", False)
+                    and "AxisEdge" in obj.PropertiesList
+                    and getattr(obj, "AxisBase", None) == base
+                    and int(obj.AxisEdge) == int(rank)):
+                self._place_edge_axis_datum(obj)
+                return obj
+        tip = getattr(body, "Tip", None)
+        datum = body.newObject("PartDesign::Line", "AxisLine")
+        datum.addProperty("App::PropertyBool", "FreeSolidAxisTool",
+                          "FreeSolid", "Axe interne d'une révolution")
+        datum.addProperty("App::PropertyLink", "AxisBase",
+                          "FreeSolid", "Pièce dont l'arête sert d'axe")
+        datum.addProperty("App::PropertyInteger", "AxisEdge",
+                          "FreeSolid", "Arête d'axe, à son rang")
+        datum.FreeSolidAxisTool = True
+        datum.AxisBase = base
+        datum.AxisEdge = int(rank)
+        datum.MapMode = "Deactivated"
+        try:
+            datum.Visibility = False
+        except Exception:
+            pass
+        self._place_edge_axis_datum(datum)
+        if tip is not None and getattr(body, "Tip", None) is not tip:
+            body.Tip = tip
+        return datum
+
+    def _place_edge_axis_datum(self, datum):
+        """Cale la ligne sur son arête ; vrai si elle a bougé."""
+        edge = self._revolution_edge(datum.AxisBase, int(datum.AxisEdge))
+        p1 = edge.Vertexes[0].Point
+        direction = edge.Vertexes[-1].Point.sub(p1)
+        app = self._app()
+        placement = app.Placement(
+            p1, app.Rotation(app.Vector(0, 0, 1), direction))
+        if datum.Placement.isSame(placement, 1e-9):
+            return False
+        datum.MapMode = "Deactivated"
+        datum.Placement = placement
+        return True
+
+    def _refresh_edge_axes(self):
+        """Après une reconstruction : les axes portés par une arête
+        suivent la pièce (sa cote a pu changer). Vrai si l'un a bougé."""
+        doc = getattr(self, "_doc", None)
+        if doc is None:
+            return False
+        moved = False
+        for obj in list(doc.Objects):
+            if not (getattr(obj, "FreeSolidAxisTool", False)
+                    and "AxisEdge" in obj.PropertiesList):
+                continue
+            try:
+                moved = self._place_edge_axis_datum(obj) or moved
+            except Exception:  # noqa: BLE001 — l'arête a disparu : la
+                pass           # fonction le dira à la reconstruction
+        return moved
 
     def _sketch_axis_line(self, body, profile, token, feature=None,
                           made=None):
@@ -1683,10 +1816,19 @@ class SolidsMixin:
             sub = ""
         profile_name = getattr(profile, "Name", "") or ""
         target_name = getattr(target, "Name", "") or ""
+        if (getattr(target, "FreeSolidAxisTool", False)
+                and "AxisEdge" in target.PropertiesList):
+            return "edge:{}".format(int(target.AxisEdge))
         if getattr(target, "FreeSolidAxisTool", False):
             return "line:{}".format(int(getattr(target, "AxisGeo", -1)))
         if getattr(target, "FreeSolidSketchAxis", ""):
             return str(target.FreeSolidSketchAxis)
+        if (sub.startswith("Edge") and target_name != profile_name
+                and target.isDerivedFrom("PartDesign::Feature")):
+            # Une arête de la pièce : son numéro au rang de la fonction.
+            rank = self._element_at_rank(
+                getattr(obj, "BaseFeature", None), target, sub)
+            return "edge:{}".format(rank) if rank is not None else "vertical"
         if target_name and target_name == profile_name:
             if sub == "H_Axis":
                 return "horizontal"
@@ -1716,6 +1858,10 @@ class SolidsMixin:
             "angle": self._prop_float(obj, "Angle"),
             "reversed": bool(getattr(obj, "Reversed", False)),
             "midplane": bool(getattr(obj, "Midplane", False)),
+            # Deux directions : l'angle de la seconde, sinon None.
+            "angle2": (self._prop_float(obj, "Angle2")
+                       if str(getattr(obj, "Type", "")) == "TwoAngles"
+                       else None),
             "profile": getattr(profile, "Name", "") or "",
         }
 
@@ -1741,7 +1887,7 @@ class SolidsMixin:
 
     def _revolved(self, type_id, angle, sketch, axis=None,
                   reversed=False, midplane=False, merge=True, body=None,
-                  bodies=None):
+                  bodies=None, angle2=None):
         """Révolution ou gorge : même axe, ajout ou enlèvement.
 
         Sans axe, l'axe vertical de l'esquisse — le profil se dessine à
@@ -1750,18 +1896,13 @@ class SolidsMixin:
         ``merge``, ``body``, ``bodies`` : comme l'extrusion
         (``_result_body``) ; une gorge creuse le corps actif, et ``bodies``
         ou, sans liste, les corps qu'elle traverse (``_cut_others``).
+        ``angle2`` : deux directions, l'angle de la seconde (la somme ne
+        dépasse pas un tour). ``axis`` peut aussi être ``edge:<n>``, une
+        arête droite de la pièce.
         """
-        from engine.kernel import (
-            KernelError,
-            label_for_type,
-        )
+        from engine.kernel import label_for_type
         active = self._require_body()
-        try:
-            degrees = float(angle)
-        except (TypeError, ValueError):
-            raise KernelError("angle de révolution invalide")
-        if not (degrees > 0 and degrees <= 360):
-            raise KernelError("angle de révolution invalide")
+        degrees, second = self._revolution_angles(angle, angle2, midplane)
         profile = (self._get_sketch(sketch) if sketch is not None
                    else self._latest_sketch())
         if type_id == "PartDesign::Revolution":
@@ -1781,6 +1922,9 @@ class SolidsMixin:
             feature.Profile = copy or profile
             feature.ReferenceAxis = reference
             feature.Angle = degrees
+            if second is not None:
+                feature.Type = "TwoAngles"
+                feature.Angle2 = second
             if reversed:
                 feature.Reversed = True
             if midplane:
@@ -1802,23 +1946,52 @@ class SolidsMixin:
         self._body = body
         return self.get_tree()
 
+    @staticmethod
+    def _revolution_angles(angle, angle2=None, midplane=False):
+        """``(angle, angle2 ou None)`` vérifiés : chacun dans ]0, 360], la
+        somme dans un tour, pas de plan milieu avec deux directions."""
+        from engine.kernel import KernelError
+
+        def degrees(value):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise KernelError("angle de révolution invalide")
+            if not (number > 0 and number <= 360):
+                raise KernelError("angle de révolution invalide")
+            return number
+
+        first = degrees(angle)
+        if angle2 is None:
+            return first, None
+        second = degrees(angle2)
+        if midplane:
+            raise KernelError(
+                "révolution : plan milieu et deux directions s'excluent")
+        if first + second > 360 + 1e-9:
+            raise KernelError(
+                "révolution : les deux angles dépassent un tour")
+        return first, second
+
     def add_revolution(self, angle=360.0, sketch=None, axis=None,
                        reversed=False, midplane=False, merge=True,
-                       body=None, bodies=None):
+                       body=None, bodies=None, angle2=None):
         """Révolution. ``merge`` faux : un nouveau corps ; ``body`` : le
-        corps où fusionner ; ``bodies`` : d'autres corps qui s'y fondent."""
+        corps où fusionner ; ``bodies`` : d'autres corps qui s'y fondent ;
+        ``angle2`` : deux directions."""
         return self._revolved(
             "PartDesign::Revolution", angle, sketch, axis=axis,
             reversed=reversed, midplane=midplane, merge=merge, body=body,
-            bodies=bodies)
+            bodies=bodies, angle2=angle2)
 
     def add_groove(self, angle=360.0, sketch=None, axis=None,
-                   reversed=False, midplane=False, bodies=None):
+                   reversed=False, midplane=False, bodies=None, angle2=None):
         """Enlèvement par révolution. ``bodies`` : les autres corps qu'il
         creuse, sans liste ceux qu'il traverse (``_cut_others``)."""
         return self._revolved(
             "PartDesign::Groove", angle, sketch, axis=axis,
-            reversed=reversed, midplane=midplane, bodies=bodies)
+            reversed=reversed, midplane=midplane, bodies=bodies,
+            angle2=angle2)
 
     def _last_solid_feature(self):
         """The feature a pattern/mirror duplicates: the latest add/sub one.
@@ -1900,25 +2073,62 @@ class SolidsMixin:
             raise
         return self.get_tree()
 
-    def add_mirror(self, plane="YZ", features=None, scope=None):
+    def add_mirror(self, plane="YZ", features=None, scope=None, face=None,
+                   datum=None):
         """Symétrie d'une ou plusieurs fonctions par rapport à un plan
-        d'origine (XY/XZ/YZ = Dessus/Face/Droite).
+        d'origine (XY/XZ/YZ = Dessus/Face/Droite) ou, comme dans les
+        modeleurs courants, à une face plane de la pièce (``face`` :
+        numéro 0-based) ou à un plan de référence du corps (``datum`` :
+        son nom) — l'un ou l'autre prioritaire sur ``plane``.
 
         ``features`` : noms des fonctions à symétriser. Absent : la
         dernière fonction additive ou soustractive du corps actif.
         ``scope`` : corps concernés, voir ``_transform``.
         """
         from engine.kernel import KernelError
-        role = self._PLANE_ROLES.get(str(plane).upper())
-        if role is None:
-            raise KernelError(
-                "plan inconnu « {} » — attendu XY, XZ ou YZ".format(plane))
-        plane_obj = self._origin_feature(role)
+        if datum is not None:
+            link = self._mirror_datum_link(self._require_body(), datum)
+        elif face is not None:
+            tip = self._require_body().Tip
+            if tip is None:
+                raise KernelError("aucune face : la pièce est vide")
+            link = self._mirror_face_link(tip, face)
+        else:
+            role = self._PLANE_ROLES.get(str(plane).upper())
+            if role is None:
+                raise KernelError(
+                    "plan inconnu « {} » — attendu XY, XZ ou YZ".format(plane))
+            link = (self._origin_feature(role), [""])
 
         def configure(feature):
-            feature.MirrorPlane = (plane_obj, [""])
+            feature.MirrorPlane = link
         return self._transform("PartDesign::Mirrored", configure,
                                features=features, scope=scope)
+
+    def _mirror_datum_link(self, body, datum):
+        """Plan de symétrie : un plan de référence du corps ``body``."""
+        from engine.kernel import KernelError
+        obj = self._require_doc().getObject(str(datum))
+        if (obj is None or obj.TypeId != "PartDesign::Plane"
+                or obj.getParentGeoFeatureGroup() != body):
+            raise KernelError(
+                "plan de référence inconnu : {}".format(datum))
+        return (obj, [""])
+
+    @staticmethod
+    def _mirror_face_link(base, face):
+        """Plan de symétrie pris sur une face plane de ``base``."""
+        from engine.kernel import KernelError
+        faces = base.Shape.Faces if base is not None else []
+        if type(face) is not int or not 0 <= face < len(faces):
+            raise KernelError("face inconnue : {}".format(face))
+        try:
+            planar = faces[face].findPlane() is not None
+        except Exception:  # noqa: BLE001
+            planar = False
+        if not planar:
+            raise KernelError("symétrie : choisissez une face plane")
+        return (base, ["Face{}".format(face + 1)])
 
     def _origin_axis(self, axis, body=None):
         from engine.kernel import KernelError
@@ -1998,7 +2208,8 @@ class SolidsMixin:
     def add_polar_pattern(self, count, angle=360.0, axis="Z", features=None,
                           edge=None, reversed=False, scope=None):
         """Réseau circulaire d'une ou plusieurs fonctions autour d'un
-        axe d'origine ou d'une arête droite.
+        axe d'origine, d'une arête droite ou de l'axe d'une arête
+        circulaire (``edge``).
 
         ``features`` : noms des fonctions à répéter. Absent : la dernière
         fonction additive ou soustractive du corps actif. ``scope`` :
@@ -2025,6 +2236,7 @@ class SolidsMixin:
     #: Clés de ``set_params`` qu'une répétition re-choisit (``count2``,
     #: soit ``Occurrences2``, en plus, à l'activation de la direction 2).
     _PATTERN_PICKS = ("features", "axis", "edge", "reversed", "plane",
+                      "mirror_face", "mirror_datum",
                       "mode", "dir2", "axis2", "edge2", "reversed2",
                       "length2")
 
@@ -2092,8 +2304,18 @@ class SolidsMixin:
         state = {"features": [o.Name for o in obj.Originals or ()]}
         if obj.TypeId == "PartDesign::Mirrored":
             planes = {role: plane for plane, role in self._PLANE_ROLES.items()}
-            target = (obj.MirrorPlane or (None,))[0]
+            link = obj.MirrorPlane or (None, [])
+            target = link[0]
             state["plane"] = planes.get(getattr(target, "Role", ""))
+            state["face"] = None
+            if getattr(target, "TypeId", "") == "PartDesign::Plane":
+                state["datum"] = target.Name
+                state["datum_label"] = target.Label
+            elif state["plane"] is None and target is not None:
+                subs = link[1] if len(link) > 1 else []
+                subs = list(subs) if isinstance(subs, (list, tuple)) else [subs]
+                state["face"] = self._element_at_rank(
+                    base, target, subs[0] if subs else "")
             return state
         linear = obj.TypeId == "PartDesign::LinearPattern"
         state.update(self._pattern_link_state(
@@ -2164,7 +2386,21 @@ class SolidsMixin:
                                   "YZ".format(picks["plane"]))
             put("MirrorPlane", (self._origin_feature(
                 role, obj.getParentGeoFeatureGroup()), [""]))
-        rest = [key for key in picks if key not in ("features", "plane")]
+        if "mirror_face" in picks:
+            if not mirror:
+                raise KernelError(
+                    "propriété non éditable : {}".format("mirror_face"))
+            put("MirrorPlane", self._mirror_face_link(
+                getattr(obj, "BaseFeature", None), picks["mirror_face"]))
+        if "mirror_datum" in picks:
+            if not mirror:
+                raise KernelError(
+                    "propriété non éditable : {}".format("mirror_datum"))
+            put("MirrorPlane", self._mirror_datum_link(
+                obj.getParentGeoFeatureGroup(), picks["mirror_datum"]))
+        rest = [key for key in picks
+                if key not in ("features", "plane", "mirror_face",
+                               "mirror_datum")]
         if mirror and rest:
             raise KernelError("propriété non éditable : {}".format(rest[0]))
         linear = obj.TypeId == "PartDesign::LinearPattern"
@@ -2270,7 +2506,6 @@ class SolidsMixin:
         if tip is None:
             raise KernelError("pas de solide à habiller")
         previous_tip = tip
-        volume_before = float(body.Shape.Volume)
         feature = body.newObject("PartDesign::Thickness", "Thickness")
         feature.Base = (tip, ["Face{}".format(f + 1) for f in picked])
         feature.Value = float(thickness)
@@ -2282,9 +2517,9 @@ class SolidsMixin:
             self._drop_failed_feature(body, doc, feature, previous_tip)
             raise
         # Une épaisseur supérieure à la pièce est parfois acceptée sans
-        # rien évider (le volume ne baisse pas). On refuse, comme un échec.
-        if (not outward
-                and float(body.Shape.Volume) >= volume_before - 1e-3):
+        # rien évider (le volume ne baisse pas), ou le solide sort
+        # invalide : on réessaie autrement, puis on refuse, comme un échec.
+        if not self._settle_shell(feature):
             if not getattr(self, "_previewing", False):
                 self._drop_failed_feature(body, doc, feature, previous_tip)
                 self._recompute()
@@ -2356,6 +2591,66 @@ class SolidsMixin:
             tip, plane, exclude_face=face) or origin
 
     @staticmethod
+    def _face_subs_on(base, faces):
+        """Ids de faces de ``base`` -> ``FaceN`` (sans doublon)."""
+        from engine.kernel import KernelError
+        shape = getattr(base, "Shape", None)
+        subs = []
+        for face in faces:
+            if (type(face) is not int or shape is None
+                    or not 0 <= face < len(shape.Faces)):
+                raise KernelError("face inconnue : {}".format(face))
+            name = "Face{}".format(face + 1)
+            if name not in subs:
+                subs.append(name)
+        return subs
+
+    @staticmethod
+    def _draft_neutral_face_ref(base, face, drafted):
+        """Plan neutre pris sur une face plane de ``base``, qui n'est pas
+        une de celles qu'on dépouille (``drafted`` : leurs ``FaceN``)."""
+        from engine.kernel import KernelError
+        faces = getattr(getattr(base, "Shape", None), "Faces", [])
+        if type(face) is not int or not 0 <= face < len(faces):
+            raise KernelError("face inconnue : {}".format(face))
+        name = "Face{}".format(face + 1)
+        if name in drafted:
+            raise KernelError(
+                "le plan neutre ne peut pas être une face dépouillée")
+        try:
+            planar = faces[face].findPlane() is not None
+        except Exception:  # noqa: BLE001
+            planar = False
+        if not planar:
+            raise KernelError("plan neutre : choisissez une face plane")
+        return (base, [name])
+
+    @staticmethod
+    def _mark_draft_neutral_face(obj, on, force=False):
+        """Retient que le plan neutre est une face choisie, pas la face
+        parallèle qu'``add_draft`` prend pour un plan d'origine : la
+        réédition la relit telle quelle. ``force`` : crée la marque même
+        éteinte."""
+        if "FreeSolidNeutralFace" not in obj.PropertiesList:
+            if not (on or force):
+                return
+            obj.addProperty("App::PropertyBool", "FreeSolidNeutralFace",
+                            "FreeSolid")
+            obj.setEditorMode("FreeSolidNeutralFace", 2)
+        obj.FreeSolidNeutralFace = bool(on)
+
+    def _draft_neutral_face_id(self, obj):
+        """Face choisie comme plan neutre (id sur la base), sinon None."""
+        if not getattr(obj, "FreeSolidNeutralFace", False):
+            return None
+        try:
+            subs = list(obj.NeutralPlane[1])
+            name = str(subs[0]).rsplit(".", 1)[-1]
+            return int(name[4:]) - 1 if name.startswith("Face") else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
     def _draft_without_effect(obj):
         """La dépouille ne change rien à la pièce : sa face ne se dépouille
         pas par rapport à ce plan neutre."""
@@ -2371,8 +2666,14 @@ class SolidsMixin:
         "cette face ne peut pas être dépouillée par rapport à ce "
         "plan neutre — choisissez un autre plan neutre ou une autre face")
 
-    def add_draft(self, face, angle, neutral="XY"):
-        """Dépouille de la face cliquée ; plan neutre XY/XZ/YZ."""
+    def add_draft(self, face=None, angle=None, neutral="XY", faces=None,
+                  neutral_face=None, reversed=False):
+        """Dépouille d'une ou plusieurs faces (``face`` ou ``faces``).
+
+        Comme dans les modeleurs courants, le plan neutre est une face
+        plane de la pièce (``neutral_face``, prioritaire) ou un plan
+        d'origine (``neutral`` : XY/XZ/YZ). ``reversed`` inverse le sens.
+        """
         from engine.kernel import (
             KernelError,
             label_for_type,
@@ -2383,14 +2684,27 @@ class SolidsMixin:
         tip = getattr(body, "Tip", None)
         if tip is None:
             raise KernelError("pas de solide à dépouiller")
-        plane = parse_neutral_plane(neutral)
-        neutral_ref = self._draft_neutral_ref(tip, plane, face)
+        if angle is None:
+            raise KernelError("{} : paramètre(s) manquant(s) : {}".format(
+                "add_draft", "angle"))
+        picked = list(faces) if faces else ([] if face is None else [face])
+        if not picked:
+            raise KernelError("dépouille : cliquez au moins une face")
+        subs = self._face_subs_on(tip, picked)
+        if neutral_face is not None:
+            neutral_ref = self._draft_neutral_face_ref(tip, neutral_face,
+                                                       subs)
+        else:
+            plane = parse_neutral_plane(neutral)
+            neutral_ref = self._draft_neutral_ref(tip, plane, picked[0])
         volume_before = float(body.Shape.Volume)
         previous_tip = tip
         feature = body.newObject("PartDesign::Draft", "Draft")
-        feature.Base = (tip, ["Face{}".format(int(face) + 1)])
+        feature.Base = (tip, subs)
         feature.Angle = float(angle)
         feature.NeutralPlane = neutral_ref
+        feature.Reversed = bool(reversed)
+        self._mark_draft_neutral_face(feature, neutral_face is not None)
         feature.Label = label_for_type("PartDesign::Draft", self.lang)
         try:
             self._recompute()
@@ -2412,13 +2726,31 @@ class SolidsMixin:
             raise KernelError(self._DRAFT_NO_EFFECT)
         return self.get_tree()
 
-    def _dressup(self, type_id, prop, value, face=None, edges=None):
+    @staticmethod
+    def _dressup_pick_subs(edges=None, face=None, faces=None):
+        """Arêtes et faces cliquées (ids) -> ``EdgeN`` puis ``FaceN``. Comme
+        dans les modeleurs courants, les deux se mélangent : une face vaut
+        toutes ses arêtes. Refus clair si rien n'est choisi."""
+        from engine.kernel import KernelError
+        picked = list(faces or []) + ([] if face is None else [face])
+        subs = []
+        for prefix, ids in (("Edge", edges or []), ("Face", picked)):
+            for i in ids:
+                name = "{}{}".format(prefix, int(i) + 1)
+                if name not in subs:
+                    subs.append(name)
+        if not subs:
+            raise KernelError(
+                "sélectionnez des arêtes ou une face de la pièce")
+        return subs
+
+    def _dressup(self, type_id, prop, value, face=None, edges=None,
+                 faces=None):
         """Fillet/chamfer share everything but the property they drive.
 
-        The dress-up references the picked face or edges on the Tip
+        The dress-up references the picked edges and faces on the Tip
         feature — the shape the viewport tessellated, so the numbering
-        matches by construction. A face means every edge of that face;
-        an edge list is the precise edge selection.
+        matches by construction. A face means every edge of that face.
         """
         from engine.kernel import KernelError, label_for_type
         body = self._require_body()
@@ -2426,13 +2758,7 @@ class SolidsMixin:
         tip = getattr(body, "Tip", None)
         if tip is None:
             raise KernelError("pas de solide à habiller")
-        if edges:
-            subs = ["Edge{}".format(int(e) + 1) for e in edges]
-        elif face is not None:
-            subs = ["Face{}".format(int(face) + 1)]
-        else:
-            raise KernelError(
-                "sélectionnez des arêtes ou une face de la pièce")
+        subs = self._dressup_pick_subs(edges, face, faces)
         feature = body.newObject(type_id, type_id.split("::")[-1])
         feature.Base = (tip, subs)
         setattr(feature, prop, float(value))
@@ -2498,9 +2824,9 @@ class SolidsMixin:
             self._recompute()
         raise KernelError(message)
 
-    def add_fillet(self, radius, face=None, edges=None):
-        return self._dressup("PartDesign::Fillet",
-                             "Radius", radius, face=face, edges=edges)
+    def add_fillet(self, radius, face=None, edges=None, faces=None):
+        return self._dressup("PartDesign::Fillet", "Radius", radius,
+                             face=face, edges=edges, faces=faces)
 
     #: Jeton du panneau → énumération FreeCAD ``ChamferType``.
 
@@ -2547,8 +2873,9 @@ class SolidsMixin:
 
     @staticmethod
     def _dressup_targets(obj):
-        """Ce qu'un congé ou un chanfrein arrondit : ``{"edges": [ids]}``
-        ou ``{"face": id}``, ids comptés sur la forme de sa base (la pièce
+        """Ce qu'un congé ou un chanfrein arrondit : ``{"edges": [ids]}``,
+        ``{"face": id}``, ou ``{"edges": [...], "faces": [...]}`` quand il
+        en mélange ; ids comptés sur la forme de sa base (la pièce
         à son rang) ; None si ses éléments ne se lisent pas ainsi."""
         base = getattr(obj, "Base", None)
         subs = list(base[1]) if base else []
@@ -2565,15 +2892,18 @@ class SolidsMixin:
             return {"edges": edges}
         if len(faces) == 1 and not edges:
             return {"face": faces[0]}
+        if faces:
+            # Des arêtes et des faces, ou plusieurs faces.
+            return {"edges": edges, "faces": faces}
         return None
 
     #: Ce qui se re-choisit à la réédition, par genre : les clés de
     #: ``set_params`` qui remplacent les éléments de sa base.
     _BASE_PICKS = {
-        "PartDesign::Fillet": ("edges", "face"),
-        "PartDesign::Chamfer": ("edges", "face"),
+        "PartDesign::Fillet": ("edges", "face", "faces"),
+        "PartDesign::Chamfer": ("edges", "face", "faces"),
         "PartDesign::Thickness": ("faces",),
-        "PartDesign::Draft": ("face",),
+        "PartDesign::Draft": ("face", "faces"),
     }
 
     @staticmethod
@@ -2609,9 +2939,12 @@ class SolidsMixin:
             return self._face_subs(obj, picks["faces"],
                                    "coque : cliquez au moins une face à ouvrir")
         if obj.TypeId == "PartDesign::Draft":
-            return self._face_subs(obj, [picks["face"]],
-                                   "face inconnue : {}".format(picks["face"]))
-        return self._dressup_subs(obj, picks.get("edges"), picks.get("face"))
+            faces = picks.get("faces") or (
+                [picks["face"]] if "face" in picks else [])
+            return self._face_subs(obj, faces,
+                                   "dépouille : cliquez au moins une face")
+        return self._dressup_subs(obj, picks.get("edges"), picks.get("face"),
+                                  picks.get("faces"))
 
     def _face_subs(self, obj, faces, empty):
         """Faces re-choisies (ids sur la base) -> ``FaceN``. ``empty`` : le
@@ -2630,28 +2963,26 @@ class SolidsMixin:
                 subs.append(name)
         return subs
 
-    def _dressup_subs(self, obj, edges=None, face=None):
+    def _dressup_subs(self, obj, edges=None, face=None, faces=None):
         """Éléments re-choisis d'un congé ou d'un chanfrein -> noms
         ``EdgeN`` / ``FaceN`` de sa base, comme à la création : des
-        arêtes, ou une face. Refus clair sinon."""
+        arêtes et des faces, mélangées. Refus clair sinon."""
         from engine.kernel import KernelError
         shape = getattr(self._pick_base(obj), "Shape", None)
-        if edges:
-            if face is not None or not isinstance(edges, (list, tuple)):
+        picked = list(faces or []) + ([] if face is None else [face])
+        for ids in (edges, faces):
+            if ids is not None and not isinstance(ids, (list, tuple)):
                 raise KernelError(
                     "sélectionnez des arêtes ou une face de la pièce")
-            subs = []
-            for edge in edges:
-                if (type(edge) is not int or shape is None
-                        or not 0 <= edge < len(shape.Edges)):
-                    raise KernelError("arête inconnue : {}".format(edge))
-                name = "Edge{}".format(edge + 1)
-                if name not in subs:
-                    subs.append(name)
-            return subs
-        if face is not None:
-            return self._face_subs(obj, [face], "")
-        raise KernelError("sélectionnez des arêtes ou une face de la pièce")
+        for edge in edges or []:
+            if (type(edge) is not int or shape is None
+                    or not 0 <= edge < len(shape.Edges)):
+                raise KernelError("arête inconnue : {}".format(edge))
+        for one in picked:
+            if (type(one) is not int or shape is None
+                    or not 0 <= one < len(shape.Faces)):
+                raise KernelError("face inconnue : {}".format(one))
+        return self._dressup_pick_subs(edges, None, picked)
 
     def _chamfer_state(self, obj):
         """État relu pour l'arbre et la réédition."""
@@ -2664,7 +2995,8 @@ class SolidsMixin:
         }
 
     def add_chamfer(self, size, face=None, edges=None,
-                    size2=None, angle=None, chamfer_type="egale", flip=False):
+                    size2=None, angle=None, chamfer_type="egale", flip=False,
+                    faces=None):
         """Chanfrein : distance égale, deux distances, ou distance et angle.
 
         ``chamfer_type`` vaut ``egale`` (défaut, le geste historique),
@@ -2706,13 +3038,7 @@ class SolidsMixin:
         tip = getattr(body, "Tip", None)
         if tip is None:
             raise KernelError("pas de solide à habiller")
-        if edges:
-            subs = ["Edge{}".format(int(e) + 1) for e in edges]
-        elif face is not None:
-            subs = ["Face{}".format(int(face) + 1)]
-        else:
-            raise KernelError(
-                "sélectionnez des arêtes ou une face de la pièce")
+        subs = self._dressup_pick_subs(edges, face, faces)
         feature = body.newObject("PartDesign::Chamfer", "Chamfer")
         feature.Base = (tip, subs)
         feature.ChamferType = self._CHAMFER_TYPES[kind]
@@ -2733,7 +3059,7 @@ class SolidsMixin:
 
     def add_hole(self, diameter, depth=None, through=False, cut="none",
                  cut_diameter=None, cut_depth=None, cut_angle=None,
-                 face=None, points=None, bodies=None):
+                 face=None, points=None, bodies=None, dims=None):
         """Perçage.
 
         Avec ``face`` et ``points`` (les centres cliqués sur la face, en
@@ -2743,7 +3069,10 @@ class SolidsMixin:
         cercles positionnent les trous. Dans les deux cas le diamètre
         saisi remplace celui des cercles. Borgne ou à travers tout,
         lamage ou fraisage optionnel. ``bodies`` : comme l'enlèvement
-        extrudé.
+        extrudé. ``dims`` : un booléen par point ; un point vrai a été
+        tapé au clavier, ses deux coordonnées deviennent des cotes depuis
+        l'origine de l'esquisse (comme une position cotée dans les
+        modeleurs courants).
         """
         from engine.kernel import (
             KernelError,
@@ -2761,7 +3090,8 @@ class SolidsMixin:
         if points:
             if face is None:
                 raise KernelError("perçage : la face des positions manque")
-            profile = self._hole_positions_sketch(face, points, diameter)
+            profile = self._hole_positions_sketch(face, points, diameter,
+                                                  dims)
         else:
             profile = self._latest_sketch()
         hole = body.newObject("PartDesign::Hole", "Hole")
@@ -2823,7 +3153,8 @@ class SolidsMixin:
                for user in sketch.InList):
             return None
         place = sketch.getGlobalPlacement()
-        points = []
+        points, dims = [], []
+        dimensioned = self._dimensioned_centers(sketch)
         for index, geometry in enumerate(sketch.Geometry):
             if sketch.getConstruction(index):
                 continue
@@ -2832,9 +3163,32 @@ class SolidsMixin:
             center = place.multVec(geometry.Center)
             points.append([round(center.x, 9), round(center.y, 9),
                            round(center.z, 9)])
+            dims.append(index in dimensioned)
         if not points:
             return None
-        return {"face": int(name[4:]) - 1, "points": points}
+        normal = place.Rotation.multVec(self._app().Vector(0, 0, 1))
+        found = {"face": int(name[4:]) - 1, "points": points,
+                 "normal": [round(normal.x, 9), round(normal.y, 9),
+                            round(normal.z, 9)]}
+        if any(dims):
+            found["dims"] = dims
+        return found
+
+    @staticmethod
+    def _dimensioned_centers(sketch):
+        """Les cercles dont le centre est coté dans les deux sens depuis
+        l'origine de l'esquisse (cote, ou point sur l'axe quand elle vaut
+        zéro) : les positions tapées d'un perçage."""
+        across, along = set(), set()
+        for c in sketch.Constraints:
+            if (c.Type in ("DistanceX", "DistanceY")
+                    and (c.First, c.FirstPos) == (-1, 1)
+                    and c.SecondPos == 3):
+                (across if c.Type == "DistanceX" else along).add(c.Second)
+            elif (c.Type == "PointOnObject" and c.FirstPos == 3
+                    and c.Second in (-1, -2)):
+                (across if c.Second == -2 else along).add(c.First)
+        return across & along
 
     def _set_hole_positions(self, hole, positions):
         """Positions re-choisies d'un perçage : son esquisse se repose sur
@@ -2849,6 +3203,7 @@ class SolidsMixin:
         if not isinstance(positions, dict):
             raise KernelError("perçage : la face des positions manque")
         face, points = positions.get("face"), positions.get("points")
+        dims = self._hole_dims(positions.get("dims"), points)
         base = hole.BaseFeature
         if type(face) is not int:
             raise KernelError("perçage : la face des positions manque")
@@ -2872,12 +3227,50 @@ class SolidsMixin:
         to_local = sketch.getGlobalPlacement().inverse()
         radius = self._prop_float(hole, "Diameter") / 2
         sketch.deleteAllGeometry()
+        while getattr(sketch, "ExternalGeometry", None):
+            sketch.delExternal(0)
         for point in coords:
             local = to_local.multVec(V(*point))
             sketch.addGeometry(Part.Circle(
                 V(local.x, local.y, 0), V(0, 0, 1), radius), False)
+        self._dimension_hole_centers(sketch, dims)
+        self._link_hole_centers(sketch, skip=self._typed(dims))
 
-    def _hole_positions_sketch(self, face, points, diameter):
+    @staticmethod
+    def _hole_dims(dims, points):
+        """``dims`` d'un perçage : une liste de booléens, au plus un par
+        point (les absents valent faux)."""
+        from engine.kernel import KernelError
+        if dims is None:
+            return []
+        if (not isinstance(dims, (list, tuple))
+                or any(type(d) is not bool for d in dims)
+                or len(dims) > len(points or [])):
+            raise KernelError("perçage : « dims » est une liste de vrai ou "
+                              "faux, une par position")
+        return list(dims)
+
+    @staticmethod
+    def _typed(dims):
+        return {gid for gid, flag in enumerate(dims) if flag}
+
+    def _dimension_hole_centers(self, sketch, dims):
+        """Les centres tapés au clavier (``dims``) sont cotés depuis
+        l'origine de l'esquisse, dans les deux sens — un point sur l'axe
+        quand la cote vaudrait zéro."""
+        import Sketcher
+        for gid in sorted(self._typed(dims)):
+            center = sketch.Geometry[gid].Center
+            for value, kind, axis in ((center.x, "DistanceX", -2),
+                                      (center.y, "DistanceY", -1)):
+                if abs(value) < 1e-9:
+                    sketch.addConstraint(Sketcher.Constraint(
+                        "PointOnObject", gid, 3, axis))
+                else:
+                    sketch.addConstraint(Sketcher.Constraint(
+                        kind, -1, 1, gid, 3, value))
+
+    def _hole_positions_sketch(self, face, points, diameter, dims=None):
         """Esquisse sur ``face`` avec un cercle par point (monde → plan)."""
         from engine.kernel import KernelError
         import Part
@@ -2890,6 +3283,11 @@ class SolidsMixin:
         sketch.recompute()
         V = self._app().Vector
         to_local = sketch.getGlobalPlacement().inverse()
+        try:
+            dims = self._hole_dims(dims, points)
+        except KernelError:
+            doc.removeObject(sketch.Name)
+            raise
         for point in points:
             if not isinstance(point, (list, tuple)) or len(point) != 3:
                 doc.removeObject(sketch.Name)
@@ -2897,4 +3295,70 @@ class SolidsMixin:
             local = to_local.multVec(V(*(float(c) for c in point)))
             sketch.addGeometry(Part.Circle(
                 V(local.x, local.y, 0), V(0, 0, 1), float(diameter) / 2), False)
+        self._dimension_hole_centers(sketch, dims)
+        self._link_hole_centers(sketch, skip=self._typed(dims))
         return sketch
+
+    def _link_hole_centers(self, sketch, skip=()):
+        """Un centre posé pile au centre d'une arête circulaire de la face
+        (le clic s'y est aimanté) y reste lié : l'arête entre dans
+        l'esquisse comme géométrie externe, le centre lui est coïncident.
+        Comme dans les modeleurs courants, le trou suit alors le bossage
+        quand une cote le déplace. Sans arête au même centre, le point
+        reste libre ; un lien refusé n'empêche pas le perçage. ``skip`` :
+        les cercles dont le centre est coté (tapé), qui ne se lient pas."""
+        import Sketcher
+        from engine.sketchref import FIRST_EXTERNAL, external_count
+        support = (getattr(sketch, "AttachmentSupport", None)
+                   or getattr(sketch, "Support", None) or [])
+        if len(support) != 1:
+            return
+        base, subs = support[0]
+        subs = list(subs) if isinstance(subs, (list, tuple)) else [subs]
+        name = str(subs[0]) if len(subs) == 1 else ""
+        if not (name.startswith("Face") and name[4:].isdigit()):
+            return
+        try:
+            shape = base.Shape
+            face = shape.Faces[int(name[4:]) - 1]
+        except (AttributeError, IndexError):
+            return
+        # Les arêtes circulaires posées dans le plan de la face — les
+        # siennes et celles des faces au même plan (positions sur deux
+        # embases), comme dans les modeleurs courants.
+        try:
+            normal = face.normalAt(0, 0)
+            origin = face.Vertexes[0].Point
+        except (AttributeError, IndexError):
+            return
+        rounds = []
+        for index, edge in enumerate(shape.Edges):
+            curve = edge.Curve
+            if getattr(curve, "TypeId", "") != "Part::GeomCircle":
+                continue
+            if (abs((curve.Center - origin).dot(normal)) > 1e-6
+                    or abs(abs(curve.Axis.dot(normal)) - 1) > 1e-6):
+                continue
+            rounds.append((curve.Center, index))
+        place = sketch.getGlobalPlacement()
+        linked = {}
+        for gid, geometry in enumerate(sketch.Geometry):
+            if geometry.TypeId != "Part::GeomCircle" or gid in skip:
+                continue
+            center = place.multVec(geometry.Center)
+            index = next((k for c, k in rounds
+                          # Le client reçoit les centres arrondis au µm.
+                          if c.distanceToPoint(center) < 1e-5), None)
+            if index is None:
+                continue
+            try:
+                if index not in linked:
+                    sketch.addExternal(base.Name, "Edge{}".format(index + 1))
+                    # Le rang de la référence ajoutée : ExternalGeometry
+                    # compte les objets liés, pas leurs arêtes.
+                    linked[index] = FIRST_EXTERNAL - (
+                        external_count(sketch) - 1)
+                sketch.addConstraint(Sketcher.Constraint(
+                    "Coincident", gid, 3, linked[index], 3))
+            except Exception:  # noqa: BLE001 - le lien est un plus
+                continue

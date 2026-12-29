@@ -1105,8 +1105,10 @@
     background: var(--scene-part); border: 1px solid var(--line);
   }
   .mgr-swatch.surface { background: var(--scene-curve); }
+  /* Des boutons d'action en plus (Construction, Supprimer…) passent à la
+     ligne plutôt que d'écraser le titre lettre par lettre. */
   #panel .phead-main {
-    display: flex; align-items: center; gap: var(--space-2);
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
     padding: var(--space-2) 10px;
     background: var(--panel-2);
     border-bottom: 1px solid var(--line);
@@ -1115,7 +1117,7 @@
   /* Un titre long (« Enlèvement par révolution ») passe sur deux lignes
      plutôt que d'être coupé. */
   #panel .ptitle {
-    flex: 1; min-width: 0; font-weight: 600; font-size: var(--text-s);
+    flex: 1; min-width: min(7em, 100%); font-weight: 600; font-size: var(--text-s);
     line-height: 1.2; overflow-wrap: anywhere;
   }
   #panel .pok, #panel .pcancel {
@@ -1790,9 +1792,9 @@
       </div>
       <div class="ribbon-group">
         <div class="ribbon-group-btns rows-3">
-          <button data-tool="skfillet" title="Congé d'esquisse — cliquez deux lignes près du coin"><img data-icon="sketch_fillet" alt=""></button>
+          <button data-tool="skfillet" title="Congé d'esquisse — cliquez le sommet du coin, ou ses deux lignes"><img data-icon="sketch_fillet" alt=""></button>
           <button data-tool="trim" title="Ajuster (T) — cliquez le tronçon à supprimer"><img data-icon="trim" alt=""></button>
-          <button data-tool="skchamfer" title="Chanfrein d'esquisse — cliquez deux lignes près du coin"><img data-icon="sk_chamfer" alt=""></button>
+          <button data-tool="skchamfer" title="Chanfrein d'esquisse — cliquez le sommet du coin, ou ses deux lignes"><img data-icon="sk_chamfer" alt=""></button>
           <button data-tool="extend" title="Prolonger — le bout cliqué va jusqu'à l'entité suivante"><img data-icon="sk_extend" alt=""></button>
           <button data-tool="split" title="Scinder — coupe l'entité au point cliqué"><img data-icon="sk_split" alt=""></button>
           <button data-tool="skcorner" title="Coin — deux lignes prolongées ou raccourcies jusqu'à se rejoindre"><img data-icon="sk_corner" alt=""></button>
@@ -1947,6 +1949,7 @@
       <button id="view-front" title="Vue de face (Ctrl+1)"><img data-icon="vb_front" alt=""></button>
       <button id="view-top" title="Vue de dessus (Ctrl+5)"><img data-icon="vb_top" alt=""></button>
       <button id="view-right" title="Vue de droite (Ctrl+4)"><img data-icon="vb_right" alt=""></button>
+      <button id="view-orient" title="Orientation de la vue — toutes les vues standard, dessous compris (Espace)"><img data-icon="vb_orient" alt=""></button>
       <button id="view-fit" title="Zoom au mieux (F)"><img data-icon="vb_fit" alt=""></button>
       <button id="view-zoom-sel" title="Zoom sur la sélection — la face ou les arêtes choisies"><img data-icon="vb_zoomsel" alt=""></button>
       <button id="view-prev" title="Vue précédente (Ctrl+Maj+Z)"><img data-icon="vb_prev" alt=""></button>
@@ -2072,8 +2075,8 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      "three": "https://unpkg.com/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/"
     }
   }
   </script>

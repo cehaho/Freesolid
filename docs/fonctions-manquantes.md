@@ -29,12 +29,13 @@ Périmètre complet et critère « fait » : [esquisse.md](esquisse.md).
 | Gravure / embossage de texte | ✅ **fait** | makeWireString + corps outil combiné dans l'historique ; police système auto-détectée |
 | Congé à rayon variable | ❌ | décision 2026-08 : refusé tant que PartDesign ne le porte pas nativement — la voie `Part::Fillet` (validée par sonde : paramétrique, rayons R1/R2, suit le corps) vivrait hors de la chaîne PartDesign (finition terminale, arêtes par indice) ; pas de fonction bricolée |
 | Congé de face, congé plein | ❌ | OCCT fragile là-dessus (cf. segfault déjà rencontré) |
-| Nervure | 🟧 | pas de PartDesign::Rib ; se construit en esquisse ouverte + pad — un assistant est codable |
+| Nervure | ✅ **fait** | esquisse ouverte (une ligne ou plusieurs bout à bout), épaisseur, parallèle ou normale à l'esquisse, côté ; la matière s'étend jusqu'à la pièce. Fonction additive dont le moteur calcule la forme (pas de PartDesign::Rib), recalculée à chaque reconstruction et quand l'esquisse change ; répétable comme un bossage |
 | Échelle (scale) | 🟧 | matrice sur la forme, hors historique paramétrique |
 | Enroulement (wrap) | ❌ | pas d'équivalent |
 | Dôme, forme libre, flex | ❌ | pas d'équivalent |
 | Filetage réel | ✅ | fait (hélice) ; assistant filetages normalisés = données + UI |
-| Répétition pilotée par esquisse / table | 🟧 | positions lues d'une esquisse de points → MultiTransform ; codable |
+| Répétition pilotée par esquisse | ✅ **fait** | une copie des fonctions sur chaque point d'une esquisse, dans son plan ; forme calculée (outil de chaque fonction déplacé), recalculée quand l'esquisse ou les fonctions changent |
+| Répétition pilotée par table | ✅ **fait** | une ligne de décalages X, Y, Z par copie, depuis l'original ; même moteur que par esquisse |
 
 ## Surfacique avancé
 

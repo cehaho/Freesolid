@@ -145,6 +145,51 @@ describe("symétrie rééditée", () => {
     assert.deepEqual(patternEditValues({ plane: "XY" }, pattern, "mirror"),
                      { plane: "XY" });
   });
+
+  it("revient sur sa face plane, et passe d'un plan à une face", () => {
+    const onFace = { features: ["Pocket"], plane: null, face: 4 };
+    const v = initial(patternEditGroups(onFace, "mirror"));
+    assert.equal(v.plane, "face");
+    assert.deepEqual(v.planeFace, { kind: "face", face: 4 });
+    assert.deepEqual(patternEditValues(v, onFace, "mirror"), {});
+    assert.deepEqual(patternEditValues(
+      { ...v, planeFace: { kind: "face", face: 2 } }, onFace, "mirror"),
+      { mirror_face: 2 });
+    assert.deepEqual(patternEditValues({ plane: "YZ" }, onFace, "mirror"),
+                     { plane: "YZ" });
+    const onPlane = { features: ["Pocket"], plane: "XZ", face: null };
+    assert.deepEqual(patternEditValues(
+      { plane: "face", planeFace: { kind: "face", face: 2 } }, onPlane,
+      "mirror"), { mirror_face: 2 });
+    // « Face plane » sans face : rien à appliquer.
+    assert.equal(patternEditValues({ plane: "face", planeFace: null },
+                                   onPlane, "mirror"), null);
+  });
+
+  it("revient sur son plan de référence, et en change", () => {
+    const onDatum = { features: ["Pocket"], plane: null, face: null,
+                      datum: "DatumPlane", datum_label: "Plan1" };
+    const v = initial(patternEditGroups(onDatum, "mirror"));
+    assert.equal(v.plane, "face");
+    assert.deepEqual(v.planeFace,
+                     { kind: "datum", name: "DatumPlane", label: "Plan1" });
+    assert.deepEqual(patternEditValues(v, onDatum, "mirror"), {});
+    assert.deepEqual(patternEditValues({ ...v, planeFace:
+      { kind: "datum", name: "DatumPlane001", label: "Plan2" } }, onDatum,
+      "mirror"), { mirror_datum: "DatumPlane001" });
+    // Du plan de référence à une face : la face part, même numéro ou non.
+    assert.deepEqual(patternEditValues(
+      { plane: "face", planeFace: { kind: "face", face: 0 } }, onDatum,
+      "mirror"), { mirror_face: 0 });
+  });
+
+  it("une symétrie de corps ne propose que les plans d'origine", () => {
+    const groups = patternEditGroups({ plane: "XY" }, "mirror", [],
+                                     { bodies: true });
+    const rows = groups[0].rows;
+    assert.equal(rows.length, 1);
+    assert.ok(!rows[0].options.some(([value]) => value === "face"));
+  });
 });
 
 describe("répétition de corps rééditée", () => {
@@ -226,5 +271,19 @@ describe("mode d'une répétition variable", () => {
                      { mode: "cut" });
     // Une répétition d'avant le mode enregistré : un ajout.
     assert.deepEqual(repeatModeValues({ mode: "fuse" }, {}), {});
+  });
+});
+
+describe("axe d'un réseau circulaire", () => {
+  const hintOf = (groups) => groups.flatMap((g) => g.rows)
+    .find((row) => row.key === "edge").hint;
+
+  it("une arête circulaire convient (son axe), pas pour un réseau linéaire",
+     () => {
+    const pattern = { features: ["Hole"], axis: null, edge: 0 };
+    assert.equal(hintOf(patternEditGroups(pattern, "polar_pattern")),
+                 "Cliquez une arête droite ou circulaire");
+    assert.equal(hintOf(patternEditGroups(pattern, "linear_pattern")),
+                 "Cliquez une arête droite");
   });
 });

@@ -2,9 +2,11 @@
 // (aperçu, réédition, refus du moteur), poignée de profondeur — à la
 // création comme à la réédition —, liaison des boutons du ruban.
 
-import { panelNotice } from "../panel.js";
+import { panelNotice, pendingHint } from "../panel.js";
 import { num, plainNumber } from "../num.js";
-import { holePositions, resolveProfileSketch } from "../features.js";
+import {
+  holePositions, resolveProfileSketch, NO_SKETCH_AVAILABLE,
+} from "../features.js";
 import { combineFinished } from "../combine.js";
 import { latestGraphOrRepeat } from "../graph.js";
 
@@ -12,7 +14,7 @@ export function installFeaturePanel(ctx) {
   const {
     panel, confirm, call, say, refresh, updateFilletRadiusBubble,
     schedulePreview, findFeatureInTree, refreshAny, enterGraphFeature,
-    featureCommand,
+    featureCommand, sketchThenFeature,
   } = ctx;
 
   // Dans openFeaturePanel, `ctx` est le contexte des fonctions (FEATURES) :
@@ -26,8 +28,24 @@ export function installFeaturePanel(ctx) {
     if (accepts.includes("edges") && app.selectedEdges.size) {
       return { kind: "edges", edges: [...app.selectedEdges] };
     }
+    // Face cliquée avant Perçage : comme dans les modeleurs courants, le
+    // point cliqué devient la première position.
+    const hit = app.lastFaceHit;
+    if (accepts.includes("point") && app.selectedFaceId !== null
+        && hit?.face === app.selectedFaceId && hit.pick) {
+      const [x, y, z] = hit.pick;
+      return { kind: "point",
+               items: [{ kind: "point", face: app.selectedFaceId, x, y, z,
+                         normal: hit.normal }] };
+    }
     if (accepts.includes("face") && app.selectedFaceId !== null) {
       return { kind: "face", face: app.selectedFaceId };
+    }
+    // Plan de référence choisi avant la commande (plan d'une symétrie).
+    if (accepts.includes("datum") && app.selectedDatumFeature) {
+      const name = app.selectedDatumFeature.name;
+      const datum = findFeatureInTree(app.lastTree, name);
+      return { kind: "datum", name, label: datum?.label ?? name };
     }
     // Surface cliquée avant la commande (décaler, prolonger, ajuster).
     if (accepts.includes("surface") && app.selectedSurface) {
@@ -63,6 +81,14 @@ export function installFeaturePanel(ctx) {
       get: () => app.lastFaceHit,
     });
     const blocked = entry.guard?.(ctx);
+    // Pas d'esquisse libre : comme dans les modeleurs courants, la
+    // fonction fait choisir un plan (ou prend la face sélectionnée),
+    // ouvre l'esquisse et reprend à sa sortie.
+    if (blocked === NO_SKETCH_AVAILABLE && entry.sketchProfile
+        && sketchThenFeature) {
+      sketchThenFeature(entry);
+      return;
+    }
     if (blocked) { say(blocked, true); return; }
     const spline = app.selectedFaceId != null && app.meshGroups.some(
       (g) => g.faceId === app.selectedFaceId && g.spline);
@@ -86,6 +112,14 @@ export function installFeaturePanel(ctx) {
         if (typeof entry.confirm === "function") {
           const question = entry.confirm(v, ctx);
           if (question && !confirm(question)) return;
+        }
+        // Comme dans les modeleurs courants, la fonction validée vide la
+        // sélection : un plan de référence choisi avant la commande ne
+        // reste pas choisi pour la suivante (Esquisse s'y ouvrirait). Une
+        // face, elle, tombe déjà avec le nouveau maillage.
+        if (app.selectedDatumFeature) {
+          app.selectedDatumFeature = null;
+          app.refreshDatumGhost?.(null);
         }
         const run = entry.refresh === "any" ? refreshAny : refresh;
         const before = ctx.lastTree;
@@ -120,12 +154,17 @@ export function installFeaturePanel(ctx) {
     const depthHandle = ["btn-pad", "btn-pocket", "btn-surf-extrude"]
       .includes(entry.button) ? extrudeDepthHandle(entry, ctx)
       : entry.button === "btn-hole" ? holeDepthHandle()
-        : entry.button === "btn-helix" ? helixDepthHandle(ctx) : null;
+        : entry.button === "btn-helix" ? helixDepthHandle(ctx)
+          : entry.button === "btn-linpattern" ? patternDirectionHandle()
+            : null;
     if (depthHandle) spec.onClose = () => depthHandle.close();
     if (entry.preview !== false) {
       spec.onChange = (v, how) => {
         schedulePreview(entry.build(v, ctx), how);
         if (entry.button === "btn-fillet") updateFilletRadiusBubble(v);
+        if (entry.button === "btn-chamfer") {
+          updateFilletRadiusBubble(v, { chamfer: true });
+        }
         depthHandle?.update(v);
       };
       // Œil de l'en-tête : couper l'aperçu (fonction lourde), le rallumer.
@@ -133,9 +172,10 @@ export function installFeaturePanel(ctx) {
         schedulePreview(on ? entry.build(v, ctx) : null);
     }
     // Tant que la saisie est incomplète, le panneau dit ce qui manque.
+    // Tant qu'une zone attend un clic, c'est un guide, pas une erreur.
     spec.hint = (v) => (entry.build(v, ctx) ? null
-      : typeof entry.invalid === "function" ? entry.invalid(v, ctx)
-        : entry.invalid ?? null);
+      : pendingHint(typeof entry.invalid === "function"
+        ? entry.invalid(v, ctx) : entry.invalid ?? null, spec.groups, v));
     panel.open(spec);
   }
 
@@ -281,6 +321,49 @@ export function installFeaturePanel(ctx) {
     return arrow;
   }
 
+  /** Flèche d'une répétition linéaire qu'on crée : comme dans les
+   *  modeleurs courants, elle montre le sens des occurrences — depuis
+   *  l'arête choisie (sinon le centre de la pièce, pour un axe
+   *  d'origine), au bout de la distance. « Inverser la direction » la
+   *  retourne ; la tirer change la distance. */
+  function patternDirectionHandle() {
+    const frames = new Map(); // « arête:3:1 » ou « axe:X:0 » → cadre
+    const keyOf = (v) => {
+      const reversed = v.reversed ? 1 : 0;
+      if (v.dirKind === "edge") {
+        const edge = v.edge?.edges?.[0];
+        return Number.isInteger(edge)
+          ? { key: `edge:${edge}:${reversed}`,
+              params: { edge, reversed: !!v.reversed } } : null;
+      }
+      const axis = v.axis ?? "X";
+      return { key: `axis:${axis}:${reversed}`,
+               params: { axis, reversed: !!v.reversed } };
+    };
+    const arrow = depthArrow((v) => {
+      const at = keyOf(v);
+      const frame = at ? frames.get(at.key) : null;
+      const length = num(v.length);
+      if (!frame?.dir || !(length > 0)) return null;
+      return { origin: frame.origin.map((c, i) => c + frame.dir[i] * length),
+               dir: frame.dir, length, factor: 1, key: "length" };
+    });
+    return {
+      ...arrow,
+      update: (v) => {
+        const at = keyOf(v);
+        if (at && !frames.has(at.key)) {
+          frames.set(at.key, null);
+          call("pattern_frame", at.params).then((result) => {
+            frames.set(at.key, result);
+            arrow.ready();
+          }).catch(() => {});
+        }
+        arrow.update(v);
+      },
+    };
+  }
+
   /** Flèche de la fonction qu'on réédite : le moteur la pose au bout de
    *  l'extrusion ou de l'enlèvement (`feature_drag_info`), ou n'en donne
    *  pas. Une équation tapée dans la cote la retire. */
@@ -311,5 +394,6 @@ export function installFeaturePanel(ctx) {
     }
   }
 
-  return { currentSelection, openFeaturePanel, bindFeature, editDepthHandle };
+  return { currentSelection, openFeaturePanel, bindFeature, editDepthHandle,
+           patternDirectionHandle };
 }

@@ -48,10 +48,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // l'importmap d'app/index.html.
   const threeRoot = path.join(__dirname, "node_modules", "three");
   if (fs.existsSync(threeRoot)) {
-    await page.route("https://unpkg.com/three@0.160.0/**", (route) => {
+    await page.route("https://unpkg.com/three@0.187.0/**", (route) => {
       const url = new URL(route.request().url());
       route.fulfill({
-        path: path.join(threeRoot, url.pathname.replace("/three@0.160.0/", "")),
+        path: path.join(threeRoot, url.pathname.replace("/three@0.187.0/", "")),
         contentType: "text/javascript; charset=utf-8",
       });
     });
@@ -125,9 +125,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { id: "btn-helix", tab: "features" },
     { id: "btn-text", tab: "features" },
     { id: "btn-graph-feature", tab: "features" },
+    { id: "btn-sketch-pattern", tab: "features" },
+    { id: "btn-table-pattern", tab: "features" },
     { id: "btn-repeat-variable", tab: "features" },
     { id: "btn-fillet", tab: "features" },
     { id: "btn-chamfer", tab: "features" },
+    { id: "btn-rib", tab: "features" },
     { id: "btn-shell", tab: "features" },
     { id: "btn-draft", tab: "features" },
     { id: "btn-vertex-chamfer", tab: "features" },
@@ -1053,7 +1056,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Le compte du NOYAU seul. La palette vient de `graphPaletteItems(FEATURES)`
   // et un plugin y ajoute les siennes : avec un plugin installé, c'est plus.
   // Ajouter une fonction au noyau doit faire bouger ce nombre — c'est le but.
-  const PALETTE_NOYAU = 48;
+  const PALETTE_NOYAU = 51;
   if (paletteState.count !== PALETTE_NOYAU) {
     errors.push("N005 : palette " + paletteState.count
       + " items (attendu " + PALETTE_NOYAU + " sans plugin)");

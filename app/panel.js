@@ -15,6 +15,7 @@
 //       sélection cachées n'absorbent pas les clics,
 //     note?: string,
 //     noApply?: boolean,   // panneau info : pas de bouton OK
+//     enterApplies?: boolean, // Entrée dans un champ modifié : appliquer et fermer (boîte de cote)
 //     autoFocus?: boolean, // false : ne pas voler le focus clavier
 //     actions?: [{ label, title?, className?, onClick(values) }],
 //     values?: {…} — valeurs de départ (y compris des clés sans ligne),
@@ -31,7 +32,17 @@
 //       { type: "check",  key, label, value }
 //       { type: "selection", key, label?, hint?, value?, accepts?, multiple?,
 //         allows?(pick) — faux : la zone n'absorbe pas ce choix ;
-//         solids? — une zone de corps qui vise aussi un solide d'un corps }
+//         reveal?: { key, value } — zone masquée (showIf) qui prend
+//         quand même ses clics : elle pose values[key] = value et
+//         paraît (« Arête » choisie dès qu'on clique une arête) ;
+//         edgeSet? — zone de plusieurs arêtes (congé…) : un clic simple
+//         dans la vue ajoute l'arête, un second la retire ;
+//         solids? — une zone de corps qui vise aussi un solide d'un corps ;
+//         samePlane? — avec oneFace : deux choix qui vont ensemble (faces
+//         au même plan), par défaut la même face ;
+//         coords? — une zone de positions montre, sous le compte, les
+//         deux coordonnées de chaque point dans le plan de sa face, à
+//         retaper (le point devient `typed`) }
 //         Une zone multiple de corps (ou de surfaces) liste un objet par
 //         ligne, chacun retirable (✕). La zone active — la dernière
 //         cliquée, ou tout juste apparue — prend les clics de la vue.
@@ -54,6 +65,9 @@
 //         premières valeurs nomment la ligne (lecture seule, headText(p)
 //         pour les écrire autrement) ; titles —
 //         infobulles des colonnes éditables
+//       points : addLabel? — bouton qui ajoute une ligne (une copie de la
+//         dernière, sinon addRow) ; typed — la liste ne prend pas les
+//         clics de la vue, elle se tape (table de décalages)
 //
 // invalidateSelections() : vide les rows `selection` (ids périmés au rebuild).
 
@@ -64,17 +78,40 @@ import { iconSrc } from "./icons.js";
  *  champ est d'abord appliquée (l'aperçu suit, le panneau reste ouvert) ;
  *  un second appui — ou Entrée hors d'un champ modifié — valide la
  *  fonction. */
-export function enterAction({ tag, edited, noApply }) {
+export function enterAction({ tag, edited, noApply, enterApplies }) {
   if (tag === "SELECT" || tag === "TEXTAREA") return "none";
-  if (tag === "INPUT" && edited) return "commit";
+  // Boîte de cote (`enterApplies`) : comme dans les modeleurs courants,
+  // Entrée prend la valeur et ferme d'un coup.
+  if (tag === "INPUT" && edited && !(enterApplies && !noApply)) {
+    return "commit";
+  }
   return noApply ? "none" : "apply";
+}
+
+/** La zone d'arêtes d'un congé ou d'un chanfrein (`edgeSet`) après un
+ *  clic : comme dans les modeleurs courants, arêtes et faces s'y
+ *  mélangent. `edges` : la sélection d'arêtes de la vue, reprise telle
+ *  quelle ; une face cliquée entre, ou sort si elle y était. */
+export function edgeSetPick(current, kind, value) {
+  let edges = current?.kind === "edges" ? [...(current.edges ?? [])] : [];
+  const faces = current?.kind === "edges" ? [...(current.faces ?? [])]
+    : (current?.kind === "face" && current.face != null ? [current.face] : []);
+  if (kind === "edges") edges = [...value.edges];
+  else if (kind === "face") {
+    const at = faces.indexOf(value.face);
+    if (at >= 0) faces.splice(at, 1);
+    else faces.push(value.face);
+  }
+  return { kind: "edges", edges, faces };
 }
 
 /** Une zone de sélection contient déjà quelque chose. */
 export function selectionFilled(value) {
   if (!value) return false;
   if (value.items) return value.items.length > 0;
-  if (value.kind === "edges") return value.edges.length > 0;
+  if (value.kind === "edges") {
+    return value.edges.length > 0 || (value.faces?.length ?? 0) > 0;
+  }
   if (value.kind === "face") return value.face != null;
   return true;
 }
@@ -111,6 +148,17 @@ export function panelNotice(notice, { selectionGuides = false } = {}) {
   return { text, tone };
 }
 
+/** Le message d'une saisie incomplète : tant qu'une zone de sélection
+ *  du panneau est vide, il guide (ce qu'il reste à cliquer) au lieu
+ *  d'afficher une erreur — un panneau qui s'ouvre n'est pas en faute. */
+export function pendingHint(raw, groups, values) {
+  if (typeof raw !== "string" || raw === "") return raw;
+  const waiting = (groups ?? []).some((group) => (group.rows ?? []).some(
+    (row) => row.type === "selection"
+      && !selectionFilled(values?.[row.key])));
+  return waiting ? { text: raw, tone: "guide" } : raw;
+}
+
 /** Deux choix d'une zone multiple désignent-ils la même chose ? Une
  *  face par son numéro, un bord par objet + arête, le reste par nom. */
 export function samePick(a, b) {
@@ -127,6 +175,23 @@ export function samePick(a, b) {
       && (a.solid ?? null) === (b.solid ?? null);
   }
   return a.name === b.name;
+}
+
+/** Les deux axes (0 X, 1 Y, 2 Z) du plan d'une face de normale
+ *  `normal`, quand elle est perpendiculaire à un axe ; null sinon (ses
+ *  positions se cotent dans l'esquisse). */
+export function planeAxes(normal) {
+  if (!normal) return null;
+  const n = Array.isArray(normal) ? normal : [normal.x, normal.y, normal.z];
+  const k = n.findIndex((c) => Math.abs(Math.abs(c) - 1) < 1e-6);
+  return k < 0 ? null : [0, 1, 2].filter((a) => a !== k);
+}
+
+/** Les positions après une coordonnée retapée : le point `index` prend
+ *  `value` sur l'axe `axis` et devient `typed` (une cote). */
+export function movePosition(items, index, axis, value) {
+  return items.map((item, i) => (i !== index ? item
+    : { ...item, [["x", "y", "z"][axis]]: value, typed: true }));
 }
 
 /** Une zone d'objets entiers : des corps, des surfaces. */
@@ -166,7 +231,8 @@ export function zoneToggle(row, items, pick, values) {
   const same = row.same ?? samePick;
   const at = items.findIndex((item) => same(item, pick, values));
   if (at >= 0) return items.filter((_, i) => i !== at);
-  if (row.oneFace && items.some((item) => item.face !== pick.face)) {
+  const together = row.samePlane ?? ((a, b) => a.face === b.face);
+  if (row.oneFace && items.some((item) => !together(item, pick))) {
     return [pick];
   }
   return [...items, pick];
@@ -187,9 +253,11 @@ export function zoneAdd(row, kind, items, values) {
 
 /** La zone ``row`` absorbe-t-elle ce choix de genre ``kind`` ? */
 export function zoneTakes(row, kind, pick, values) {
+  const seen = row.reveal
+    ? { ...values, [row.reveal.key]: row.reveal.value } : values;
   return row.type === "selection"
     && (row.accepts ?? ["face"]).includes(kind)
-    && (!row.showIf || row.showIf(values))
+    && (!row.showIf || row.showIf(seen))
     && (!pick || !row.allows || row.allows(pick) !== false);
 }
 
@@ -287,7 +355,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     aside.classList.remove("panel-open");
     document.removeEventListener("keydown", onKey, true);
     panelEl.innerHTML = "";
-    onClose?.(); // efface l'aperçu avant d'appliquer ou d'abandonner
+    // efface l'aperçu avant d'appliquer ou d'abandonner
+    onClose?.({ apply, silent });
     onPicks?.([]);
     spec.onClose?.(); // l'outil range ses écouteurs, quoi qu'il arrive
     onToggle?.();
@@ -303,6 +372,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         tag: event.target.tagName,
         edited: event.target === editedInput,
         noApply: active?.spec.noApply,
+        enterApplies: active?.spec.enterApplies,
       });
       if (action === "none") return;
       event.preventDefault();
@@ -347,10 +417,34 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       return true;
     }
     if (!rows.length) return false;
-    // La zone active d'abord, si elle prend ce choix.
-    const multiRow = rows.find((r) => r.multiple && r.key === active.focus)
-      ?? rows.find((r) => r.multiple);
-    if (multiRow) {
+    // Une zone visible passe avant une zone masquée qui se dévoile.
+    const shown = rows.filter((r) => !r.showIf || r.showIf(active.values));
+    if (shown.length) rows.splice(0, rows.length, ...shown);
+    else if (rows[0].reveal) {
+      active.values[rows[0].reveal.key] = rows[0].reveal.value;
+      rows.splice(1);
+    }
+    // Congé, chanfrein : arêtes et faces dans la même zone.
+    const edgeRow = (kind === "edges" || kind === "face")
+      && rows.find((r) => r.edgeSet);
+    if (edgeRow) {
+      active.values[edgeRow.key] = edgeSetPick(
+        active.values[edgeRow.key], kind, value);
+      active.focus = edgeRow.key;
+      render();
+      changed();
+      reportPicks();
+      return true;
+    }
+    // La zone active d'abord, si elle prend ce choix — une zone simple
+    // cliquée (la face neutre d'une dépouille) passe avant la zone
+    // multiple voisine.
+    const focused = rows.find((r) => r.key === active.focus);
+    const multiRow = focused?.multiple ? focused
+      : (focused ? null : rows.find((r) => r.multiple));
+    if (focused && !focused.multiple && rows.some((r) => r.multiple)) {
+      active.values[focused.key] = zonePick(focused, kind, value);
+    } else if (multiRow) {
       const pick = zonePick(multiRow, kind, value);
       const current = active.values[multiRow.key] ?? { kind, items: [] };
       active.values[multiRow.key] = { ...current, items: zoneToggle(
@@ -396,7 +490,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   function findPointsRow() {
     for (const group of active.spec.groups) {
       for (const row of group.rows ?? []) {
-        if (row.type === "points") return row;
+        if (row.type === "points" && !row.typed) return row;
       }
     }
     return null;
@@ -669,6 +763,10 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       }
       if (value.items && value.items.every((i) => i.kind === "point")) {
         box.textContent = t("{n} position(s)", { n: value.items.length });
+        if (row.coords) {
+          box.classList.add("filled");
+          return renderPositions(row, value, box);
+        }
       } else if (value.items && value.items.every((i) => i.kind === "surfface")) {
         box.textContent = value.items.length <= 3
           ? value.items.map((i) => `${i.label} · ${t("Face {n}", { n: i.face })}`)
@@ -707,11 +805,16 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
           : t("{n} profils : ", { n: value.items.length })
             + value.items.map((i) => i.label).join(" → ");
       } else if (value.kind === "edges") {
-        box.textContent = value.edges.length <= 3
-          ? value.edges.map((e) => t("Arête {n}", { n: e })).join(", ")
-          : t("{n} arêtes", { n: value.edges.length });
+        const faces = value.faces ?? [];
+        const count = value.edges.length + faces.length;
+        box.textContent = count <= 3
+          ? [...value.edges.map((e) => t("Arête {n}", { n: e })),
+             ...faces.map((f) => t("Face {n}", { n: f }))].join(", ")
+          : !faces.length ? t("{n} arêtes", { n: value.edges.length })
+            : t("{e} arête(s), {f} face(s)",
+              { e: value.edges.length, f: faces.length });
       } else if (value.kind === "sketch" || value.kind === "surface"
-                 || value.kind === "body") {
+                 || value.kind === "body" || value.kind === "datum") {
         box.textContent = value.label;
       } else if (value.kind === "asmface") {
         box.textContent = `${value.componentLabel} · `
@@ -780,6 +883,50 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       rowEl.append(label);
     }
     return rowEl;
+  }
+
+  // Positions d'un perçage : sous la zone, une ligne par point avec ses
+  // deux coordonnées dans le plan de la face. Une valeur retapée devient
+  // une cote (comme un point coté dans les modeleurs courants).
+  function renderPositions(row, value, box) {
+    const wrap = el("div", "ppositions");
+    wrap.append(box);
+    const list = el("div", "plist ppoints");
+    value.items.forEach((item, index) => {
+      const axes = planeAxes(item.normal);
+      if (!axes) return;
+      const line = el("div", "plist-item ppoint");
+      line.append(el("span", "ppoint-name", `P${index + 1}`));
+      for (const axis of axes) {
+        const name = ["X", "Y", "Z"][axis];
+        const coord = item[name.toLowerCase()];
+        line.append(el("span", "punit", name));
+        const input = document.createElement("input");
+        input.type = "text";
+        input.inputMode = "decimal";
+        input.className = "ppoint-coord";
+        input.title = name;
+        input.dataset.axis = name;
+        input.value = String(Math.round(coord * 1000) / 1000);
+        input.addEventListener("change", () => {
+          const parsed = Number(input.value.replace(",", "."));
+          if (!Number.isFinite(parsed)) {
+            input.value = String(Math.round(coord * 1000) / 1000);
+            return;
+          }
+          const current = active.values[row.key];
+          active.values[row.key] = { ...current,
+            items: movePosition(current.items, index, axis, parsed) };
+          changed();
+          reportPicks();
+        });
+        line.append(input);
+      }
+      line.append(el("span", "punit", "mm"));
+      list.append(line);
+    });
+    if (list.childElementCount) wrap.append(list);
+    return wrap;
   }
 
   // Liste de points x, y, z : chaque coordonnée se corrige au clavier,
@@ -856,6 +1003,18 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       line.append(remove);
       wrap.append(line);
     });
+    if (row.addLabel) {
+      const add = el("button", "pbtn", row.addLabel);
+      add.addEventListener("click", () => {
+        const now = active.values[row.key] ?? [];
+        const last = now[now.length - 1];
+        active.values[row.key] = [...now.map((p) => [...p]),
+          last ? [...last] : [...(row.addRow ?? [0, 0, 0])]];
+        render();
+        changed();
+      });
+      wrap.append(add);
+    }
     return wrap;
   }
 
@@ -941,6 +1100,10 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     accepts: (kind) => active !== null
       && (selectionRows(kind).length > 0
           || (kind === "point3d" && findPointsRow() !== null)),
+    /** Une zone de plusieurs arêtes (`edgeSet`) prend les clics : le
+     *  clic simple ajoute ou retire l'arête. */
+    collectsEdges: () => active !== null
+      && selectionRows("edges").some((row) => row.edgeSet),
     /** La vue vise des corps entiers (`bodyPicking`). */
     pickingBodies: () => active !== null
       && bodyPicking(shownZones(), active.focus),

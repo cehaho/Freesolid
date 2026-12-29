@@ -18,19 +18,48 @@ import {
 
 /** Perçage : les centres cliqués (sélection « point ») → { face, points }
  *  pour le moteur, null s'il n'y en a pas (la dernière esquisse sert),
- *  { error } s'ils ne sont pas sur une même face. */
+ *  { error } s'ils ne sont pas sur une même face. `dims` (un booléen par
+ *  centre) quand des coordonnées ont été tapées : elles deviennent des
+ *  cotes de l'esquisse de positions. */
 export function holePositions(sel) {
   const items = sel?.items ?? [];
   if (!items.length) return null;
   const face = items[0].face;
-  if (items.some((i) => i.face !== face)) {
+  if (items.some((i) => !holeSamePlane(items[0], i))) {
     return { error: "Perçage : les positions doivent être sur une même face" };
   }
-  return { face, points: items.map((i) => [i.x, i.y, i.z]) };
+  const out = { face, points: items.map((i) => [i.x, i.y, i.z]) };
+  if (items.some((i) => i.typed)) out.dims = items.map((i) => !!i.typed);
+  return out;
+}
+
+/** L'arbre a-t-il une esquisse libre (pas encore prise par une
+ *  fonction) ? Les esquisses prises se rangent sous leur fonction. */
+export function hasFreeSketch(tree) {
+  return (tree?.features ?? []).some(
+    (f) => f.type_key === "sketch" && !f.suppressed);
 }
 
 /** Deux positions d'un perçage se confondent quand le clic tombe dans
  *  le trou : même face, à moins d'un rayon du centre. */
+/** Deux positions d'un perçage sont-elles dans le même plan ? Même
+ *  face, ou deux faces au même plan (deux embases à la même hauteur) :
+ *  comme dans les modeleurs courants, les trous s'y posent ensemble. */
+export function holeSamePlane(a, b, tol = 1e-6) {
+  if (a.face === b.face) return true;
+  const n = vec(a.normal), m = vec(b.normal);
+  if (!n || !m) return false;
+  const along = n[0] * m[0] + n[1] * m[1] + n[2] * m[2];
+  if (Math.abs(along - 1) > tol) return false;
+  const gap = n[0] * (b.x - a.x) + n[1] * (b.y - a.y) + n[2] * (b.z - a.z);
+  return Math.abs(gap) <= Math.max(tol, 1e-4);
+}
+
+function vec(normal) {
+  if (!normal) return null;
+  return Array.isArray(normal) ? normal : [normal.x, normal.y, normal.z];
+}
+
 export function holeSamePosition(a, b, values) {
   if (a.face !== b.face) return false;
   const radius = Math.max((num(values?.diameter) || 0) / 2, 0.5);
@@ -42,7 +71,9 @@ export function holeSamePosition(a, b, values) {
  *  une autre face repart de cette face. */
 export function holePositionsRow(value) {
   return { type: "selection", key: "pos", accepts: ["point"],
-           multiple: true, oneFace: true, same: holeSamePosition,
+           multiple: true, oneFace: true, samePlane: holeSamePlane,
+           same: holeSamePosition,
+           coords: true,
            hint: "Cliquez les centres des trous sur une face",
            ...(value ? { value } : {}) };
 }
@@ -51,7 +82,9 @@ export function holePositionsRow(value) {
  *  l'arbre : sa face et ses centres), comme les clics de la création. */
 export function holePositionsPick(positions) {
   return { kind: "point", items: (positions?.points ?? []).map(
-    ([x, y, z]) => ({ kind: "point", face: positions.face, x, y, z })) };
+    ([x, y, z], i) => ({ kind: "point", face: positions.face, x, y, z,
+                         ...(positions.normal ? { normal: positions.normal } : {}),
+                         ...(positions.dims?.[i] ? { typed: true } : {}) })) };
 }
 
 /** Valeurs `set_params` des positions : `{}` si elles n'ont pas changé,
@@ -60,9 +93,11 @@ export function holePositionValues(sel, before) {
   const chosen = holePositions(sel);
   if (!chosen || chosen.error) return null;
   const close = (a, b) => a.every((c, i) => Math.abs(c - b[i]) < 1e-6);
+  const typed = (p, i) => !!p?.dims?.[i];
   const same = chosen.face === before?.face
     && chosen.points.length === (before?.points ?? []).length
-    && chosen.points.every((p) => before.points.some((q) => close(p, q)));
+    && chosen.points.every((p, i) => before.points.some(
+      (q, j) => close(p, q) && typed(chosen, i) === typed(before, j)));
   return same ? {} : { positions: chosen };
 }
 
@@ -142,9 +177,50 @@ function profileSketchEntry(ctx) {
   return null;
 }
 
+// Comme dans les modeleurs courants : la nervure s'épaissit de part et
+// d'autre du plan de l'esquisse (parallèle) ou de la ligne (normale).
+const RIB_DIRECTIONS = [["parallel", "Parallèle à l'esquisse"],
+                        ["normal", "Normale à l'esquisse"]];
+
+/** Groupes de la nervure : épaisseur, direction, côté. `rib` : l'état
+ *  d'une nervure rééditée. */
+export function ribGroups(rib) {
+  return [{ label: "Paramètres", rows: [
+    { type: "number", key: "thickness", label: "Épaisseur",
+      value: rib?.thickness ?? 3, unit: "mm", min: 0.01 },
+    { type: "select", key: "direction", label: "Direction",
+      value: rib?.direction ?? "parallel", options: RIB_DIRECTIONS },
+    { type: "check", key: "flip", label: "Inverser le côté de la matière",
+      value: !!rib?.flip },
+  ] }];
+}
+
+/** Paramètres `add_rib` du panneau, null si l'épaisseur est invalide. */
+export function ribBuild(v) {
+  const thickness = num(v.thickness);
+  if (!(thickness > 0)) return null;
+  const params = { thickness, direction: v.direction ?? "parallel" };
+  if (v.flip) params.flip = true;
+  return { op: "add_rib", params };
+}
+
+/** Valeurs `set_params` d'une nervure rééditée : `{}` si rien n'a
+ *  changé, null si l'épaisseur est invalide. */
+export function ribEditValues(v, rib) {
+  const thickness = num(v.thickness ?? rib.thickness);
+  if (!(thickness > 0)) return null;
+  const values = {};
+  if (Math.abs(thickness - rib.thickness) > 1e-9) values.thickness = thickness;
+  const direction = v.direction ?? rib.direction;
+  if (direction !== rib.direction) values.direction = direction;
+  const flip = v.flip ?? rib.flip;
+  if (!!flip !== !!rib.flip) values.flip = !!flip;
+  return values;
+}
+
 /** Fonctions à profil d'esquisse : ligne « Profil : … », params.sketch
  *  si présélection, garde si aucune esquisse disponible. */
-function withSketchProfile(entry) {
+export function withSketchProfile(entry) {
   return {
     ...entry,
     sketchProfile: true,
@@ -212,6 +288,7 @@ export function revolutionAxisOptions(sketch, current = "vertical") {
     ["X", "Axe X de l'origine"],
     ["Y", "Axe Y de l'origine"],
     ["Z", "Axe Z de l'origine"],
+    ["edge", "Arête de la pièce"],
   );
   if (current && !options.some(([value]) => value === current)) {
     const id = Number(String(current).replace(/^line:/, ""));
@@ -223,39 +300,99 @@ export function revolutionAxisOptions(sketch, current = "vertical") {
   return options;
 }
 
-/** Groupes du panneau révolution / gorge, à la création comme à la réédition. */
+/** Axe proposé à la création : la ligne de construction de l'esquisse
+ *  quand elle est seule — comme dans les modeleurs courants, qui prennent
+ *  d'office l'unique axe de l'esquisse —, sinon l'axe vertical. */
+export function defaultRevolutionAxis(sketch) {
+  const axes = (sketch?.lines ?? []).filter((line) => line.construction);
+  return axes.length === 1 ? "line:" + axes[0].id : "vertical";
+}
+
+/** Rang de l'arête d'un jeton `edge:<n>`, sinon null. */
+function edgeOfAxis(axis) {
+  const found = /^edge:(\d+)$/.exec(String(axis ?? ""));
+  return found ? Number(found[1]) : null;
+}
+
+/** Jeton d'axe des valeurs du panneau : `edge:<n>` pour l'arête cliquée,
+ *  null si « Arête de la pièce » n'a pas encore d'arête. */
+function axisToken(v) {
+  if (v.axis !== "edge") return v.axis || "vertical";
+  const edge = v.axisEdge?.edges?.[0];
+  return Number.isInteger(edge) ? "edge:" + edge : null;
+}
+
+/** Groupes du panneau révolution / gorge, à la création comme à la
+ *  réédition. Comme dans les modeleurs courants : une direction, plan
+ *  milieu ou deux directions (`angle2`) ; l'axe peut être une arête
+ *  droite de la pièce, cliquée dans la vue. */
 export function revolutionGroups(sketch, {
   angle = 360, axis = "vertical", reversed = false, midplane = false,
+  angle2 = null,
 } = {}) {
+  const twoWay = angle2 != null && !midplane;
+  const edge = edgeOfAxis(axis);
+  const choice = edge != null ? "edge" : axis;
   return [
     { label: "Direction 1", rows: [
-      { type: "select", key: "cond", value: midplane ? "milieu" : "one",
-        options: [["one", "Une direction"], ["milieu", "Plan milieu"]] },
+      { type: "select", key: "cond",
+        value: midplane ? "milieu" : twoWay ? "deux" : "one",
+        options: [["one", "Une direction"], ["milieu", "Plan milieu"],
+                  ["deux", "Deux directions"]] },
       measureRow("angle", "Angle", angle, "°"),
       { type: "check", key: "reversed", label: "Inverser la direction",
         value: !!reversed && !midplane,
         showIf: (v) => v.cond !== "milieu" },
     ] },
+    // Comme dans les modeleurs courants : le groupe ne paraît qu'avec
+    // « Deux directions ».
+    { label: "Direction 2", showIf: (v) => v.cond === "deux", rows: [
+      measureRow("angle2", "Angle", twoWay ? angle2 : 30, "°",
+        (v) => v.cond === "deux"),
+    ] },
     { label: "Axe", rows: [
-      { type: "select", key: "axis", label: "Axe", value: axis,
-        options: revolutionAxisOptions(sketch, axis) },
+      { type: "select", key: "axis", label: "Axe", value: choice,
+        options: revolutionAxisOptions(sketch, choice) },
+      // Comme dans les modeleurs courants : cliquer une arête droite de
+      // la pièce la prend pour axe, même si la liste est ailleurs.
+      { type: "selection", key: "axisEdge", accepts: ["edges"],
+        hint: "Cliquez une arête droite",
+        reveal: { key: "axis", value: "edge" },
+        ...(edge != null ? { value: { kind: "edges", edges: [edge] } } : {}),
+        showIf: (v) => v.axis === "edge" },
     ] },
   ];
 }
 
-/** Params `add_revolution` / `add_groove`, ou null si l'angle est invalide. */
+/** Params `add_revolution` / `add_groove`, ou null si une valeur manque
+ *  ou ne va pas (`revolutionProblem` dit laquelle). */
 export function revolutionCreationParams(v, op) {
   const angle = plainNumber(v.angle);
   if (!(angle > 0) || angle > 360) return null;
   const params = { angle };
-  const axis = v.axis || "vertical";
+  const axis = axisToken(v);
+  if (axis == null) return null;
   if (axis !== "vertical") params.axis = axis;
+  if (v.cond === "deux") {
+    const angle2 = plainNumber(v.angle2);
+    if (!(angle2 > 0) || angle + angle2 > 360) return null;
+    params.angle2 = angle2;
+  }
   if (v.cond === "milieu") params.midplane = true;
   else if (v.reversed) params.reversed = true;
   return { op, params };
 }
 
-export function revolutionProblem() {
+/** Pourquoi le panneau refuse ses valeurs. */
+export function revolutionProblem(v = {}) {
+  if (v.axis === "edge" && axisToken(v) == null) {
+    return "Cliquez une arête droite pour l'axe";
+  }
+  const angle = plainNumber(v.angle);
+  const angle2 = plainNumber(v.angle2);
+  if (v.cond === "deux" && angle > 0 && angle2 > 0 && angle + angle2 > 360) {
+    return "Les deux angles dépassent un tour";
+  }
   return "Angle de révolution invalide";
 }
 
@@ -267,12 +404,25 @@ export function revolutionEditValues(v, revolution, params) {
   const stored = storedMeasure(params, "angle", revolution.angle);
   const angle = readMeasure(v.angle, stored, { min: 0, max: 360.0001 });
   if (angle == null) return null;
-  const axis = v.axis || "vertical";
+  const axis = axisToken(v);
+  if (axis == null) return null;
   const midplane = v.cond === "milieu";
   const reversed = midplane ? false : !!v.reversed;
   const values = {};
   if (!sameMeasure(angle, stored)) values.angle = angle;
   if (axis !== (revolution.axis || "vertical")) values.axis = axis;
+  // Deux directions : l'angle de la seconde ; 0 la ferme.
+  const before = revolution.angle2 ?? null;
+  if (v.cond === "deux") {
+    const angle2 = plainNumber(v.angle2);
+    if (!(angle2 > 0)) return null;
+    if (typeof angle === "number" && angle + angle2 > 360) return null;
+    if (before == null || Math.abs(angle2 - before) > 1e-9) {
+      values.angle2 = angle2;
+    }
+  } else if (before != null) {
+    values.angle2 = 0;
+  }
   if (reversed !== !!revolution.reversed || midplane !== !!revolution.midplane) {
     values.reversed = reversed;
     values.midplane = midplane;
@@ -283,9 +433,15 @@ export function revolutionEditValues(v, revolution, params) {
 function revolved({ button, op, icon, title, merge = false }) {
   return withSketchProfile({
     button, op, icon, title,
-    groups: (ctx) => [...revolutionGroups(resolveProfileSketch(ctx)),
-                      ...(merge ? mergeGroups(ctx?.lastTree?.bodies)
-                        : cutGroups(ctx?.lastTree?.bodies))],
+    groups: (ctx) => {
+      // L'entrée de l'arbre porte les lignes ; une esquisse cliquée
+      // dans l'arbre n'a parfois que son nom.
+      const sketch = profileSketchEntry(ctx) ?? resolveProfileSketch(ctx);
+      return [...revolutionGroups(sketch,
+        { axis: defaultRevolutionAxis(sketch) }),
+        ...(merge ? mergeGroups(ctx?.lastTree?.bodies)
+          : cutGroups(ctx?.lastTree?.bodies))];
+    },
     build: (v, ctx) => {
       const built = revolutionCreationParams(v, op);
       if (!built) return built;
@@ -294,7 +450,7 @@ function revolved({ button, op, icon, title, merge = false }) {
         ? mergeParams(v, bodies) : cutParams(v, bodies)) };
       return built;
     },
-    invalid: () => revolutionProblem(),
+    invalid: (v) => revolutionProblem(v),
     refresh: "part",
   });
 }
@@ -308,12 +464,19 @@ const EXTRUDE_CONDITIONS = {
   pad: [["borgne", "Borgne"], ["suivant", "Jusqu'au suivant"],
         ["dernier", "Jusqu'au dernier"], ["face", "Jusqu'à la face"],
         ["milieu", "Plan milieu"]],
-  pocket: [["travers", "À travers tout"], ["borgne", "Borgne"],
+  // Borgne d'abord, comme dans les modeleurs courants.
+  pocket: [["borgne", "Borgne"], ["travers", "À travers tout"],
            ["suivant", "Jusqu'au suivant"], ["face", "Jusqu'à la face"],
            ["milieu", "Plan milieu"]],
 };
 
 const usesLength = (cond) => cond === "borgne" || cond === "milieu";
+
+/** Décalage moteur : positif avant la face, négatif au-delà. */
+const signedOffset = (v) => {
+  const size = Math.abs(num(v.offset) ?? 0);
+  return v.offsetReversed ? -size : size;
+};
 
 /** Groupes du panneau extrusion / enlèvement. `edit` : les valeurs de la
  *  fonction qu'on réédite (`extrudeEditInitial`). La face d'arrivée se
@@ -346,8 +509,13 @@ export function extrudeGroups(kind, edit = null) {
             ? { value: { kind: "face", face: edit.face } } : {}),
           showIf: (v) => v.cond === "face" },
         { type: "number", key: "offset", label: "Décalage",
-          value: edit?.offset ?? 0, unit: "mm",
+          value: Math.abs(edit?.offset ?? 0), unit: "mm", min: 0,
           showIf: (v) => v.cond === "face" },
+        // Décalage positif : la fonction s'arrête avant la face ;
+        // inversé, elle va au-delà — comme dans les modeleurs courants.
+        { type: "check", key: "offsetReversed", label: "Inverser le décalage",
+          value: (edit?.offset ?? 0) < 0,
+          showIf: (v) => v.cond === "face" && (num(v.offset) ?? 0) !== 0 },
         { type: "check", key: "reversed", label: "Inverser la direction",
           value: edit?.reversed ?? false, showIf: (v) => v.cond !== "milieu" },
         ...(tapered ? [
@@ -471,7 +639,7 @@ export function extrudeEditValues(v, feature) {
     const face = v.face?.face;
     if (!Number.isInteger(face)) return null;
     if (face !== state.face) values.face = face;
-    const offset = num(v.offset) ?? 0;
+    const offset = signedOffset(v);
     if (!near(offset, state.offset)) values.offset = offset;
   }
   const bounds = { min: 0, max: Infinity };
@@ -621,7 +789,7 @@ export function extrudeBuild(op, v) {
   if (v.cond === "face") {
     if (v.face?.face == null) return null;
     params.face = v.face.face;
-    params.offset = num(v.offset) ?? 0;
+    params.offset = signedOffset(v);
   }
   const taper = Math.abs(num(v.taper) ?? 0);
   if (taper) params.taper = v.taperOut ? -taper : taper;
@@ -1047,7 +1215,8 @@ export const VOLUMES = [
     icon: "hole",
     title: "Perçage",
     groups: (ctx) => [
-      { label: "Positions", rows: [holePositionsRow()] },
+      { label: "Positions",
+        rows: [holePositionsRow(ctx?.selection?.(["point"]) ?? undefined)] },
       ...holeGroups(),
       ...cutGroups(ctx?.lastTree?.bodies),
     ],
@@ -1060,6 +1229,9 @@ export const VOLUMES = [
                        ...cutParams(v, ctx?.lastTree?.bodies) };
       const positions = holePositions(v.pos);
       if (positions?.error) return null;
+      // Ni position cliquée ni esquisse libre : on attend les clics, sans
+      // aperçu en erreur.
+      if (!positions && !hasFreeSketch(ctx?.lastTree)) return null;
       if (positions) Object.assign(params, positions);
       if (v.cond === "borgne") {
         const depth = num(v.depth);
@@ -1083,8 +1255,10 @@ export const VOLUMES = [
       }
       return { op: "add_hole", params };
     },
-    invalid: (v) => (holePositions(v.pos)?.error
-      ?? "Valeurs du perçage invalides"),
+    invalid: (v, ctx) => (holePositions(v.pos)?.error
+      ?? (!holePositions(v.pos) && !hasFreeSketch(ctx?.lastTree)
+        ? "Cliquez les centres des trous sur une face"
+        : "Valeurs du perçage invalides")),
     refresh: "part",
   },
   {
@@ -1151,6 +1325,18 @@ export const VOLUMES = [
     invalid: "Balayage : un profil puis une trajectoire (différents)",
     refresh: "part",
   },
+  withSketchProfile({
+    button: "btn-rib",
+    op: "add_rib",
+    icon: "rib",
+    title: "Nervure",
+    groups: () => ribGroups(),
+    note: "Le profil est une esquisse ouverte : une ligne, ou plusieurs " +
+          "bout à bout. La matière s'étend jusqu'à la pièce.",
+    build: (v) => ribBuild(v),
+    invalid: "Épaisseur invalide",
+    refresh: "part",
+  }),
   {
     button: "btn-helix",
     op: "add_helix",

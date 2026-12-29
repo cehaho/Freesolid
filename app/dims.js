@@ -20,6 +20,19 @@ export function dimLabel(dim) {
   return dim.driving === false ? `(${text})` : text;
 }
 
+/** Texte d'une cote de fonction montrée dans la vue (double-clic sur
+ *  une face) : la valeur seule, comme dans les modeleurs courants, avec
+ *  Ø pour un diamètre et R pour un rayon ; un nombre d'occurrences, sans
+ *  décimales. Son nom reste dans le panneau qui la modifie. */
+export function featureDimLabel({ key = "", value, unit = "mm", expr = "" }) {
+  if (unit === "") return (expr ? "Σ " : "") + String(value);
+  const type = unit === "°" ? "Angle"
+    : /diameter$/i.test(key) ? "Diameter"
+      : key === "radius" ? "Radius" : "Distance";
+  return dimLabel({ type, expr,
+    value: type === "Angle" ? value * Math.PI / 180 : value });
+}
+
 /** Bulle du congé en cours : « R = 3.00 », ou l'expression telle quelle. */
 export function filletRadiusLabel(raw) {
   const text = String(raw ?? "").trim();
@@ -27,6 +40,25 @@ export function filletRadiusLabel(raw) {
   const numeric = simpleDecimal(text);
   return numeric == null ? `R = ${text}`
     : `R = ${numeric.toFixed(displayDecimals().length)}`;
+}
+
+/** Bulle du chanfrein en cours, comme dans les modeleurs courants :
+ *  « 2.00 × 45° » (distance égale), « 2.00 × 3.00 » (deux distances),
+ *  « 2.00 × 30.0° » (distance et angle). Une expression s'écrit telle
+ *  quelle. */
+export function chamferBubbleLabel(values) {
+  const { length, angle } = displayDecimals();
+  const show = (raw, digits, suffix = "") => {
+    const text = String(raw ?? "").trim();
+    if (!text) return null;
+    const numeric = simpleDecimal(text);
+    return numeric == null ? text : numeric.toFixed(digits) + suffix;
+  };
+  const size = show(values?.size, length);
+  if (!size) return null;
+  const second = values?.kind === "deux" ? show(values?.size2, length)
+    : values?.kind === "angle" ? show(values?.angle, angle, "°") : "45°";
+  return second ? `${size} × ${second}` : size;
 }
 
 // ---------- tracé d'une cote d'esquisse ----------
@@ -184,9 +216,55 @@ function projectOnLine(p, line) {
   return { x: ax + u * vx, y: ay + u * vy };
 }
 
+/** Une cote point → ligne glissée le long de la ligne : ses lignes
+ *  d'attache partent du bout le plus proche de la ligne (et, pour deux
+ *  lignes parallèles, de la 1re aussi), pas du pied de la perpendiculaire
+ *  — rien quand la cote tombe sur la ligne même. */
+function trimExtensions(out, e1, e2, size) {
+  const [extA, , line] = out.segments;
+  const ext = size * 0.6;
+  const clampOn = (q, l) => {
+    const ax = l.p1[0], ay = l.p1[1];
+    const vx = l.p2[0] - ax, vy = l.p2[1] - ay;
+    const len2 = vx * vx + vy * vy;
+    if (len2 < 1e-18) return { x: ax, y: ay };
+    const u = Math.min(1, Math.max(0,
+      ((q.x - ax) * vx + (q.y - ay) * vy) / len2));
+    return { x: ax + u * vx, y: ay + u * vy };
+  };
+  const parallel = (l1, l2) => {
+    const d1 = [l1.p2[0] - l1.p1[0], l1.p2[1] - l1.p1[1]];
+    const d2 = [l2.p2[0] - l2.p1[0], l2.p2[1] - l2.p1[1]];
+    return Math.abs(d1[0] * d2[1] - d1[1] * d2[0])
+      <= 1e-7 * Math.hypot(...d1) * Math.hypot(...d2);
+  };
+  // Le bout de la ligne de cote (sur l'attache), puis l'attache refaite
+  // depuis le point le plus proche de l'entité ; rien si elle y est.
+  const redo = (end, entity) => {
+    const from = clampOn(end, entity);
+    const d = unit(end.x - from.x, end.y - from.y);
+    if (!d || Math.hypot(end.x - from.x, end.y - from.y) < ext) return null;
+    return [from.x, from.y, end.x + d.x * ext, end.y + d.y * ext];
+  };
+  const a2 = { x: line[0], y: line[1] }, b2 = { x: line[2], y: line[3] };
+  const segments = [];
+  const first = e1.type === "line" && parallel(e1, e2)
+    ? redo(a2, e1) : extA;
+  if (first) segments.push(first);
+  const second = redo(b2, e2);
+  if (second) segments.push(second);
+  segments.push(line);
+  return { ...out, segments };
+}
+
 /** Direction de lecture d'un rayon ou d'un diamètre : 45°, ou le milieu
  *  d'un arc. */
-function radialDirection(entity) {
+/** Direction de la cote de rayon ou de diamètre, depuis le centre : là
+ *  où elle a été posée (`offset`, angle en radians), sinon le milieu d'un
+ *  arc, sinon 45° — tournée de 30° par cercle plus petit de même centre,
+ *  pour que les étiquettes de cercles concentriques ne se couvrent pas. */
+function radialDirection(entity, offset, entities) {
+  if (offset != null) return { x: Math.cos(offset), y: Math.sin(offset) };
   if (entity.type === "arc" && entity.p1 && entity.p2 && entity.c) {
     const a1 = Math.atan2(entity.p1[1] - entity.c[1], entity.p1[0] - entity.c[0]);
     let a2 = Math.atan2(entity.p2[1] - entity.c[1], entity.p2[0] - entity.c[0]);
@@ -194,7 +272,13 @@ function radialDirection(entity) {
     const a = (a1 + a2) / 2;
     return { x: Math.cos(a), y: Math.sin(a) };
   }
-  return { x: Math.SQRT1_2, y: Math.SQRT1_2 };
+  const inner = (entities ?? []).filter((other) => other !== entity
+    && other.type === "circle" && other.c && entity.c
+    && Math.hypot(other.c[0] - entity.c[0], other.c[1] - entity.c[1]) < 1e-6
+    && (other.r < entity.r || (other.r === entity.r && other.id < entity.id)))
+    .length;
+  const a = Math.PI / 4 + inner * Math.PI / 6;
+  return { x: Math.cos(a), y: Math.sin(a) };
 }
 
 function lineDirFrom(line, origin) {
@@ -343,8 +427,16 @@ export function dimGeometry(dim, constraint, entities, size = 2) {
       const a = pointOf(e1, p1), b = pointOf(e2, p2);
       if (a && b) out = alignedDim(a, b, entities, size, dim.offset);
     } else if (e2 && p1 && e2.type === "line") {
+      // Point → ligne (et lignes parallèles) : là où elle a été posée,
+      // glissée le long de la ligne ; sinon droit du point à la ligne.
       const a = pointOf(e1, p1);
-      if (a) out = directDim(a, projectOnLine(a, e2), size);
+      const b = a && projectOnLine(a, e2);
+      if (a) {
+        const placed = dim.offset != null
+          && alignedDim(a, b, entities, size, dim.offset);
+        out = placed ? trimExtensions(placed, e1, e2, size)
+          : directDim(a, b, size);
+      }
     }
   } else if ((dim.type === "DistanceX" || dim.type === "DistanceY")
              && e1 && e2 && p1 && p2) {
@@ -352,7 +444,7 @@ export function dimGeometry(dim, constraint, entities, size = 2) {
     if (a && b) out = axisDim(a, b, dim.type, size, dim.offset);
   } else if ((dim.type === "Radius" || dim.type === "Diameter")
              && e1?.c && e1.r != null) {
-    const dir = radialDirection(e1);
+    const dir = radialDirection(e1, dim.offset, entities);
     const c = { x: e1.c[0], y: e1.c[1] };
     const rim = { x: c.x + dir.x * e1.r, y: c.y + dir.y * e1.r };
     const label = { x: c.x + dir.x * (e1.r + size * 2),
@@ -389,8 +481,8 @@ export function dimGeometry(dim, constraint, entities, size = 2) {
  * Décalage qu'aurait la cote si sa ligne passait par `at` (coordonnées de
  * l'esquisse) — le même calcul que le moteur à la pose : depuis le premier
  * point, au-dessus pour une horizontale, à droite pour une verticale, sur
- * la normale A→B pour une alignée. null : cote qui ne se déplace pas ainsi
- * (diamètre, rayon, angle, point → ligne).
+ * la normale A→B pour une alignée ; pour un rayon ou un diamètre, l'angle
+ * (radians) de `at` vu du centre. null : cote qui ne se déplace pas ainsi.
  */
 export function dimOffsetAt(dim, constraint, entities, at) {
   const byId = (id) => (id === -1 ? ORIGIN
@@ -398,6 +490,10 @@ export function dimOffsetAt(dim, constraint, entities, at) {
   const [g1, g2] = constraint?.geos ?? [dim.geo, null];
   const [p1, p2] = constraint?.pos ?? [0, 0];
   const e1 = byId(g1);
+  if (dim.type === "Radius" || dim.type === "Diameter") {
+    if (!e1?.c) return null;
+    return Math.atan2(at.y - e1.c[1], at.x - e1.c[0]);
+  }
   if (dim.type === "Angle") {
     // Angle : le rayon de l'arc, depuis le point de rencontre.
     const e2 = byId(g2);
@@ -412,6 +508,9 @@ export function dimOffsetAt(dim, constraint, entities, at) {
   } else if (g2 != null && p1 && p2) {
     a = pointOf(e1, p1);
     b = pointOf(byId(g2), p2);
+  } else if (g2 != null && p1 && byId(g2)?.type === "line") {
+    a = pointOf(e1, p1);
+    b = a && projectOnLine(a, byId(g2));
   }
   if (!a || !b) return null;
   if (dim.type === "DistanceX") return at.y - a.y;
@@ -479,6 +578,9 @@ export function openDimEditor({ panel, dim, onApply, onCancel }) {
     note: t("Expression : « Variables.Largeur / 2 » ou " +
           "« .Constraints.largeur * 2 » (les noms de cotes de cette " +
           "esquisse s'utilisent avec .Constraints.nom)"),
+    // Comme la boîte de cote des modeleurs courants : Entrée applique et
+    // ferme, on enchaîne sur la cote suivante.
+    enterApplies: true,
     onApply: (values) => onApply(values, { shown, isSketchAngle }),
     onCancel,
   });

@@ -3,16 +3,25 @@
 // au moment du geste.
 
 import { t } from "./i18n.js";
-import { eventToNdc, ndcToScreen } from "./screen.js";
+import { eventToNdc, ndcToScreen, onLabel } from "./screen.js";
 import { snapFacePoint } from "./pointsnap.js";
 import { coordsText, measureText } from "./statusbar.js";
 import {
   boxMode, isDrag, normalizeRect, pickInBox, pickMeshesInBox,
 } from "./navigation.js";
 import {
-  dimEditPayload, dimLabel, openDimEditor, sketchDimAnchor,
+  dimEditPayload, dimLabel, featureDimLabel, openDimEditor, sketchDimAnchor,
 } from "./dims.js";
 import { paramLabel } from "./tree.js";
+
+/** Les esquisses se visent-elles dans la vue ? Pas quand le filtre les
+ *  écarte, ni quand une commande ouverte ne prend pas d'esquisse : le
+ *  clic va alors à la face derrière, et le panneau reste (comme dans les
+ *  modeleurs courants). */
+export function sketchesPickable(panel, allow = {}) {
+  if (allow.sketches === false) return false;
+  return !(panel?.applicable && !panel.accepts("sketch"));
+}
 
 export function findFeatureInTree(tree, name) {
   if (!name || !tree) return null;
@@ -42,6 +51,18 @@ export function installPicking(ctx) {
 
   function linePickThreshold() {
     return ORTHO_HEIGHT / (camera.zoom * Math.max(viewSize().height, 1)) * 8;
+  }
+
+  /** Sur une face, une arête ne gagne que si le curseur est presque sur
+   *  son trait (3 px) ; la tolérance large (8 px) reste pour une arête
+   *  vue sur le fond. Sans cela, sur une face étroite (l'anneau d'un tube
+   *  mince), les arêtes et leur tolérance la couvraient toute — comme
+   *  dans les modeleurs courants, on vise ce qui est sous le curseur. */
+  function edgeOnFace(hit) {
+    const px = linePickThreshold() / 8;
+    const foot = raycaster.ray.closestPointToPoint(hit.point,
+      new THREE.Vector3());
+    return hit.point.distanceTo(foot) <= 3 * px;
   }
 
   function pickHoveredSketch() {
@@ -384,13 +405,15 @@ export function installPicking(ctx) {
 
     // L'esquisse libre gagne sur la face (et l'arête) derrière elle :
     // le geste vise le profil, pas le solide. Priorité en pixels, inchangée.
-    const sketchHit = allow.sketches === false ? null : pickHoveredSketch();
+    const sketchHit = sketchesPickable(panel, allow)
+      ? pickHoveredSketch() : null;
 
     let edgeGroupIndex = -1;
     let groupIndex = -1;
     let surfaceHit = null;
     let boundaryHit = null;
     let other = null;
+    let datum = null;
     if (!sketchHit) {
       const faceHit = ctx.partMesh
         ? raycaster.intersectObject(ctx.partMesh)[0] : undefined;
@@ -398,7 +421,11 @@ export function installPicking(ctx) {
       if (ctx.partMesh && ctx.partEdges && allow.edges !== false) {
         const { radius } = ctx.partCenterRadius();
         raycaster.params.Line.threshold = linePickThreshold();
-        edgeHit = raycaster.intersectObject(ctx.partEdges)[0];
+        // Sur une face, la plus proche des arêtes presque sous le curseur —
+        // pas seulement la première trouvée : une arête voisine, plus près
+        // de l'œil mais à 4–8 px, cachait celle qu'on vise (pied d'un moyeu).
+        const edgeHits = raycaster.intersectObject(ctx.partEdges);
+        edgeHit = faceHit ? edgeHits.find(edgeOnFace) : edgeHits[0];
         if (edgeHit && (!faceHit
             || edgeHit.distance <= faceHit.distance + radius * 0.02)) {
           edgeGroupIndex = ctx.edgeGroups.findIndex(
@@ -450,6 +477,13 @@ export function installPicking(ctx) {
         edgeGroupIndex = -1;
         pointHit = otherHit;
       }
+      // Un plan de référence, là où rien d'autre n'est visé : comme dans
+      // les modeleurs courants, il se choisit dans la vue.
+      if (!pointHit && ctx.datumMeshes?.length && allow.planes !== false) {
+        const datumHit = raycaster.intersectObjects(ctx.datumMeshes)[0];
+        datum = datumHit?.object.userData.datum ?? null;
+        pointHit = datumHit ?? null;
+      }
       // Barre d'état : coordonnées du point visé sur la pièce.
       coordsEl.textContent = coordsText(pointHit?.point ?? null);
     }
@@ -462,7 +496,11 @@ export function installPicking(ctx) {
         || sketchHit?.name !== ctx.hoveredSketch?.name
         || surfaceName !== ctx.hoveredSurface?.name
         || boundaryKey !== hoveredKey
-        || otherKey(other) !== otherKey(ctx.hoveredOther)) {
+        || otherKey(other) !== otherKey(ctx.hoveredOther)
+        || datum?.name !== ctx.hoveredDatum?.name) {
+      const datumChanged = datum?.name !== ctx.hoveredDatum?.name;
+      ctx.hoveredDatum = datum;
+      if (datumChanged) ctx.refreshDatumGhost(null);
       ctx.hoveredGroup = groupIndex;
       ctx.hoveredEdgeGroup = edgeGroupIndex;
       ctx.hoveredSketch = sketchHit;
@@ -471,7 +509,7 @@ export function installPicking(ctx) {
       ctx.hoveredOther = other;
       renderer.domElement.style.cursor =
         groupIndex >= 0 || edgeGroupIndex >= 0 || sketchHit || surfaceHit
-          || boundaryHit || other ? "pointer" : "";
+          || boundaryHit || other || datum ? "pointer" : "";
       repaintGroups();
       repaintEdges();
       repaintSurfaces();
@@ -515,8 +553,11 @@ export function installPicking(ctx) {
       parts.push(t("Face {n}", { n: ctx.meshGroups[ctx.hoveredGroup].faceId }));
     }
     if (ctx.selectedEdges.size) {
-      parts.push(t("sél. {n} arête(s) — Ctrl+clic : ajouter",
-        { n: ctx.selectedEdges.size }));
+      parts.push(panel.collectsEdges()
+        ? t("sél. {n} arête(s) — un second clic retire",
+            { n: ctx.selectedEdges.size })
+        : t("sél. {n} arête(s) — Ctrl+clic : ajouter",
+            { n: ctx.selectedEdges.size }));
     } else if (ctx.selectedFaceId !== null) {
       parts.push(t("sél. Face {n}", { n: ctx.selectedFaceId }));
     } else if (ctx.selectedSurface) {
@@ -659,6 +700,9 @@ export function installPicking(ctx) {
 
   /** Le clic (sans glisser) : il prend ce que le survol vise. */
   function clickAt(event) {
+    // Un clic sur une cote affichée ne prend pas la face derrière : le
+    // double-clic qui suit l'ouvre (comme dans les modeleurs courants).
+    if (!ctx.assemblyState && featureDimAt(event)) return;
     if (ctx.assemblyState) {
       raycaster.setFromCamera(pointer, camera);
       const hit = ctx.asmGroup
@@ -833,7 +877,10 @@ export function installPicking(ctx) {
             label: t("Solide"), edge: id })) {
         return;
       }
-      if (event.ctrlKey || event.metaKey) {
+      // Ctrl+clic ajoute ou retire ; dans une zone d'arêtes ouverte
+      // (congé, chanfrein…), le clic simple aussi, comme dans les
+      // modeleurs courants.
+      if (event.ctrlKey || event.metaKey || panel.collectsEdges()) {
         if (!ctx.selectedEdges.delete(id)) ctx.selectedEdges.add(id);
       } else {
         ctx.selectedEdges = new Set([id]);
@@ -852,8 +899,23 @@ export function installPicking(ctx) {
       return;
     }
 
+    // Un plan de référence cliqué dans la vue : choisi comme depuis sa
+    // ligne de l'arbre (Esquisse le prend ensuite).
+    if (ctx.hoveredDatum && ctx.hoveredGroup < 0) {
+      ctx.selectedFaceId = null;
+      ctx.selectedEdges = new Set();
+      repaintEdges();
+      clearFeatureDims();
+      const feature = findFeatureInTree(ctx.lastTree, ctx.hoveredDatum.name);
+      if (feature) ctx.onDatumRow(feature, { toggle: false });
+      return;
+    }
+
     ctx.selectedFaceId = ctx.hoveredGroup >= 0 ? ctx.meshGroups[ctx.hoveredGroup].faceId : null;
-    ctx.selectedEdges = new Set(); // une face (ou le vide) remplace les arêtes
+    // Une face (ou le vide) remplace les arêtes — sauf dans la zone d'un
+    // congé ou d'un chanfrein, où arêtes et faces se mélangent.
+    const mixing = ctx.selectedFaceId !== null && panel.collectsEdges();
+    if (!mixing) ctx.selectedEdges = new Set();
     ctx.cancelPendingSurfaceClick();
     ctx.clearSketchSelection({ quiet: true });
     ctx.clearSurfaceSelection({ quiet: true });
@@ -883,14 +945,24 @@ export function installPicking(ctx) {
       const hit = ctx.lastFaceHit
         && snapFacePoint(ctx.lastFaceHit, ctx.lastFaceHit.normal,
           ctx.edgeSnaps, worldToScreen);
+      // Gardé pour une commande ouverte ensuite (Perçage : le point de la
+      // face présélectionnée devient la première position).
+      if (hit) ctx.lastFaceHit.pick = [hit.x, hit.y, hit.z];
       const tookPoint = hit && panel.notifyPick("point", {
-        kind: "point", face: ctx.selectedFaceId, x: hit.x, y: hit.y, z: hit.z });
+        kind: "point", face: ctx.selectedFaceId, x: hit.x, y: hit.y, z: hit.z,
+        normal: ctx.lastFaceHit.normal });
       if (tookPoint && hit.snapped) {
         say(hit.snapped === "center"
           ? t("Position au centre du cercle.") : t("Position sur le sommet."));
       }
       if (!tookPoint) {
         panel.notifyPick("face", { kind: "face", face: ctx.selectedFaceId });
+      }
+      // Les faces de la zone se surlignent par elle (une face cliquée
+      // deux fois en sort) : pas de face « sélectionnée » en plus.
+      if (mixing) {
+        ctx.selectedFaceId = null;
+        repaintGroups();
       }
       if (event.button === 0) ctx.showContextToolbar(event);
       ctx.onFacePicked?.(ctx.selectedFaceId);
@@ -913,10 +985,12 @@ export function installPicking(ctx) {
     ctx.featureDimSprites = [];
   }
 
-  function clearFeatureDims() {
+  /** `keepSelection` : la fonction cliquée reste choisie — une commande
+   *  qui s'ouvre la prend (répétitions, symétrie). */
+  function clearFeatureDims({ keepSelection = false } = {}) {
     disposeFeatureDimSprites();
     featureDimContext = null;
-    if (ctx.selectedFeatureName) {
+    if (ctx.selectedFeatureName && !keepSelection) {
       ctx.selectedFeatureName = null;
       if (ctx.lastTree) ctx.renderTree(ctx.lastTree);
     }
@@ -927,7 +1001,9 @@ export function installPicking(ctx) {
     return new THREE.Vector3(x, y, 0).applyMatrix4(matrix);
   }
 
-  function featureParamWorldPos(param, feature, hit, sketchState) {
+  /** Où poser la cote `param` ; `rank` : son rang parmi celles posées
+   *  près du clic, empilées pour ne pas se chevaucher. */
+  function featureParamWorldPos(param, feature, hit, sketchState, rank = 0) {
     if (sketchState?.placement
         && (param.key === "length" || param.key === "lengthFwd")) {
       const matrix = new THREE.Matrix4().set(...sketchState.placement);
@@ -935,8 +1011,12 @@ export function installPicking(ctx) {
       const normal = new THREE.Vector3(0, 0, 1).transformDirection(matrix);
       return origin.add(normal.normalize().multiplyScalar(param.value / 2));
     }
-    if (hit) return hit.clone().add(new THREE.Vector3(0, 0, 3));
-    return new THREE.Vector3(0, 0, 8);
+    // Une ligne d'étiquette (avec un peu d'air) par cote, à l'écran.
+    const step = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
+      .multiplyScalar(-24 * rank * ORTHO_HEIGHT
+        / (camera.zoom * Math.max(viewSize().height, 1)));
+    if (hit) return hit.clone().add(new THREE.Vector3(0, 0, 3)).add(step);
+    return new THREE.Vector3(0, 0, 8).add(step);
   }
 
   async function showFeatureDims(featureName, hit) {
@@ -989,6 +1069,7 @@ export function installPicking(ctx) {
         ctx.featureDimSprites.push(sprite);
       }
     }
+    let nearClick = 0;
     for (const param of params) {
       const [label, unit] = paramLabel(feature.type_key, param.key);
       const dim = {
@@ -1001,13 +1082,13 @@ export function installPicking(ctx) {
         key: param.key,
         type: param.key === "angle" ? "Angle" : "Distance",
       };
+      const placedOnSketch = firstSketchState?.placement
+        && (param.key === "length" || param.key === "lengthFwd");
       const world = featureParamWorldPos(
-        param, feature, hit, firstSketchState);
-      const sprite = createDimSprite(dimLabel({
-        ...dim,
-        type: dim.unit === "°" ? "Angle" : dim.type,
-        value: dim.unit === "°" ? dim.value * Math.PI / 180 : dim.value,
-      }), world.x, world.y, world.z);
+        param, feature, hit, firstSketchState,
+        placedOnSketch ? 0 : nearClick++);
+      const sprite = createDimSprite(featureDimLabel(dim),
+        world.x, world.y, world.z);
       sprite.userData.dim = dim;
       sprite.renderOrder = 24;
       featureDimsGroup.add(sprite);
@@ -1022,20 +1103,35 @@ export function installPicking(ctx) {
       { f: feature.label, n: ctx.featureDimSprites.length }));
   }
 
-  function pickFeatureDim(event) {
-    if (!ctx.featureDimSprites.length) return false;
+  /** La cote de fonction sous le pointeur : tout son texte se clique
+   *  (les étiquettes gardent leur taille à l'écran). La plus proche si
+   *  deux se chevauchent ; null sinon. */
+  function featureDimAt(event) {
+    if (!ctx.featureDimSprites.length) return null;
     const rect = renderer.domElement.getBoundingClientRect();
+    let best = null;
+    let bestDistance = Infinity;
     for (const sprite of ctx.featureDimSprites) {
       const projected = sprite.position.clone().project(camera);
       const screen = ndcToScreen(projected.x, projected.y, rect);
-      const sx = screen.x;
-      const sy = screen.y;
-      if (Math.hypot(sx - event.clientX, sy - event.clientY) < 22) {
-        editFeatureDim(sprite.userData.dim);
-        return true;
+      const dx = event.clientX - screen.x;
+      const dy = event.clientY - screen.y;
+      if (!onLabel(dx, dy, sprite.userData.aspect,
+                   sprite.userData.labelPx ?? 16.8)) continue;
+      const distance = Math.hypot(dx, dy);
+      if (distance < bestDistance) {
+        best = sprite;
+        bestDistance = distance;
       }
     }
-    return false;
+    return best;
+  }
+
+  function pickFeatureDim(event) {
+    const sprite = featureDimAt(event);
+    if (!sprite) return false;
+    editFeatureDim(sprite.userData.dim);
+    return true;
   }
 
   function editFeatureDim(dim) {
@@ -1072,12 +1168,17 @@ export function installPicking(ctx) {
 
   renderer.domElement.addEventListener("dblclick", (event) => {
     if (ctx.sketchMode.active || ctx.assemblyState || ctx.planePicking || ctx.measuring) return;
+    // Le premier clic a ouvert la barre contextuelle : elle couvrirait les
+    // cotes que le double-clic affiche (comme dans les modeleurs courants,
+    // elle s'efface).
+    ctx.hideContextToolbar?.();
     if (ctx.hoveredSurface) {
       ctx.onSurfaceDblClick(ctx.hoveredSurface);
       return;
     }
-    if (pickFilletRadiusBubble(event)) {
-      focusPanelField("radius");
+    const bubbleField = pickFilletRadiusBubble(event);
+    if (bubbleField) {
+      focusPanelField(bubbleField);
       return;
     }
     if (pickFeatureDim(event)) return;

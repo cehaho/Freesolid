@@ -38,7 +38,8 @@
             {"id": "btn-fillet", "titre": "Congé", "taille": "large", "icon": "fillet", "libelle": "Congé"},
             {"id": "btn-chamfer", "titre": "Chanfrein", "taille": "large", "icon": "chamfer", "libelle": "Chanfrein"},
             {"id": "btn-shell", "titre": "Coque — les faces cliquées deviennent des ouvertures", "icon": "shell", "libelle": "Coque", "taille": "large"},
-            {"id": "btn-draft", "titre": "Dépouille de la face cliquée (plan neutre : Plan de dessus)", "icon": "draft", "libelle": "Dépouille"},
+            {"id": "btn-draft", "titre": "Dépouille des faces choisies par rapport à une face neutre ou un plan", "icon": "draft", "libelle": "Dépouille"},
+            {"id": "btn-rib", "titre": "Nervure — une esquisse ouverte épaissie jusqu'à la pièce", "icon": "rib", "libelle": "Nervure"},
             {"id": "btn-vertex-chamfer", "titre": "Chanfrein de sommet — coupe le coin cliqué", "icon": "vertex_chamfer", "libelle": "Chanfrein de sommet"}
           ]
         },
@@ -47,7 +48,9 @@
           "boutons": [
             {"id": "btn-linpattern", "titre": "Réseau linéaire des fonctions choisies (ou de la dernière)", "taille": "large", "icon": "linear_pattern", "libelle": "Rés. linéaire"},
             {"id": "btn-polpattern", "titre": "Réseau circulaire des fonctions choisies (ou de la dernière)", "icon": "polar_pattern", "libelle": "Rés. circulaire"},
-            {"id": "btn-mirror", "titre": "Symétrie de la dernière fonction par rapport à un plan d'origine", "icon": "mirror", "libelle": "Symétrie"},
+            {"id": "btn-mirror", "titre": "Symétrie des fonctions choisies (ou de la dernière) par rapport à un plan ou une face plane", "icon": "mirror", "libelle": "Symétrie"},
+            {"id": "btn-sketch-pattern", "titre": "Répétition pilotée par esquisse — une copie des fonctions sur chaque point d'une esquisse", "icon": "sketch_pattern", "libelle": "Rép. par esquisse"},
+            {"id": "btn-table-pattern", "titre": "Répétition pilotée par table — une copie des fonctions par ligne de décalages X, Y, Z", "icon": "table_pattern", "libelle": "Rép. par table"},
             {"id": "btn-repeat-variable", "titre": "Réseau variable — rejoue un groupe avec des cotes différentes", "icon": "variable_pattern", "libelle": "Rés. variable"}
           ]
         }

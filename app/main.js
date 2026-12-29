@@ -2,8 +2,9 @@
 // face picking by construction (each engine face is an index group).
 
 import * as THREE from "three";
-import { createSketchMode, createDimSprite } from "./sketch.js";
+import { createSketchMode, createDimSprite, keepScreenSize } from "./sketch.js";
 import {
+  chamferBubbleLabel,
   filletRadiusLabel,
 } from "./dims.js";
 import { createPropertyPanel } from "./panel.js";
@@ -19,7 +20,7 @@ import {
 } from "./features.js";
 import { installContextMenu } from "./contextmenu.js";
 import { installMeasure } from "./measure.js";
-import { VIEW_KEYS, VIEWS, installViewCube } from "./viewcube.js";
+import { VIEW_KEYS, VIEWS, installViewCube, isViewShortcut } from "./viewcube.js";
 import { installAssembly } from "./assembly.js";
 import { installGraphView } from "./graphview.js";
 import { paramLabel, paramLabels, installTree } from "./tree.js";
@@ -117,10 +118,29 @@ const {
 // panel (OK or cancel) always clears the yellow ghost preview.
 const panel = createPropertyPanel({
   say,
-  onClose: () => {
+  onClose: ({ apply = false, silent = false } = {}) => {
     clearGhost();
     clearFilletRadiusBubble();
     sketchInfoOpen = false;
+    // La fonction cliquée (ou rééditée) dans l'arbre a servi : comme dans
+    // les modeleurs courants, rien ne reste sélectionné après la commande.
+    // Une commande annulée lâche aussi ce qu'on a cliqué dans la vue pour
+    // elle (faces, arêtes, esquisses) ; validée, la reconstruction le fait.
+    const dropView = !apply && !silent
+      && (selectedFaceId !== null || selectedEdges.size > 0);
+    if (dropView) {
+      selectedFaceId = null;
+      ctx.breadcrumbs?.render();
+      selectedEdges = new Set();
+      ctx.clearSketchSelection?.({ quiet: true });
+      ctx.clearSurfaceSelection?.({ quiet: true });
+      repaintGroups();
+      repaintEdges();
+    }
+    if (selectedFeatureName || dropView) {
+      selectedFeatureName = null;
+      if (lastTree) ctx.renderTree(lastTree);
+    }
     if (ctx.hoveredBody) {
       // Le corps survolé pour le panneau ne reste pas teinté.
       ctx.hoveredBody = null;
@@ -334,6 +354,8 @@ function showMesh(mesh) {
   lastFaceMatch = mesh.face_match ?? null;
   hoveredGroup = -1;
   selectedFaceId = null; // ids shift after every feature: stale picks lie
+  // Le fil de la sélection suit : il montrait encore la face d'avant.
+  ctx.breadcrumbs?.render();
   const cleared = panel.invalidateSelections();
   lastClearedSelections = cleared > 0;
   // Les noms/labels d'esquisse bougent aussi après une fonction.
@@ -522,8 +544,12 @@ function setPickedBodies(items) {
     .map((i) => i.name);
   // Faces du corps actif retenues par une zone (les faces ouvertes d'une
   // coque…) : surlignées toutes, pas seulement la dernière cliquée.
-  const faces = (items ?? []).filter((i) => i.kind === "face"
-    && Number.isInteger(i.face)).map((i) => i.face);
+  const faces = [
+    ...(items ?? []).filter((i) => i.kind === "face"
+      && Number.isInteger(i.face)).map((i) => i.face),
+    // Faces d'une zone d'arêtes (congé, chanfrein) : mêlées aux arêtes.
+    ...(items ?? []).filter((i) => i.kind === "edges"
+      && Array.isArray(i.faces)).flatMap((i) => i.faces)];
   if (!picked.length && !surfaces.length && !faces.length
       && !ctx.pickedBodies?.size && !ctx.pickedSurfaces?.size
       && !ctx.pickedFaces?.size) return;
@@ -569,6 +595,8 @@ async function updateViewport(gen) {
   const mesh = await call("tessellate");
   if (gen !== viewGen) return;
   showMesh(mesh);
+  // Les plans de référence prennent l'emprise de la nouvelle pièce.
+  ctx.refreshDatumGhost?.(null);
   const edges = await call("tessellate_edges");
   if (gen !== viewGen) return;
   showEdgeLines(edges);
@@ -623,7 +651,13 @@ function applyDisplay() {
     hiddenEdgeLines.raycast = () => {};
     volumesGroup.add(hiddenEdgeLines);
   }
-  for (const lines of sketchLineMeshes) lines.visible = fx.sketches;
+  // L'esquisse ouverte ne se dessine que par son éditeur : sa forme 3D,
+  // recalculée à la fermeture seulement, laissait l'ancien tracé après
+  // un glisser.
+  const editing = inSketchMode ? sketchMode.editing : null;
+  for (const lines of sketchLineMeshes) {
+    lines.visible = fx.sketches && lines.userData.sketch?.name !== editing;
+  }
   if (sketchHighlightGroup) sketchHighlightGroup.visible = fx.sketches;
   originGroup.visible = !!displayState.origin;
 }
@@ -799,6 +833,11 @@ function clearGhost() {
   previewFloor = previewGen;
   previewNext = null;
   hideGhost();
+  // L'échec d'un aperçu ne survit pas à sa commande.
+  if (previewFailed) {
+    previewFailed = false;
+    say("");
+  }
 }
 
 // Aperçu d'un plan de référence : un carré translucide là où le moteur
@@ -873,11 +912,13 @@ function showGhost(mesh) {
   hoverMaterial.opacity = selectedMaterial.opacity = 0.3;
 }
 
-// Bulle « R = … » pendant le congé, près de l'arête choisie.
+// Bulle « R = … » pendant le congé, « 2.00 × 45° » pendant le chanfrein,
+// près de l'arête choisie ; un double-clic dessus va au champ qu'elle montre.
 const filletBubbleGroup = new THREE.Group();
 filletBubbleGroup.renderOrder = 24;
 scene.add(filletBubbleGroup);
 let filletRadiusSprite = null;
+let bubbleField = "radius";
 
 function clearFilletRadiusBubble() {
   if (!filletRadiusSprite) return;
@@ -917,16 +958,19 @@ function filletBubbleAnchor(sel) {
   return null;
 }
 
-function updateFilletRadiusBubble(values) {
+function updateFilletRadiusBubble(values, { chamfer = false } = {}) {
   clearFilletRadiusBubble();
-  const text = filletRadiusLabel(values?.radius);
+  bubbleField = chamfer ? "size" : "radius";
+  const text = chamfer ? chamferBubbleLabel(values)
+    : filletRadiusLabel(values?.radius);
   const anchor = filletBubbleAnchor(values?.sel);
   if (!text || !anchor) return;
   const towardCamera = camera.position.clone().sub(controls.target);
   if (towardCamera.lengthSq() > 1e-8) {
     anchor.add(towardCamera.normalize().multiplyScalar(8));
   }
-  filletRadiusSprite = createDimSprite(text, anchor.x, anchor.y, anchor.z);
+  filletRadiusSprite = keepScreenSize(
+    createDimSprite(text, anchor.x, anchor.y, anchor.z));
   filletRadiusSprite.renderOrder = 24;
   filletBubbleGroup.add(filletRadiusSprite);
 }
@@ -946,7 +990,8 @@ function pickFilletRadiusBubble(event) {
   const screen = ndcToScreen(projected.x, projected.y, rect);
   const sx = screen.x;
   const sy = screen.y;
-  return Math.hypot(sx - event.clientX, sy - event.clientY) < 28;
+  return Math.hypot(sx - event.clientX, sy - event.clientY) < 28
+    ? bubbleField : false;
 }
 
 // Chaque frappe dans le panneau relance l'aperçu, débouncé — le serveur
@@ -1024,7 +1069,9 @@ expose("othersEdges", () => othersEdges);
 Object.assign(ctx, {
   THREE, scene, camera, renderer, controls, container, viewSize, ORTHO_HEIGHT,
   say, call, panel, pickEl, measureEl, coordsEl, refresh, selectComponent,
-  boxOverlay, featureDimsGroup, createDimSprite,
+  boxOverlay, featureDimsGroup,
+  // Cotes posées sur la pièce : taille d'écran constante.
+  createDimSprite: (...args) => keepScreenSize(createDimSprite(...args)),
   surfaceHoverMaterial, surfaceSelectedMaterial,
   repaintBoundaries, setSelectedBoundaries,
   focusPanelField, pickFilletRadiusBubble,
@@ -1096,6 +1143,13 @@ function saveScreenshot() {
 }
 
 document.getElementById("view-prev").addEventListener("click", goPreviousView);
+// Orientation de la vue : la boîte des vues standard, comme la touche
+// Espace — dessous, arrière et gauche compris.
+document.getElementById("view-orient").addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (orientBoxOpen()) closeOrientBox();
+  else openOrientBox(event.currentTarget);
+});
 document.getElementById("view-zoom-sel").addEventListener("click", () => {
   if (!sketchMode.active) zoomToSelection();
 });
@@ -1152,8 +1206,10 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  // Typing in a panel field must not trigger view shortcuts (F, Ctrl+1…).
-  if (/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
+  // Typing in a panel field must not trigger view shortcuts (F, Z…) —
+  // Ctrl+1…8 excepted: a field never uses them.
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)
+      && !isViewShortcut(event)) return;
   if (handleBarKey(event)) return; // barre de retour sélectionnée : ↑/↓
   if (applyViewNudge(event)) return;
   if (event.key !== "Escape" && pluginRuntime?.dispatchKey(event)) return;
@@ -1219,6 +1275,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     refreshAny(call(event.key === "z" ? "undo" : "redo"));
   } else if (event.key === "Escape" && planePicking) {
+    pendingFeature = null;
     cancelPlanePick();
   } else if (event.key === "Escape" && measuring) {
     cancelMeasure();
@@ -1312,12 +1369,12 @@ const {
   clearSurfaceSelection, selectSketch, onPlaneRow,
   beginInlineRename, treeRowFor, beginRenameSelected,
   renderTree, editSurface, editFeature, editSketchPlane,
-  editRepeatFeatures,
+  editRepeatFeatures, editSelectedSketch,
   moveBar, stepBar, barToPrevious, barCommands, isAfterBar, handleBarKey,
   setFlatTree, isFlatTree,
 } = installTree(ctx);
 Object.assign(ctx, {
-  renderTree, refreshDatumGhost, clearSketchSelection, editRepeatFeatures,
+  renderTree, refreshDatumGhost, onDatumRow, clearSketchSelection, editRepeatFeatures,
   cancelPendingSurfaceClick, onSurfaceClick, onSurfaceDblClick,
   clearSurfaceSelection, selectSketch,
   moveBar, stepBar, barToPrevious, barCommands, isAfterBar,
@@ -1430,6 +1487,9 @@ confirmCancel?.addEventListener("click", () => {
  *  à la sortie. */
 function releaseFaceSelection() {
   selectedFaceId = null;
+  // La flèche pour tirer la face part avec elle : sinon, l'esquisse
+  // ouverte sur cette face la gardait en plein milieu (un point vu de face).
+  if (ctx.handles?.active && ctx.handles.owner !== "panel") ctx.handles.hide();
   hoveredGroup = -1;
   hoveredEdgeGroup = -1;
   repaintGroups();
@@ -1470,8 +1530,11 @@ function updateEditMode() {
   editModeEl.textContent = editModeText({
     sketch: editing ? label(editing) : null,
     assembly: !!assemblyState,
-    part: lastTree?.body ?? null,
+    part: lastTree?.file ?? lastTree?.body ?? null,
   });
+  // Comme la barre de titre des modeleurs courants : le nom de la pièce.
+  const name = assemblyState ? null : (lastTree?.file ?? lastTree?.body);
+  document.title = name ? `${name} — FreeSolid` : "FreeSolid";
 }
 document.addEventListener("freesolid:sketch-exit", () => {
   coordsEl.textContent = "";
@@ -1594,9 +1657,35 @@ async function featureCommand(openPanel) {
     say("Fermez d'abord la fonction graphe (Échap ou Fermer)", true);
     return;
   }
+  // Une fonction choisie pendant le dessin prend la main : celle qui
+  // attendait la sortie de l'esquisse ne s'ouvre plus.
+  pendingFeature = null;
+  // Les cotes affichées d'un double-clic ne suivent pas la commande :
+  // elles parleraient d'une autre fonction que celle du panneau. La
+  // fonction cliquée dans l'arbre, elle, reste : le panneau la prend.
+  clearFeatureDims({ keepSelection: true });
   if (sketchMode.active) await sketchMode.finish();
   openPanel();
 }
+
+/** Fonction à profil lancée sans esquisse libre : bouton du ruban à
+ *  recliquer quand l'esquisse ouverte pour elle sera terminée. */
+let pendingFeature = null;
+
+function sketchThenFeature(entry) {
+  document.getElementById("btn-sketch")?.click();
+  // Le clic ouvre l'esquisse (face ou plan déjà choisi) ou le choix
+  // d'un plan ; la fonction attend sa sortie.
+  pendingFeature = entry.button;
+  say(t("{f} : cliquez un plan ou une face plane pour esquisser le profil "
+        + "(Échap pour annuler)", { f: t(entry.title) }));
+}
+
+document.addEventListener("freesolid:sketch-done", (event) => {
+  const button = pendingFeature;
+  pendingFeature = null;
+  if (button && event.detail?.kept) document.getElementById(button)?.click();
+});
 
 // ---------- plan de coupe visuel ----------
 
@@ -1714,12 +1803,14 @@ document.getElementById("btn-clip").addEventListener("click", () => {
 Object.assign(ctx, {
   panel, confirm, call, say, refresh, updateFilletRadiusBubble,
   schedulePreview, findFeatureInTree, refreshAny, enterGraphFeature,
-  featureCommand,
+  featureCommand, sketchThenFeature,
 });
 const {
   currentSelection, openFeaturePanel, bindFeature, editDepthHandle,
+  patternDirectionHandle,
 } = installFeaturePanel(ctx);
 ctx.editDepthHandle = editDepthHandle;
+ctx.patternDirectionHandle = patternDirectionHandle;
 
 // ---------- vue en graphe ----------
 // Relais : ces noms sont appelés avant cette ligne (clavier, arbre, menu).
@@ -1980,7 +2071,7 @@ ctx.treeHooks.push((tree) => refGeometry.draw(tree));
 // Propriétés du document : elles arrivent avec chaque arbre de pièce.
 ctx.treeHooks.push((tree) => applyDocOptions(tree.options ?? null));
 // Fil de la sélection : pièce › fonction › esquisse › face.
-installBreadcrumbs(ctx);
+ctx.breadcrumbs = installBreadcrumbs(ctx);
 // Gestionnaire à onglets : arbre, propriétés, configurations, affichage.
 ctx.updateTreeFlyout = updateTreeFlyout;
 ctx.managerTabs = installManagerTabs(ctx);
@@ -2304,7 +2395,11 @@ document.getElementById("btn-sketch").addEventListener("click", () =>
         return;
       }
     }
-    if (selectedFaceId !== null) {
+    if (selectedSketch !== null) {
+      // Une esquisse choisie dans l'arbre : Esquisse la rouvre, comme
+      // dans les modeleurs courants — pas une nouvelle sur un plan.
+      editSelectedSketch();
+    } else if (selectedFaceId !== null) {
       const face = selectedFaceId;
       releaseFaceSelection();
       sketchMode.enter(call("sketch_start", { face }));
@@ -2433,6 +2528,11 @@ async function saveDocument({ askPath = false } = {}) {
   try {
     const saved = await call("save_part", { path });
     rememberRecent(localStore, saved.path);
+    // La pièce prend le nom de son fichier (titre, barre d'état).
+    if (lastTree && !assemblyState) {
+      lastTree.file = saved.path.split(/[\\/]/).pop().replace(/\.fcstd$/i, "");
+      updateEditMode();
+    }
     say(t("Enregistré : {path} — ouvrable dans FreeCAD standard.", { path: saved.path }),
       false, { fade: true });
   } catch (error) {

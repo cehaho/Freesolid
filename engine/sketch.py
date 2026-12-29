@@ -179,6 +179,10 @@ class SketchMixin:
                     "plan inconnu « {} » — attendu XY, XZ ou YZ".format(plane))
             self._attach_to_support(
                 sketch, [(self._origin_feature(role), ("",))])
+        # Comme dans les modeleurs courants : l'esquisse a son numéro
+        # (Esquisse2) dès qu'elle s'ouvre, pas « Esquisse001 » jusqu'à
+        # la sortie.
+        self._number_new_labels(doc)
         doc.recompute()  # resolves the placement before the client reads it
         return self.sketch_state(sketch.Name)
 
@@ -308,20 +312,42 @@ class SketchMixin:
         Défait les transactions ouvertes depuis l'entrée en esquisse —
         une esquisse neuve disparaît — puis restaure la géométrie et les
         contraintes d'une esquisse rééditée (les glisser n'ont pas de
-        transaction)."""
+        transaction).
+
+        Les pas défaits sont ceux qui portent le numéro de la session
+        (``transaction_name``), pas un compte : la pile de FreeCAD est
+        bornée (20 pas en 1.1), pleine, ``UndoCount`` ne bouge plus et
+        l'esquisse neuve restait dans l'arbre."""
+        from engine.docprops import session_steps, undo_steps
         doc = self._require_doc()
         session = self._sketch_session
         self._sketch_session = None
         self._drag_from = None
         if not session or session["sketch"] != str(sketch):
             return self.get_tree()
-        while doc.UndoCount > session["mark"] and doc.UndoNames:
+        for _ in range(session_steps(doc.UndoNames, session["id"])):
             doc.undo()
         sk = doc.getObject(session["sketch"])
-        if sk is not None and session["snapshot"] is not None:
+        if sk is not None and session["snapshot"] is None:
+            # Esquisse neuve : sa création (hors session) se défait aussi ;
+            # sortie de la pile, l'esquisse est retirée.
+            if undo_steps(doc.UndoNames[:1]) == ["sketch_start"]:
+                doc.undo()
+            if doc.getObject(session["sketch"]) is not None:
+                self._remove_new_sketch(doc, sk)
+        elif sk is not None:
             self._set_sketch(sk, *session["snapshot"])
         doc.recompute()
         return self.get_tree()
+
+    @staticmethod
+    def _remove_new_sketch(doc, sk):
+        """Retire une esquisse neuve dont la création n'est plus dans la
+        pile d'annulation."""
+        for parent in sk.InList:
+            if parent.TypeId == "PartDesign::Body":
+                parent.removeObject(sk)
+        doc.removeObject(sk.Name)
 
     @staticmethod
     def _set_sketch(sk, geometry, constraints):
@@ -355,8 +381,11 @@ class SketchMixin:
                 exprs[int(by_index.group(1))] = expr
             elif by_name and by_name.group(1) in names:
                 exprs[names[by_name.group(1)]] = expr
+        from engine import sketchoffset
         dims = []
         for cid, constraint in enumerate(sk.Constraints):
+            if sketchoffset.is_hidden(sk, cid):
+                continue  # suiveuse d'un décalage : sa pilote la montre
             if constraint.Type in ("Distance", "DistanceX", "DistanceY",
                                    "Radius", "Diameter", "Angle"):
                 value = float(constraint.Value)
@@ -367,7 +396,12 @@ class SketchMixin:
                                              10.0)), 9),
                          round(float(getattr(constraint, "LabelPosition",
                                              0.0)), 9))
-                if label != self._DEFAULT_LABEL:
+                if constraint.Type in ("Radius", "Diameter"):
+                    # Le noyau donne une LabelPosition à ces cotes : seule
+                    # la distance (notre angle de pose) dit « posée ».
+                    if label[0] != self._DEFAULT_LABEL[0]:
+                        entry_offset = label[0]
+                elif label != self._DEFAULT_LABEL:
                     entry_offset = label[0]
                 second = getattr(constraint, "Second", -2000)
                 single = second is None or second <= -2000
@@ -385,7 +419,8 @@ class SketchMixin:
                                                      True)),
                              "offset": entry_offset,
                              "value": value,
-                             "name": constraint.Name or "",
+                             "name": "" if sketchoffset.is_internal_name(
+                                 constraint.Name) else constraint.Name or "",
                              "expr": exprs.get(cid, ""),
                              "geo": constraint.First})
         constraints = []
@@ -410,10 +445,15 @@ class SketchMixin:
             pass
         # Bleu / blanc / rouge côté client : entité libre, définie, en trop.
         from engine.sketchstatus import entity_status, sketch_definition
-        try:
-            dependent = list(sk.getGeometryWithDependentParameters())
-        except Exception:
-            dependent = []
+        dependent = self._free_geometry(sk)
+        # Esquisse de perçage : le diamètre du perçage tient les rayons.
+        from engine.sketchstatus import drop_driven_radii
+        driven = self._hole_circles(sk)
+        free_radii = 0
+        if driven:
+            kept = drop_driven_radii(dependent, driven)
+            free_radii = len(dependent) - len(kept)
+            dependent = kept
         status = entity_status(
             len(entities), dependent,
             [c["geos"] for c in constraints],
@@ -450,6 +490,8 @@ class SketchMixin:
                 dof = int(sk.DoF)
             except Exception:
                 pass
+        if dof is not None and free_radii:
+            dof = max(dof - free_radii, 0)
         matrix = sk.Placement.Matrix.A
         return {
             "sketch": sk.Name,
@@ -459,10 +501,13 @@ class SketchMixin:
             "dims": dims,
             "constraints": constraints,
             "dof": dof,
-            "fullyConstrained": bool(getattr(sk, "FullyConstrained", False)),
+            "fullyConstrained": bool(
+                getattr(sk, "FullyConstrained", False)
+                or (driven and not dependent)),
             "definition": sketch_definition(status, solver_code),
             "layers": layer_data["layers"],
             "placement": [float(v) for v in matrix],
+            "foreign_points": self._foreign_points(sk),
         }
 
     def _entity_of(self, gid, geo):
@@ -508,11 +553,52 @@ class SketchMixin:
         return entity
 
     @staticmethod
-    def _sketch_definition(sk):
+    def _free_geometry(sk):
+        """Les géométries qui peuvent encore bouger, [(geo, pos)].
+
+        Juste après l'ouverture d'un fichier, ``solve()`` donne bien les
+        DDL mais pas cette liste : seul un calcul de l'esquisse la
+        remplit. On le fait alors une fois — la géométrie est déjà
+        résolue, rien ne bouge — sans laisser l'esquisse à recalculer."""
+        def read():
+            try:
+                return list(sk.getGeometryWithDependentParameters())
+            except Exception:  # noqa: BLE001
+                return []
+        found = read()
+        if found or not int(getattr(sk, "DoF", 0) or 0):
+            return found
+        touched = "Touched" in sk.State
+        try:
+            sk.recompute()
+            if not touched:
+                sk.purgeTouched()
+        except Exception:  # noqa: BLE001
+            return found
+        return read()
+
+    @staticmethod
+    def _hole_circles(sk):
+        """Les cercles d'une esquisse de perçage : le diamètre du perçage
+        décide de leur rayon. Vide pour une autre esquisse."""
+        if not any(getattr(user, "TypeId", "") == "PartDesign::Hole"
+                   for user in getattr(sk, "InList", ())):
+            return set()
+        return {index for index, geo in enumerate(sk.Geometry)
+                if geo.TypeId == "Part::GeomCircle"
+                and not sk.getConstruction(index)}
+
+    def _sketch_definition(self, sk):
         """under | full | over — préfixe (-) / (+) de l'arbre."""
-        from engine.sketchstatus import definition_from_flags
+        from engine.sketchstatus import definition_from_flags,             drop_driven_radii
+        fully = bool(getattr(sk, "FullyConstrained", False))
+        if not fully:
+            driven = self._hole_circles(sk)
+            if driven:
+                fully = not drop_driven_radii(self._free_geometry(sk),
+                                              driven)
         return definition_from_flags(
-            bool(getattr(sk, "FullyConstrained", False)),
+            fully,
             getattr(sk, "ConflictingConstraints", []),
             getattr(sk, "RedundantConstraints", []),
             getattr(sk, "MalformedConstraints", []))
@@ -655,12 +741,16 @@ class SketchMixin:
         un refus annule l'opération, et elles avec."""
         from engine.kernel import KernelError
         from engine.sketchsnap import (
-            fits, geos_of, model_edges, parse_snaps, targets_of,
-            with_model_edges,
+            fits, foreign_vertices, geos_of, model_edges, parse_snaps,
+            targets_of, with_model_edges,
         )
         edges = model_edges(snaps)
-        if edges:
-            snaps = with_model_edges(snaps, self._model_edge_refs(sk, edges))
+        vertices = foreign_vertices(snaps)
+        if edges or vertices:
+            refs = self._model_edge_refs(sk, edges) if edges else {}
+            if vertices:
+                refs.update(self._foreign_vertex_refs(sk, vertices))
+            snaps = with_model_edges(snaps, refs)
         parsed = parse_snaps(op, snaps)
         for role, target in targets_of(parsed):
             if target.kind == "point":
@@ -983,10 +1073,9 @@ class SketchMixin:
 
     def sketch_offset(self, sketch, geos, distance, reversed=False,
                       construction=False):
-        """Décalage d'entités : offset 2D non contraint (makeOffset2D).
-
-        Le décalage paramétrique des modeleurs courants (contraintes d'égalité
-        de distance) viendra plus tard — les copies restent libres.
+        """Décalage d'entités, paramétrique comme dans les modeleurs
+        courants : la copie (makeOffset2D) reste liée à ses originaux par
+        une seule cote, la distance de décalage (``engine/sketchoffset``).
         ``construction`` : les originaux passent en construction — le profil
         ne garde que la copie (arêtes projetées puis décalées).
         """
@@ -1018,8 +1107,20 @@ class SketchMixin:
         # Tout ou rien : convertir d'abord, n'injecter qu'ensuite.
         geoms = [self._geom_from_offset_edge(edge, Part, App)
                  for edge in offset_edges]
+        first_copy = len(sk.Geometry)
         for geom in geoms:
             sk.addGeometry(geom, False)
+        from engine import sketchoffset
+        driver = sketchoffset.link_offset(
+            sk, ids, list(range(first_copy, len(sk.Geometry))),
+            float(distance))
+        if driver is not None:
+            # Comme dans les modeleurs courants : la cote se pose au
+            # milieu de la copie, pas dans un coin.
+            copy = geo_of(sk, sk.Constraints[driver].First)
+            if copy.TypeId == "Part::GeomLineSegment":
+                mid = (copy.StartPoint + copy.EndPoint) * 0.5
+                self._place_dim(sk, driver, (mid.x, mid.y))
         if construction:
             for gid in ids:
                 if not self._is_construction(sk, gid, sk.Geometry[gid]):
@@ -1083,22 +1184,102 @@ class SketchMixin:
         if len(chains) != 1:
             raise KernelError(
                 "les entités à décaler doivent former une chaîne connexe")
+        # Comme dans les modeleurs courants : des coins vifs (les lignes
+        # prolongées se rejoignent), et une chaîne ouverte donne une seule
+        # copie, d'un côté — pas un contour fermé autour d'elle.
+        sharp = 2  # GeomAbs_Intersection
         try:
             wire = Part.Wire(chains[0])
-            offset_shape = wire.makeOffset2D(signed)
+            straight = self._straight_chain(wire)
+            if straight is not None:
+                # Lignes alignées : pas de plan pour makeOffset2D — on les
+                # pousse de côté (à droite du parcours, comme lui).
+                d = straight
+                shift = self._app().Vector(d.y, -d.x, 0) * signed
+                offset_edges = [edge.translated(shift)
+                                for edge in wire.Edges]
+                return self._merge_collinear(offset_edges, Part)
             if wire.isClosed():
+                offset_shape = wire.makeOffset2D(signed, sharp)
                 # Le signe suit le sens de parcours : on vérifie à l'aire.
                 grows = (Part.Face(Part.Wire(offset_shape.Edges)).Area
                          > Part.Face(wire).Area)
                 if grows == bool(reversed):
-                    offset_shape = wire.makeOffset2D(-signed)
+                    offset_shape = wire.makeOffset2D(-signed, sharp)
+            else:
+                offset_shape = wire.makeOffset2D(signed, sharp, False, True)
+        except KernelError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise KernelError("décalage impossible : {}".format(_explain(exc)))
 
-        offset_edges = list(offset_shape.Edges)
+        offset_edges = self._merge_collinear(list(offset_shape.Edges), Part)
         if not offset_edges:
             raise KernelError("décalage impossible : aucun contour produit")
         return offset_edges
+
+    @staticmethod
+    def _straight_chain(wire):
+        """La direction (unitaire) d'une chaîne de lignes toutes alignées,
+        sinon None."""
+        line_types = ("Part::GeomLine", "Part::GeomLineSegment")
+        if any(e.Curve.TypeId not in line_types for e in wire.Edges):
+            return None
+        points = [v.Point for v in wire.Vertexes]
+        d = points[-1] - points[0]
+        if d.Length < 1e-9:
+            return None
+        d = d.normalize()
+        for p in points:
+            q = p - points[0]
+            if abs(q.x * d.y - q.y * d.x) > 1e-7:
+                return None
+        return d
+
+    @staticmethod
+    def _merge_collinear(edges, Part):
+        """Deux lignes bout à bout et alignées n'en font qu'une : le
+        décalage d'une chaîne ouverte coupe parfois un côté en deux."""
+        line_types = ("Part::GeomLine", "Part::GeomLineSegment")
+        segs = []
+        others = []
+        for e in edges:
+            if e.Curve.TypeId in line_types and len(e.Vertexes) == 2:
+                segs.append([e.Vertexes[0].Point, e.Vertexes[1].Point])
+            else:
+                others.append(e)
+        merged = True
+        while merged:
+            merged = False
+            for i in range(len(segs)):
+                for j in range(i + 1, len(segs)):
+                    a, b = segs[i], segs[j]
+                    for (p, q), (r, t) in (((a[0], a[1]), (b[0], b[1])),
+                                           ((a[1], a[0]), (b[0], b[1])),
+                                           ((a[0], a[1]), (b[1], b[0])),
+                                           ((a[1], a[0]), (b[1], b[0]))):
+                        # q bout commun : p → q → t alignés.
+                        if (q - r).Length > 1e-7:
+                            continue
+                        u, w = q - p, t - r
+                        if (u.Length < 1e-12 or w.Length < 1e-12
+                                or abs(u.x * w.y - u.y * w.x)
+                                > 1e-9 * u.Length * w.Length
+                                or u.dot(w) <= 0):
+                            continue
+                        segs[i] = [p, t]
+                        del segs[j]
+                        merged = True
+                        break
+                    if merged:
+                        break
+                if merged:
+                    break
+        out = others + [Part.LineSegment(p, q).toShape() for p, q in segs]
+        try:  # dans l'ordre de la chaîne : l'aperçu les relie bout à bout
+            return [e for chain in Part.sortEdges(out) for e in chain]
+        except Exception:  # noqa: BLE001
+            return out
 
     @staticmethod
     def _geom_from_offset_edge(edge, Part, App):
@@ -1131,10 +1312,16 @@ class SketchMixin:
                 V(p1.x, p1.y, 0), V(p2.x, p2.y, 0), V(p3.x, p3.y, 0))
         raise KernelError("géométrie non décalable pour l'instant")
 
-    def sketch_add_slot(self, sketch, x1, y1, x2, y2, width):
+    def sketch_add_slot(self, sketch, x1, y1, x2, y2, width, center=False,
+                        snaps=None):
         """Rainure droite : deux arcs + deux lignes, tangences et rayons
         égaux posés d'emblée — le contour reste une rainure sous le solveur.
-        """
+        Comme dans les modeleurs courants, une ligne d'axe (construction)
+        relie les centres des bouts.
+
+        ``snaps`` : ``start`` (x1, y1) et ``end`` (x2, y2), les centres des
+        bouts ; par le centre (``center``), ``center`` — le milieu de l'axe
+        y reste. Un axe exactement horizontal ou vertical le reste."""
         from engine.kernel import (
             KernelError,
             _explain,
@@ -1149,6 +1336,11 @@ class SketchMixin:
             raise KernelError("la largeur doit être positive")
         if math.hypot(p2x - p1x, p2y - p1y) < 1e-9:
             raise KernelError("les deux centres de la rainure sont confondus")
+        parsed = (None if snaps is None
+                  else self._snap_targets(sk, "sketch_add_slot", snaps))
+        if parsed and "center" in parsed and not center:
+            raise KernelError(
+                "accrochage « center » : réservé à la rainure par le centre")
         r = w / 2.0
         theta = math.atan2(p2y - p1y, p2x - p1x)
         ux, uy = math.cos(theta + math.pi / 2), math.sin(theta + math.pi / 2)
@@ -1177,8 +1369,27 @@ class SketchMixin:
             sk.addConstraint(C("Tangent", base + 2, 2, base + 3, 1))
             sk.addConstraint(C("Tangent", base + 3, 2, base + 0, 1))
             sk.addConstraint(C("Equal", base + 0, base + 2))
+            # L'axe : du centre du bout p1 (arc base+2) à celui de p2.
+            axis = sk.addGeometry(Part.LineSegment(
+                V(p1x, p1y, 0), V(p2x, p2y, 0)), True)
+            sk.addConstraint(C("Coincident", axis, 1, base + 2, 3))
+            sk.addConstraint(C("Coincident", axis, 2, base + 0, 3))
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
+        if parsed is not None:
+            mine = set(range(base, axis + 1))
+            links = self._snap_links(sk, parsed, (
+                ("start", axis, 1), ("end", axis, 2)), mine)
+            middle = parsed.get("center") if center else None
+            if center and middle is None:
+                middle = self._point_at(
+                    sk, V((p1x + p2x) / 2, (p1y + p2y) / 2, 0), mine)
+            if middle is not None:
+                links.append(C("Symmetric", axis, 1, axis, 2,
+                               middle.geo, middle.point))
+            straight = self._axis_constraint(sk, axis)
+            self._add_snap_constraints(
+                sk, links + ([straight] if straight else []))
         return self.sketch_state(sketch)
 
     def sketch_add_polygon(self, sketch, cx, cy, x, y, sides):
@@ -1633,11 +1844,44 @@ class SketchMixin:
     #: Position de cote par défaut de Sketcher : « jamais posée ».
     _DEFAULT_LABEL = (10.0, 0.0)
 
+    @staticmethod
+    def _keep_parallel(sk, dim):
+        """Une cote entre deux lignes parallèles (choisies entières, pas
+        par une extrémité) les garde parallèles,
+        comme dans les modeleurs courants : Sketcher ne cote que d'une
+        extrémité de la 1re à la 2e, qui sinon tournerait autour. La
+        relation Parallèle s'ajoute, sauf si elle est déjà là ou
+        qu'autre chose la tient (deux horizontales) — elle serait de
+        trop."""
+        line = "Part::GeomLineSegment"
+        second = getattr(dim, "Second", -2000)
+        if (dim.Type != "Distance" or second is None or second < 0
+                or int(getattr(dim, "SecondPos", 0) or 0) != 0
+                or dim.First < 0 or dim.First == second
+                or geo_of(sk, dim.First).TypeId != line
+                or geo_of(sk, second).TypeId != line):
+            return
+        pair = {dim.First, second}
+        if any(c.Type == "Parallel" and {c.First, c.Second} == pair
+               for c in sk.Constraints):
+            return
+        import Sketcher
+        index = sk.addConstraint(
+            Sketcher.Constraint("Parallel", dim.First, second))
+        sk.solve()
+        extra = (set(sk.RedundantConstraints)
+                 | set(getattr(sk, "PartiallyRedundantConstraints", [])))
+        if index + 1 in extra:  # numérotées depuis 1
+            sk.delConstraint(index)
+            sk.solve()
+
     def _place_dim(self, sk, index, at):
         """Retient où la cote a été posée : le décalage (signé, en mm) de
         sa ligne par rapport à son premier point — au-dessus pour une
         horizontale, à droite pour une verticale, sur la normale A→B pour
-        une alignée. Stocké dans ``LabelDistance``, sauvé avec la pièce."""
+        une alignée ; pour un rayon ou un diamètre, l'angle (radians) du
+        point de pose vu du centre. Stocké dans ``LabelDistance``, sauvé
+        avec la pièce."""
         if at is None:
             return
         try:
@@ -1649,6 +1893,13 @@ class SketchMixin:
                     import math
                     self._set_dim_offset(
                         sk, index, math.hypot(x - corner.x, y - corner.y))
+                return
+            if c.Type in ("Radius", "Diameter"):
+                import math
+                center = getattr(geo_of(sk, c.First), "Center", None)
+                if center is not None:
+                    self._set_dim_offset(
+                        sk, index, math.atan2(y - center.y, x - center.x))
                 return
             a, b = self._dim_ends(sk, c)
             if a is None:
@@ -1699,9 +1950,19 @@ class SketchMixin:
             if geo1 is None or geo1.TypeId != "Part::GeomLineSegment":
                 return None, None
             return geo1.StartPoint, geo1.EndPoint
+        geo2 = None if second == ROOT_GEO else geo_of(sk, second)
+        if (pos1 and not pos2 and geo2 is not None
+                and geo2.TypeId == "Part::GeomLineSegment"):
+            # Point → ligne (lignes parallèles aussi) : le point et son
+            # pied sur la ligne ; la cote se décale le long de la ligne.
+            a = self._point_of(geo1, pos1)
+            p, d = geo2.StartPoint, geo2.EndPoint - geo2.StartPoint
+            if d.Length < 1e-12:
+                return None, None
+            u = (a - p).dot(d) / (d.Length ** 2)
+            return a, p + d * u
         if not pos1 or not pos2:
             return None, None
-        geo2 = None if second == ROOT_GEO else geo_of(sk, second)
         return self._point_of(geo1, pos1), self._point_of(geo2, pos2)
 
     def sketch_dim(self, sketch, geo, value=None,
@@ -1736,6 +1997,8 @@ class SketchMixin:
                 index = sk.addConstraint(self._dim_two(
                     sk, gid, g2, point, point2, value,
                     axis=str(axis).lower() if axis else None))
+                if point is None and point2 is None:  # deux entités
+                    self._keep_parallel(sk, sk.Constraints[index])
                 self._place_dim(sk, index, at)
                 return self.sketch_state(sketch)
             target = geo_of(sk, gid)
@@ -1750,7 +2013,6 @@ class SketchMixin:
                               target.EndPoint))
                 index = sk.addConstraint(Sketcher.Constraint(
                     "Distance", gid, float(length)))
-                self._place_dim(sk, index, at)
             elif target.TypeId == "Part::GeomCircle" and radius:
                 # Cercle puis son centre : le rayon.
                 value_r = value if value is not None else target.Radius
@@ -1768,6 +2030,9 @@ class SketchMixin:
                     "Radius", gid, float(radius)))
             else:
                 raise KernelError("cote non gérée sur ce type de géométrie")
+            # Là où on a cliqué : la ligne de cote, ou l'étiquette d'un
+            # rayon ou d'un diamètre.
+            self._place_dim(sk, len(sk.Constraints) - 1, at)
         except KernelError:
             raise
         except Exception as exc:  # noqa: BLE001 - over-constrained, mostly
@@ -1827,36 +2092,57 @@ class SketchMixin:
             KernelError,
             _explain,
         )
+        from engine import sketchoffset
         sk = self._get_sketch(sketch)
         idx = int(dim)
         if idx < 0 or idx >= len(sk.Constraints):
             raise KernelError("cote inconnue : {}".format(dim))
         try:
+            old_name = sk.Constraints[idx].Name or ""
             if name is not None:
                 name = str(name).strip()
                 if name and not self._valid_identifier(name):
                     raise KernelError(
                         "nom invalide « {} » — lettres, chiffres et _ "
                         "seulement".format(name))
-                sk.renameConstraint(idx, name)
+                if not name and sketchoffset.followers(sk, old_name):
+                    # Le nom interne d'une cote de décalage tient le lien
+                    # avec ses suiveuses : effacé à l'écran, il reste.
+                    name = old_name
+                if name != old_name:
+                    sk.renameConstraint(idx, name)
+                    sketchoffset.rename_followers(sk, old_name, name)
             if driving is not None and bool(driving) != bool(
                     getattr(sk.Constraints[idx], "Driving", True)):
                 # Cote de référence : elle mesure, elle ne pilote plus.
                 sk.setDriving(idx, bool(driving))
-            path = "Constraints[{}]".format(idx)
-            if expr is not None and str(expr).strip():
-                sk.setExpression(path, self._user_expression(expr))
-            elif value is not None:
-                try:
-                    sk.setExpression(path, None)
-                except Exception:
-                    pass
-                target = float(value)
-                if (sk.Constraints[idx].Type in ("DistanceX", "DistanceY")
-                        and sk.Constraints[idx].Value < 0):
-                    # Cote affichée sans signe : le sens reste celui tracé.
-                    target = -abs(target)
-                sk.setDatum(idx, target)
+            with sketchoffset.pinned(sk, idx):
+                path = "Constraints[{}]".format(idx)
+                if expr is not None and str(expr).strip():
+                    sk.setExpression(path, self._user_expression(expr))
+                elif value is not None:
+                    try:
+                        sk.setExpression(path, None)
+                    except Exception:
+                        pass
+                    target = float(value)
+                    if (sk.Constraints[idx].Type in ("DistanceX",
+                                                     "DistanceY")
+                            and sk.Constraints[idx].Value < 0):
+                        # Cote affichée sans signe : le sens reste celui
+                        # tracé.
+                        target = -abs(target)
+                    sk.setDatum(idx, target)
+                typed = expr is not None and str(expr).strip()
+                if value is not None or typed:
+                    sketchoffset.sync_followers(
+                        sk, idx, self._user_expression(expr)
+                        if typed else None)
+                    if typed and sketchoffset.followers(
+                            sk, sk.Constraints[idx].Name):
+                        # L'expression s'évalue au recompute : avant de
+                        # débloquer les originaux.
+                        self._require_doc().recompute()
         except KernelError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -1886,13 +2172,26 @@ class SketchMixin:
                     if g is not None and g != undefined]
             if geo is not None and int(geo) not in geos:
                 continue
+            from engine import sketchoffset
+            if sketchoffset.is_hidden(sk, cid):
+                continue  # suiveuse d'un décalage : rien à y faire
+            # [entité, point] de chaque appui (point 0 : l'entité entière)
+            # — pour ne lister, au panneau d'une sélection de points, que
+            # les relations de ces points-là.
+            refs = [[int(g), int(getattr(constraint, attr + "Pos", 0) or 0)]
+                    for g, attr in ((constraint.First, "First"),
+                                    (constraint.Second, "Second"),
+                                    (constraint.Third, "Third"))
+                    if g is not None and g != undefined]
             entry = {
                 "id": cid,
                 "type": constraint.Type,
                 "label": self._CONSTRAINT_LABELS.get(
                     constraint.Type, constraint.Type),
                 "geos": geos,
-                "name": constraint.Name or "",
+                "refs": refs,
+                "name": "" if sketchoffset.is_internal_name(
+                    constraint.Name) else constraint.Name or "",
             }
             if constraint.Type in ("Distance", "DistanceX", "DistanceY",
                                    "Radius", "Diameter", "Angle"):
@@ -1909,8 +2208,14 @@ class SketchMixin:
         idx = int(constraint)
         if idx < 0 or idx >= len(sk.Constraints):
             raise KernelError("relation inconnue : {}".format(constraint))
+        from engine import sketchoffset
         try:
-            sk.delConstraint(idx)
+            # Une cote de décalage emporte ses suiveuses : la copie
+            # redevient libre, comme une copie non liée.
+            doomed = [idx] + sketchoffset.followers(
+                sk, sk.Constraints[idx].Name)
+            for index in sorted(set(doomed), reverse=True):
+                sk.delConstraint(index)
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
         return self.sketch_state(sketch)
@@ -1954,6 +2259,8 @@ class SketchMixin:
                 self._require_doc().recompute()
                 return self.sketch_state(sketch)
             sk.delGeometry(int(geo))
+            from engine import sketchoffset
+            sketchoffset.heal(sk)
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
         return self.sketch_state(sketch)

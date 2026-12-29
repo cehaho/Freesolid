@@ -1,7 +1,7 @@
 """Corps et fonctions volumiques : extrusions, révolutions, lissage,
 balayage, hélice, perçage, texte, Combiner.
 
-Méthodes : solids.py, text.py, sketchshare.py, directedit.py.
+Méthodes : solids.py, text.py, sketchshare.py, directedit.py, rib.py.
 """
 
 from engine.ops._base import Op, Req
@@ -38,6 +38,7 @@ def _rejouer_revolution(kernel, feat, sketch, cote):
         axis=feat.get("axis") or "vertical",
         reversed=bool(feat.get("reversed")),
         midplane=bool(feat.get("midplane")),
+        angle2=feat.get("angle2"),
         bodies=[])
 
 
@@ -48,6 +49,7 @@ def _rejouer_enlevement_revolution(kernel, feat, sketch, cote):
         axis=feat.get("axis") or "vertical",
         reversed=bool(feat.get("reversed")),
         midplane=bool(feat.get("midplane")),
+        angle2=feat.get("angle2"),
         bodies=[])
 
 
@@ -115,8 +117,10 @@ OPS = (
     Op("add_revolution", Req(optional={
         "angle": float,          # degrés, défaut 360
         "axis": str,             # vertical | horizontal | line:<id> | X | Y | Z
+                                 # | edge:<n> (arête droite de la pièce)
         "reversed": bool,
         "midplane": bool,
+        "angle2": float,         # deux directions : angle de la seconde
         "contours": list,        # index des contours de l'esquisse pris
         "merge": bool,           # faux : un nouveau corps
         "body": str,             # le corps où fusionner (défaut : l'actif)
@@ -130,6 +134,7 @@ OPS = (
         "axis": str,
         "reversed": bool,
         "midplane": bool,
+        "angle2": float,
         "contours": list,
         "bodies": list,          # corps creusés (absent : ceux traversés)
     }),
@@ -154,13 +159,22 @@ OPS = (
        undo=True, preview=True, creates="PartDesign::AdditiveHelix",
        replay=_rejouer_helice),        # optional: sketch
     Op("add_hole", Req(("diameter", float), optional={"face": int, "points": list,
-                                                     "bodies": list}),
+                                                     "bodies": list,
+                                                     "dims": list}),
        undo=True, preview=True, creates="PartDesign::Hole",
        replay=_rejouer_percage),
                                        # optional: depth | through, cut
                                        # (none|lamage|fraisage), cut_diameter,
                                        # cut_depth, cut_angle ; face + points :
-                                       # les centres cliqués sur la face
+                                       # les centres cliqués sur la face ;
+                                       # dims : un booléen par centre, vrai
+                                       # = coté depuis l'origine
+    # Nervure : esquisse ouverte (sinon la dernière libre), épaisseur ;
+    # direction parallel | normal, flip : l'autre côté.
+    Op("add_rib", Req(("thickness", float), optional={
+        "sketch": str, "direction": str, "flip": bool}),
+       undo=True, preview=True,
+       no_replay="forme posée par le moteur, pas get_params"),
     Op("add_text", Req(("text", str), ("face", int)), undo=True, preview=True,
        no_replay="propriétés FreeSolid* hors get_params"),
                                        # optional: size, depth, x, y, emboss, font
@@ -168,6 +182,9 @@ OPS = (
                                        # optional: text, size, depth, x, y,
                                        # face, emboss — absents = inchangés
     Op("face_frame", Req(("face", int))),
+    # Flèche de direction d'une répétition linéaire (lecture seule).
+    Op("pattern_frame", Req(optional={"edge": int, "axis": str,
+                                      "reversed": bool})),
                                        # lecture : centre et normale d'une face
     Op("face_drag_info", Req(("face", int))),
                                        # lecture : la face se tire-t-elle

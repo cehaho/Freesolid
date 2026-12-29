@@ -2,7 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  dimEditPayload, dimGeometry, dimLabel, filletRadiusLabel, sketchDimAnchor,
+  chamferBubbleLabel, dimEditPayload, dimGeometry, dimLabel, featureDimLabel,
+  filletRadiusLabel,
+  sketchDimAnchor,
 } from "../../app/dims.js";
 import { setDisplayDecimals } from "../../app/num.js";
 
@@ -108,5 +110,38 @@ describe("cotes : longueur d'arc, angle à l'axe, référence", () => {
       { shown: "5", isSketchAngle: false }), { driving: false });
     assert.deepEqual(dimEditPayload({ value: "5", driven: false }, dim,
       { shown: "5", isSketchAngle: false }), {});
+  });
+});
+
+describe("cotes de fonction dans la vue", () => {
+  it("la valeur seule, avec Ø ou R, sans le nom", () => {
+    setDisplayDecimals({ length: 2, angle: 1 });
+    assert.equal(featureDimLabel({ key: "length", value: 10, unit: "mm" }),
+                 "10.00");
+    assert.equal(featureDimLabel({ key: "diameter", value: 6, unit: "mm" }),
+                 "Ø6.00");
+    assert.equal(featureDimLabel({ key: "cutDiameter", value: 11, unit: "mm" }),
+                 "Ø11.00");
+    assert.equal(featureDimLabel({ key: "radius", value: 2, unit: "mm" }),
+                 "R2.00");
+    assert.equal(featureDimLabel({ key: "angle", value: 90, unit: "°" }),
+                 "90.0°");
+    assert.equal(featureDimLabel({ key: "count", value: 4, unit: "" }), "4");
+    assert.equal(featureDimLabel(
+      { key: "size", value: 2, unit: "mm", expr: "a*2" }), "Σ 2.00");
+  });
+});
+
+describe("bulle du chanfrein", () => {
+  it("distance égale, deux distances, distance et angle", () => {
+    setDisplayDecimals({ length: 2, angle: 1 });
+    assert.equal(chamferBubbleLabel({ kind: "egale", size: "2" }), "2.00 × 45°");
+    assert.equal(chamferBubbleLabel({ kind: "deux", size: 2, size2: "3" }),
+                 "2.00 × 3.00");
+    assert.equal(chamferBubbleLabel({ kind: "angle", size: 2, angle: 30 }),
+                 "2.00 × 30.0°");
+    assert.equal(chamferBubbleLabel({ kind: "egale", size: "a*2" }),
+                 "a*2 × 45°");
+    assert.equal(chamferBubbleLabel({ kind: "egale", size: "" }), null);
   });
 });

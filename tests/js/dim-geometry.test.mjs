@@ -58,6 +58,30 @@ describe("dimGeometry", () => {
     assert.deepEqual(g.segments[0], [10, 6, 10, 0]);
   });
 
+  it("point → ligne posée : glissée le long de la ligne", () => {
+    // L'extrémité haute du côté droit (vertical), cotée au bas.
+    const g = dimGeometry({ type: "Distance", geo: 1, offset: -4 },
+      { geos: [1, 0, null], pos: [2, 0, 0] }, rect, 1);
+    // La ligne de cote, puis une seule attache : depuis le point ; elle
+    // tombe sur la ligne cotée, qui n'en a pas besoin.
+    assert.deepEqual(g.segments.at(-1), [6, 6, 6, 0]);
+    assert.equal(g.segments.length, 2);
+    assert.deepEqual(g.segments[0].slice(0, 2), [10, 6]);
+    assert.equal(dimOffsetAt({ type: "Distance", geo: 1 },
+      { geos: [1, 0, null], pos: [2, 0, 0] }, rect, { x: 6, y: 3 }), -4);
+  });
+
+  it("lignes parallèles : attaches depuis le bout le plus proche", () => {
+    const two = [{ id: 0, type: "line", p1: [0, 0], p2: [10, 0] },
+                 { id: 1, type: "line", p1: [20, 5], p2: [30, 5] }];
+    const g = dimGeometry({ type: "Distance", geo: 0, offset: -15 },
+      { geos: [0, 1, null], pos: [1, 0, 0] }, two, 1);
+    // Posée en x = 15, entre les deux : chaque attache part d'un bout.
+    assert.deepEqual(g.segments.at(-1), [15, 0, 15, 5]);
+    assert.deepEqual(g.segments[0].slice(0, 2), [10, 0]);
+    assert.deepEqual(g.segments[1].slice(0, 2), [20, 5]);
+  });
+
   it("rayon d'un arc : une flèche sur l'arc", () => {
     const arc = [{ id: 0, type: "arc", c: [0, 0], r: 5, p1: [5, 0], p2: [0, 5] }];
     const g = dimGeometry({ type: "Radius", geo: 0 },
@@ -162,11 +186,11 @@ describe("cote glissée : décalage sous le curseur", () => {
     assert.equal(dimOffsetAt({ type: "DistanceY", geo: -1 }, pair, pt,
       { x: -8, y: 5 }), -8);
   });
-  it("diamètre : ne se glisse pas ainsi", () => {
+  it("diamètre : tourne autour du centre, l'angle du curseur", () => {
     const circle = [{ id: 0, type: "circle", c: [0, 0], r: 5 }];
-    assert.equal(dimOffsetAt({ type: "Diameter", geo: 0 },
+    assert.ok(close(dimOffsetAt({ type: "Diameter", geo: 0 },
       { geos: [0, null, null], pos: [0, 0, 0] }, circle, { x: 1, y: 1 }),
-      null);
+      Math.PI / 4));
   });
 });
 
@@ -189,5 +213,25 @@ describe("cote d'angle : près des lignes, pas au sommet", () => {
     assert.ok(g.segments.length > 24);   // les attaches suivent l'arc
     assert.ok(close(dimOffsetAt({ type: "Angle", geo: 0 }, pair, lines,
       { x: 0, y: 50 }), 50));
+  });
+});
+
+describe("cotes de cercles concentriques", () => {
+  const rings = [{ id: 0, type: "circle", c: [0, 0], r: 20 },
+                 { id: 1, type: "circle", c: [0, 0], r: 18 }];
+  const angleOf = (g) => Math.atan2(g.label.y, g.label.x);
+  it("sans pose, leurs étiquettes partent dans deux directions", () => {
+    const small = dimGeometry({ type: "Radius", geo: 1 }, null, rings, 1);
+    const big = dimGeometry({ type: "Radius", geo: 0 }, null, rings, 1);
+    assert.ok(close(angleOf(small), Math.PI / 4));
+    assert.ok(close(angleOf(big), Math.PI / 4 + Math.PI / 6));
+  });
+  it("posée : l'étiquette part vers le point de pose, et y retourne", () => {
+    const offset = dimOffsetAt({ type: "Diameter", geo: 0 }, null, rings,
+      { x: -30, y: 0 });
+    assert.ok(close(offset, Math.PI));
+    const g = dimGeometry({ type: "Diameter", geo: 0, offset }, null,
+      rings, 1);
+    assert.ok(g.label.x < -20 && close(g.label.y, 0));
   });
 });

@@ -437,6 +437,12 @@ class SurfaceCommonMixin:
         failures = self.__dict__.setdefault("_frozen_failures", {})
         for obj in doc.Objects:
             failures.pop(obj.Name, None)  # la dernière passe décide
+            if self._is_rib_feature(obj):
+                try:
+                    changed = self._refresh_rib(obj) or changed
+                except Exception as exc:  # noqa: BLE001
+                    self._frozen_fail(obj, exc)
+                continue
             if self._sketch3d_spec(obj) is not None:
                 changed = self._refresh_sketch3d(obj) or changed
                 continue
@@ -559,7 +565,9 @@ class SurfaceCommonMixin:
                 continue
             base_name = (getattr(obj, "FreeSolidDefeatbase", "")
                          or getattr(obj, "FreeSolidReplacebase", "")
-                         or getattr(obj, "FreeSolidVchamferbase", ""))
+                         or getattr(obj, "FreeSolidVchamferbase", "")
+                         or getattr(obj, "FreeSolidRibbase", "")
+                         or getattr(obj, "FreeSolidSpatbase", ""))
             if not base_name:
                 continue
             base = doc.getObject(base_name)
@@ -572,6 +580,10 @@ class SurfaceCommonMixin:
                 changed = True
             elif getattr(obj, "FreeSolidVchamferbase", ""):
                 stamps = {"vchamfer": obj.FreeSolidVchamfer}
+            elif getattr(obj, "FreeSolidRibbase", ""):
+                stamps = {"rib": obj.FreeSolidRib}
+            elif getattr(obj, "FreeSolidSpatbase", ""):
+                stamps = {"spat": obj.FreeSolidSpat}
             elif getattr(obj, "FreeSolidDefeatbase", ""):
                 stamps = {"defeatfaces": obj.FreeSolidDefeatfaces}
             else:

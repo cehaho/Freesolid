@@ -169,7 +169,7 @@ def test_p2_ops_declare_their_required_params():
     assert protocol.OPS["add_linear_pattern"] == ("length", "count")
     assert protocol.OPS["add_polar_pattern"] == ("count",)
     assert protocol.OPS["add_thickness"] == ("thickness",)  # face(s) en option
-    assert protocol.OPS["add_draft"] == ("face", "angle")
+    assert protocol.OPS["add_draft"] == ("angle",)  # face(s) en option
 
 
 def test_pad_accepts_direction_options():
@@ -543,9 +543,12 @@ def test_ops_snapshot_keys():
             "add_repeat_feature",
             "add_replace_face",
             "add_revolution",
+            "add_rib",
             "add_sketch3d",
+            "add_sketch_pattern",
             "add_surface_cut",
             "add_sweep",
+            "add_table_pattern",
             "add_text",
             "add_thickness",
             "add_vertex_chamfer",
@@ -608,6 +611,7 @@ def test_ops_snapshot_keys():
             "new_part",
             "open_part",
             "paste_feature",
+            "pattern_frame",
             "ping",
             "preview",
             "progress",

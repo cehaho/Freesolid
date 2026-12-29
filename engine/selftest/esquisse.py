@@ -202,7 +202,7 @@ def p17_spline_ellipse_decalage(self, mark, report, etat):
     radius = lambda pts: max(math.hypot(x - 80, y)  # noqa: E731
                              for x, y in pts)
     # L'aperçu suit la courbe à 0,05 mm près, sans semer de points sur
-    # les droites : 4 côtés et 4 coins arrondis, pas 8 × 48 points.
+    # les droites : 4 côtés à coins vifs, pas 8 × 48 points.
     sag = max(12 - math.hypot((a[0] + b[0]) / 2 - 80, (a[1] + b[1]) / 2)
               for a, b in zip(outer["points"], outer["points"][1:]))
     rect = self.sketch_offset_preview(offset_sk, [0, 1, 2, 3], 2.0)
@@ -277,7 +277,10 @@ def p3_arc_rainure_polygone(self, mark, report, etat):
     report["p3_arc_ok"] = state["entities"][-1]["type"] == "arc"
     before = len(state["entities"])
     state = self.sketch_add_slot(adv, 0, -30, 40, -30, 10)
-    report["p3_slot_ok"] = len(state["entities"]) == before + 4
+    # Deux arcs, deux lignes et la ligne d'axe (construction).
+    report["p3_slot_ok"] = (
+        len(state["entities"]) == before + 5
+        and state["entities"][-1]["construction"] is True)
     before = len(state["entities"])
     state = self.sketch_add_polygon(adv, 80, 0, 90, 0, 6)
     report["p3_polygon_ok"] = len(state["entities"]) >= before + 6
@@ -1319,9 +1322,21 @@ def p79_annuler_esquisse(self, mark, report, etat):
               and doc.getObject(name) is not None)
     run("sketch_cancel", sketch=name)
     outside = not refused("undo")
+    # Pile d'annulation pleine (bornée, 20 pas en FreeCAD 1.1) : une
+    # esquisse neuve quittée sans garder disparaît quand même.
+    busy = run("sketch_start")["sketch"]
+    for i in range(24):
+        run("sketch_add_line", sketch=busy, x1=i, y1=0, x2=i, y2=10)
+    run("sketch_finish", sketch=busy)
+    fresh = run("sketch_start")["sketch"]
+    run("sketch_add_line", sketch=fresh, x1=0, y1=0, x2=10, y2=0)
+    run("sketch_cancel", sketch=fresh)
+    full = (doc.getObject(fresh) is None
+            and len(self._get_sketch(busy).Geometry) == 24)
     report["p79_annuler_esquisse"] = (floor and listed and capped and redone
                                       and dragged and snapped and whole
-                                      and unbooked and edited and outside)
+                                      and unbooked and edited and outside
+                                      and full)
 
 
 def p80_glisser_courbe_entiere(self, mark, report, etat):
@@ -1411,3 +1426,280 @@ def p80_glisser_courbe_entiere(self, mark, report, etat):
     report["p80_glisser_courbe_entiere"] = (
         slid_line and slid_circle and slid_arc and slid_spline and refused
         and kept and undone)
+
+
+def p156_esquisse_rouverte_sous_contrainte(self, mark, report, etat):
+    mark("p156: une esquisse rouverte depuis un fichier garde ses DDL")
+    # Comme dans les modeleurs courants : une esquisse libre reste bleue
+    # et « sous-contrainte » quand on la réédite après avoir rouvert le
+    # fichier — le solveur ne donne la liste des géométries libres qu'une
+    # fois l'esquisse recalculée.
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def run(op, **params):
+        out = dispatch(self, op, params)
+        if not out["ok"]:
+            raise KernelError(out["error"])
+        return out["result"]
+
+    self.new_part("Pièce esquisse rouverte")
+    name = run("sketch_start")["sketch"]
+    run("sketch_add_circle", sketch=name, cx=10, cy=5, r=4)
+    run("sketch_finish", sketch=name)
+    path = os.path.join(tempfile.gettempdir(), "freesolid-esquisse-libre.FCStd")
+    run("save_part", path=path)
+    tree = run("open_part", path=path)
+    # La pièce rouverte porte le nom de son fichier (titre, barre d'état).
+    report["p156_piece_nommee_comme_son_fichier"] = (
+        tree.get("file") == "freesolid-esquisse-libre")
+    state = run("sketch_edit", feature=name)
+    sk = self._get_sketch(name)
+    report["p156_esquisse_rouverte_sous_contrainte"] = (
+        state["definition"] == "under" and state["dof"] == 3
+        and [e["status"] for e in state["entities"]] == ["under"]
+        and "Touched" not in sk.State)
+    run("sketch_cancel", sketch=name)
+
+
+def p158_cote_entre_paralleles(self, mark, report, etat):
+    mark("p158: une cote entre deux lignes parallèles les garde parallèles")
+    # Comme dans les modeleurs courants : coter deux lignes parallèles
+    # puis changer la valeur les écarte sans faire tourner la seconde.
+    import math
+    from engine.kernel import dispatch
+
+    def run(op, **params):
+        out = dispatch(self, op, params)
+        if not out["ok"]:
+            raise KernelError(out["error"])
+        return out["result"]
+
+    def direction(state, gid):
+        e = next(e for e in state["entities"] if e["id"] == gid)
+        return math.atan2(e["p2"][1] - e["p1"][1], e["p2"][0] - e["p1"][0])
+
+    self.new_part("Pièce cote parallèles")
+    name = run("sketch_start")["sketch"]
+    run("sketch_add_line", sketch=name, x1=0, y1=0, x2=40, y2=20)
+    run("sketch_add_line", sketch=name, x1=30, y1=-10, x2=70, y2=10)
+    state = run("sketch_dim", sketch=name, geo=0, geo2=1)
+    dim = max(d["id"] for d in state["dims"])
+    state = run("sketch_set_dim", sketch=name, dim=dim, value=8)
+    sk = self._get_sketch(name)
+    line1 = sk.Geometry[1]
+    gap = sk.Geometry[0].StartPoint
+    d = line1.EndPoint - line1.StartPoint
+    off = abs((gap.x - line1.StartPoint.x) * d.y
+              - (gap.y - line1.StartPoint.y) * d.x) / d.Length
+    report["p158_cote_garde_les_lignes_paralleles"] = (
+        abs(direction(state, 0) - direction(state, 1)) < 1e-6
+        and abs(off - 8) < 1e-6)
+    run("sketch_cancel", sketch=name)
+    # Deux horizontales (relation automatique au tracé) : la parallèle
+    # serait de trop, rien ne s'ajoute.
+    name = run("sketch_start")["sketch"]
+    run("sketch_add_line", sketch=name, x1=0, y1=0, x2=40, y2=0)
+    run("sketch_add_line", sketch=name, x1=0, y1=10, x2=40, y2=10)
+    sk = self._get_sketch(name)
+    horizontals = sum(c.Type == "Horizontal" for c in sk.Constraints)
+    run("sketch_dim", sketch=name, geo=0, geo2=1)
+    sk.solve()
+    # Une extrémité cotée à une ligne : pas de parallèle non plus.
+    run("sketch_add_line", sketch=name, x1=50, y1=0, x2=70, y2=30)
+    run("sketch_dim", sketch=name, geo=2, point=1, geo2=1)
+    report["p158_pas_de_relation_de_trop"] = (
+        horizontals == 2
+        and not any(c.Type == "Parallel" for c in sk.Constraints)
+        and not list(sk.RedundantConstraints)
+        and not list(sk.ConflictingConstraints))
+    run("sketch_cancel", sketch=name)
+
+
+def p159_decaler_ligne_et_chaine_ouverte(self, mark, report, etat):
+    mark("p159: décaler une ligne seule, une chaîne ouverte, un rectangle")
+    # Comme dans les modeleurs courants : une ligne seule se décale (elle
+    # échouait : pas de plan) ; une chaîne ouverte donne une copie d'un
+    # seul côté, coin vif ; un rectangle, un rectangle.
+    from engine.kernel import dispatch
+
+    def run(op, **params):
+        out = dispatch(self, op, params)
+        if not out["ok"]:
+            raise KernelError(out["error"])
+        return out["result"]
+
+    def lines(state, before):
+        return [e for e in state["entities"][before:] if e["type"] == "line"]
+
+    self.new_part("Pièce décaler")
+    name = run("sketch_start")["sketch"]
+    state = run("sketch_add_line", sketch=name, x1=0, y1=0, x2=30, y2=40)
+    before = len(state["entities"])
+    state = run("sketch_offset", sketch=name, geos=[0], distance=5)
+    new = state["entities"][before:]
+    gap = None
+    if len(new) == 1 and new[0]["type"] == "line":
+        (x1, y1), (x2, y2) = new[0]["p1"], new[0]["p2"]
+        # Distance des deux bouts à la ligne d'origine (3, 4)/5.
+        gap = [abs(x * 4 - y * 3) / 5 for x, y in ((x1, y1), (x2, y2))]
+    report["p159_ligne_seule_decalee"] = (
+        gap is not None and all(abs(g - 5) < 1e-6 for g in gap))
+    run("sketch_cancel", sketch=name)
+
+    name = run("sketch_start")["sketch"]
+    run("sketch_add_line", sketch=name, x1=0, y1=0, x2=40, y2=0)
+    state = run("sketch_add_line", sketch=name, x1=40, y1=0, x2=40, y2=30)
+    before = len(state["entities"])
+    state = run("sketch_offset", sketch=name, geos=[0, 1], distance=5)
+    new = state["entities"][before:]
+    ends = sorted(tuple(round(c, 6) for c in p)
+                  for e in new for p in (e["p1"], e["p2"]))
+    # À droite du parcours : y = -5 de 0 à 45, x = 45 de -5 à 30 ; le
+    # coin vif (45, -5) est commun aux deux.
+    report["p159_chaine_ouverte_un_cote_coin_vif"] = (
+        len(new) == 2 and all(e["type"] == "line" for e in new)
+        and ends == [(0, -5), (45, -5), (45, -5), (45, 30)])
+    run("sketch_cancel", sketch=name)
+
+    name = run("sketch_start")["sketch"]
+    state = run("sketch_add_rectangle", sketch=name, x1=0, y1=0, x2=40, y2=30)
+    before = len(state["entities"])
+    state = run("sketch_offset", sketch=name,
+                geos=[e["id"] for e in state["entities"]], distance=5)
+    new = state["entities"][before:]
+    xs = sorted({round(c, 6) for e in new for c in (e["p1"][0], e["p2"][0])})
+    ys = sorted({round(c, 6) for e in new for c in (e["p1"][1], e["p2"][1])})
+    report["p159_rectangle_coins_vifs"] = (
+        len(new) == 4 and all(e["type"] == "line" for e in new)
+        and xs == [-5, 45] and ys == [-5, 35])
+    run("sketch_cancel", sketch=name)
+
+
+def p160_decalage_parametrique(self, mark, report, etat):
+    mark("p160: le décalage reste lié à ses originaux par une seule cote")
+    # Comme dans les modeleurs courants : décaler pose une cote, la
+    # distance ; la changer déplace toute la copie, et la copie suit les
+    # originaux quand ils bougent.
+    import Sketcher
+    from engine.kernel import dispatch
+
+    def run(op, **params):
+        out = dispatch(self, op, params)
+        if not out["ok"]:
+            raise KernelError(out["error"])
+        return out["result"]
+
+    def span(state, before):
+        new = state["entities"][before:]
+        xs = sorted({round(c, 6) for e in new
+                     for c in (e["p1"][0], e["p2"][0])})
+        ys = sorted({round(c, 6) for e in new
+                     for c in (e["p1"][1], e["p2"][1])})
+        return xs, ys
+
+    self.new_part("Pièce décalage paramétrique")
+    name = run("sketch_start")["sketch"]
+    state = run("sketch_add_rectangle", sketch=name, x1=0, y1=0, x2=40, y2=30)
+    before = len(state["entities"])
+    dims_before = {d["id"] for d in state["dims"]}
+    state = run("sketch_offset", sketch=name,
+                geos=[e["id"] for e in state["entities"]], distance=5)
+    shown = [d for d in state["dims"] if d["id"] not in dims_before]
+    report["p160_une_seule_cote_de_decalage"] = (
+        len(shown) == 1 and abs(shown[0]["value"] - 5) < 1e-9
+        and shown[0]["name"] == "")
+    dim = shown[0]["id"] if shown else None
+    state = run("sketch_set_dim", sketch=name, dim=dim, value=8)
+    report["p160_la_cote_deplace_toute_la_copie"] = (
+        span(state, before) == ([-8, 48], [-8, 38]))
+    sk = self._require_doc().getObject(name)
+    # L'original s'allonge (60 de large) : la copie suit.
+    sk.addConstraint(Sketcher.Constraint("DistanceX", 0, 1, 0, 2, 60.0))
+    self._require_doc().recompute()
+    state = run("sketch_state", sketch=name)
+    # Le solveur l'allonge d'un côté ou de l'autre : la copie l'entoure
+    # toujours à 8.
+    # Comparaison à 1e-4 près : le solveur laisse un bruit de l'ordre de
+    # 1e-6, qui faisait échouer une égalité d'arrondis (CI Linux).
+    def bounds(entities):
+        xs = [c for e in entities for c in (e["p1"][0], e["p2"][0])]
+        ys = [c for e in entities for c in (e["p1"][1], e["p2"][1])]
+        return xs, ys
+
+    (oxs, oys) = bounds(state["entities"][:before])
+    (cxs, cys) = bounds(state["entities"][before:])
+
+    def surrounds(orig, copy):
+        low, high = min(orig) - 8, max(orig) + 8
+        return all(min(abs(c - low), abs(c - high)) < 1e-4 for c in copy)             and abs(min(copy) - low) < 1e-4 and abs(max(copy) - high) < 1e-4
+
+    report["p160_la_copie_suit_l_original"] = (
+        abs(max(oxs) - min(oxs) - 60) < 1e-4
+        and surrounds(oxs, cxs) and surrounds(oys, cys))
+    relations = run("sketch_constraints", sketch=name)["constraints"]
+    report["p160_suiveuses_hors_du_panneau"] = sum(
+        1 for c in relations if c["type"] == "Distance") == 1
+    # Supprimer la cote : la copie redevient libre, rien d'orphelin.
+    count = len(sk.Constraints)
+    run("sketch_delete_constraint", sketch=name, constraint=dim)
+    report["p160_supprimer_la_cote_libere_la_copie"] = (
+        len(sk.Constraints) == count - 4
+        and not any((c.Name or "").startswith("_decalage")
+                    for c in sk.Constraints))
+    run("sketch_cancel", sketch=name)
+
+    # Une chaîne ouverte : bouts libres compris.
+    name = run("sketch_start")["sketch"]
+    run("sketch_add_line", sketch=name, x1=0, y1=0, x2=40, y2=0)
+    state = run("sketch_add_line", sketch=name, x1=40, y1=0, x2=40, y2=30)
+    before = len(state["entities"])
+    dims_before = {d["id"] for d in state["dims"]}
+    state = run("sketch_offset", sketch=name, geos=[0, 1], distance=5)
+    shown = [d for d in state["dims"] if d["id"] not in dims_before]
+    ok = len(shown) == 1
+    if ok:
+        state = run("sketch_set_dim", sketch=name, dim=shown[0]["id"],
+                    value=8)
+        # Les bouts libres glissent sur leur ligne : à 1e-4 près.
+        ends = sorted(tuple(round(c, 4) + 0.0 for c in p)
+                      for e in state["entities"][before:]
+                      for p in (e["p1"], e["p2"]))
+        ok = ends == [(0, -8), (48, -8), (48, -8), (48, 30)]
+    report["p160_chaine_ouverte_pilotee"] = ok
+    run("sketch_cancel", sketch=name)
+
+    # Un cercle : concentrique, le rayon suit la cote.
+    name = run("sketch_start")["sketch"]
+    state = run("sketch_add_circle", sketch=name, cx=0, cy=0, r=10)
+    dims_before = {d["id"] for d in state["dims"]}
+    state = run("sketch_offset", sketch=name, geos=[0], distance=5)
+    shown = [d for d in state["dims"] if d["id"] not in dims_before]
+    ok = len(shown) == 1
+    if ok:
+        state = run("sketch_set_dim", sketch=name, dim=shown[0]["id"],
+                    value=3)
+        ok = abs(state["entities"][-1]["r"] - 13) < 1e-6
+    report["p160_cercle_concentrique_pilote"] = ok
+    run("sketch_cancel", sketch=name)
+
+
+def p169_rainure_accrochee(self, mark, report, etat):
+    mark("p169: une rainure garde ses accrochages")
+    origin = {"geo": -1, "point": 1}
+    # Par le centre, milieu sur l'origine, à l'horizontale : longueur et
+    # largeur restent à coter.
+    name = self.sketch_start()["sketch"]
+    state = self.sketch_add_slot(name, -25, 0, 25, 0, 16, center=True,
+                                 snaps={"center": origin})
+    axis = [e for e in state["entities"] if e["construction"]]
+    centre = state["dof"] == 2 and len(axis) == 1
+    self.sketch_cancel(name)
+    # Par deux centres, le premier sur l'origine.
+    name = self.sketch_start()["sketch"]
+    state = self.sketch_add_slot(name, 0, 0, 40, 0, 10,
+                                 snaps={"start": origin})
+    deux = state["dof"] == 2
+    self.sketch_cancel(name)
+    report["p169_rainure_accrochee"] = centre and deux

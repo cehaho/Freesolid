@@ -4,15 +4,19 @@
 //
 // The server owns truth (geometry, solver); this module owns gesture.
 
+import { setLinePoints } from "./sketch/apercu.js";
 import * as THREE from "three";
+import { Line2 } from "three/addons/lines/Line2.js";
+import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { t } from "./i18n.js";
 import { iconSrc } from "./icons.js";
 import { createLocalSolver } from "./solver.js";
-import { CLICK_TOOLS, OPEN_TOOLS, curvatureComb,
+import { CLICK_TOOLS, OPEN_TOOLS, chainArcStart, curvatureComb,
   endpointDirection, gridStep, hiddenByLayers,
   polygonVertexFromApothem } from "./sketchtools.js";
 import {
-  arcAngles, chainClickAction, clickSelection, distanceToEntity,
+  arcAngles, chainClickAction, clickSelection, cornerAt, distanceToEntity,
   relationGlyphs, samePick,
   sketchPreviewPoints,
 } from "./geom2d.js";
@@ -27,17 +31,21 @@ import {
   openDimEditor, pointPairDimKind, pointPairDimPath,
 } from "./dims.js";
 import { ORIGIN_GEO, sceneTheme } from "./sketch/commun.js";
+import { sketchNeedsHalo } from "./theme.js";
 import {
   SNAP_KINDS, SNAP_PX, SNAP_TOL, activeSnaps, arcSnaps, circleSnaps,
-  engineSnaps, lineSnaps, modelEdgeOf, modelEdgeSnaps, normalizeSnapSettings,
+  engineSnaps, foreignSnapPoints, lineSnaps, modelEdgeOf, modelEdgeSnaps,
+  normalizeSnapSettings,
   onCircle, readSnapSettings, rectSnaps, sketchEndpoints, sketchSnapPoints,
-  snapSketchPoint, snapTarget, writeSnapSettings,
+  slotSnaps,
+  snapSketchPoint, snapTarget, trimPiece, writeSnapSettings,
 } from "./sketchsnap.js";
 import {
   normalizeSketchPrefs, readSketchPrefs, writeSketchPrefs,
 } from "./sketchprefs.js";
 import {
   DIM_LABEL_RATIO, DIM_TEXT_PX, createDimSprite, createGlyphSprite,
+  keepScreenSize,
 } from "./sketch/dimsprite.js";
 import { installCommandes } from "./sketch/commandes.js";
 import { installRelations } from "./sketch/relations.js";
@@ -47,7 +55,7 @@ import { installPanneauOutil } from "./sketch/panneauoutil.js";
 import { installSaisie } from "./sketch/saisie.js";
 import { installBoiteCote } from "./sketch/boitecote.js";
 
-export { DIM_TEXT_PX, createDimSprite };
+export { DIM_TEXT_PX, createDimSprite, keepScreenSize };
 
 export function createSketchMode(deps) {
   const { scene, camera, renderer, controls, call: engineCall, say, refresh,
@@ -96,6 +104,23 @@ export function createSketchMode(deps) {
       color, dashSize: 2.5, gapSize: 1.8, depthTest: false,
       transparent: true, opacity: 0.6 });
   }
+  // Liseré couleur du fond sous chaque trait quand les traits sont plus
+  // clairs que la pièce (thème sombre) : sinon un trait défini, presque
+  // blanc, se perd sur une face claire — comme le halo des étiquettes de
+  // cote. Thème clair : traits sombres, rien à ajouter.
+  const haloMaterial = sketchNeedsHalo(sceneTheme)
+    ? new LineMaterial({ color: sceneTheme.bg, linewidth: 4,
+                         depthTest: false, transparent: true,
+                         opacity: 0.85 })
+    : null;
+  function addHalo(curve) {
+    if (!haloMaterial) return;
+    const geometry = new LineGeometry();
+    geometry.setPositions(curve.geometry.attributes.position.array);
+    const halo = new Line2(geometry, haloMaterial);
+    halo.renderOrder = 19;
+    group.add(halo);
+  }
   const previewMaterial = new THREE.LineBasicMaterial(
     { color: sceneTheme.accent, ...ON_TOP });
   // Références liées à la pièce : couleur des courbes 3D, elles suivent
@@ -139,6 +164,9 @@ export function createSketchMode(deps) {
     { color: sceneTheme.ghost, ...ON_TOP });
   const hoverPointMaterial = new THREE.PointsMaterial({
     color: sceneTheme.ghost, size: 11, sizeAttenuation: false, ...ON_TOP });
+  // Sous le curseur d'Ajuster : le tronçon que le clic supprimera.
+  const trimMaterial = new THREE.LineBasicMaterial(
+    { color: sceneTheme.danger, linewidth: 2, ...ON_TOP });
   group.renderOrder = 20;
 
   const mode = {
@@ -160,6 +188,7 @@ export function createSketchMode(deps) {
     pendingFillet: null,  // { geo, x, y } — première ligne cliquée
     pendingDim: null,     // { geo, point? } — première entité cotée
     pendingDimPair: null, // deux points choisis, la cote attend sa place
+    pendingDimPlace: null, // { params, a?, b? } — deux entités, idem
     dimDrag: null,        // cote saisie par son étiquette, en déplacement
     filletRadius: 3,      // rayon du congé d'esquisse (panneau de l'outil)
     polygonSides: 6,      // côtés du polygone (panneau de l'outil)
@@ -289,15 +318,20 @@ export function createSketchMode(deps) {
   let modelCache = { edges: null, state: null, snaps: NO_MODEL };
   function modelSnaps() {
     const edges = modelEdges();
-    if (!edges || !mode.state) return NO_MODEL;
+    if (!mode.state) return NO_MODEL;
     if (modelCache.edges !== edges || modelCache.state !== mode.state) {
       const inSketch = (x, y, z) => {
         const v = new THREE.Vector3(x, y, z).applyMatrix4(mode.inverse);
         return [v.x, v.y, v.z];
       };
-      modelCache = { edges, state: mode.state, snaps: modelEdgeSnaps(
-        edges, inSketch,
-        { externals: mode.state.entities.filter((e) => e.external) }) };
+      const externals = mode.state.entities.filter((e) => e.external);
+      const model = edges ? modelEdgeSnaps(edges, inSketch, { externals })
+        : NO_MODEL;
+      // Et les sommets des autres esquisses dans le plan.
+      const foreign = foreignSnapPoints(mode.state.foreign_points,
+                                        { externals });
+      modelCache = { edges, state: mode.state, snaps: {
+        entities: model.entities, points: [...model.points, ...foreign] } };
     }
     return modelCache.snaps;
   }
@@ -661,6 +695,31 @@ export function createSketchMode(deps) {
     group.add(hoverObject);
   }
 
+  let trimObject = null;
+
+  /** Ajuster : le tronçon que le clic supprimera, en évidence sous le
+   *  curseur, comme dans les modeleurs courants. */
+  function drawTrim() {
+    if (trimObject) {
+      group.remove(trimObject);
+      trimObject.geometry.dispose();
+      trimObject = null;
+    }
+    const at = mode.tool === "trim" && mode.state && mode.lastMouse
+      ? toLocal(mode.lastMouse) : null;
+    const geo = at ? nearestEntity(mode.lastMouse) : null;
+    const entity = geo !== null
+      && mode.state.entities.find((e) => e.id === geo);
+    if (!entity) return;
+    const pts = trimPiece(entity, mode.state.entities, at)
+      ?? entityPolyline(entity);
+    if (pts.length < 2) return;
+    trimObject = new THREE.Line(new THREE.BufferGeometry().setFromPoints(
+      pts.map((q) => new THREE.Vector3(q[0], q[1], 0))), trimMaterial);
+    trimObject.renderOrder = 23;
+    group.add(trimObject);
+  }
+
   /** Le survol de l'outil Sélectionner change : redessiné s'il le faut. */
   function setHover(pick) {
     const same = pick && mode.hover ? samePick(pick, mode.hover)
@@ -681,6 +740,7 @@ export function createSketchMode(deps) {
     group.matrixAutoUpdate = false;
     if (imageMesh && mode.active) group.add(imageMesh);
     if (!mode.state) return;
+    if (haloMaterial) renderer.getSize(haloMaterial.resolution);
 
     const points = [];
     const hidden = hiddenIds();
@@ -711,6 +771,7 @@ export function createSketchMode(deps) {
         if (entity.construction && !isSelected) arc.computeLineDistances();
         arc.renderOrder = 20;
         group.add(arc);
+        if (!entity.construction) addHalo(arc);
         points.push(entity.p1, entity.p2);
       } else if (entity.type === "line") {
         const geometry = new THREE.BufferGeometry().setFromPoints([
@@ -720,6 +781,7 @@ export function createSketchMode(deps) {
         if (entity.construction) line.computeLineDistances();
         line.renderOrder = 20;
         group.add(line);
+        if (!entity.construction) addHalo(line);
         points.push(entity.p1, entity.p2);
       } else if (entity.type === "circle") {
         const segments = [];
@@ -734,6 +796,7 @@ export function createSketchMode(deps) {
         if (entity.construction) circle.computeLineDistances();
         circle.renderOrder = 20;
         group.add(circle);
+        if (!entity.construction) addHalo(circle);
         points.push(entity.c);
       } else if (entity.type === "point") {
         points.push(entity.p1);
@@ -746,6 +809,7 @@ export function createSketchMode(deps) {
         if (entity.construction && !isSelected) line.computeLineDistances();
         line.renderOrder = 20;
         group.add(line);
+        if (!entity.construction) addHalo(line);
       }
     }
     // Origine de l'esquisse : deux flèches courtes, à taille d'écran.
@@ -814,15 +878,9 @@ export function createSketchMode(deps) {
     // Calques masqués : ni symboles, ni cotes de leurs entités. Les
     // boutons de la barre masquent tous les symboles, ou toutes les cotes.
     const shown = mode.state.entities.filter((e) => !hidden.has(e.id));
-    const glyphs = !mode.prefs.showRelations ? []
-      : relationGlyphs(mode.state.constraints, shown, span * 0.025);
-    for (const glyph of glyphs) {
-      const sprite = createGlyphSprite(glyph.text);
-      sprite.position.set(glyph.x, glyph.y, 0.01);
-      sprite.scale.set(span * 0.028, span * 0.028, 1);
-      sprite.renderOrder = 22;
-      group.add(sprite);
-    }
+    // Ce que les symboles de relation ne doivent pas couvrir : les traits
+    // et les étiquettes des cotes (posés d'abord).
+    const dimObstacles = { segments: [], boxes: [] };
 
     // L'unité de tracé suit le zoom : la cote garde sa taille à l'écran.
     const dimSize = dimDrawSize();
@@ -835,6 +893,7 @@ export function createSketchMode(deps) {
       const shape = dimGeometry(dim, constraint, mode.state.entities, dimSize);
       if (!shape) continue;
       const segments = shape.segments;
+      dimObstacles.segments.push(...segments);
       if (shape.arrows.length) {
         // Pointes pleines et fines, à taille d'écran (9 × 3 px).
         const tips = new Float32Array(shape.arrows.flatMap((a) => {
@@ -876,11 +935,29 @@ export function createSketchMode(deps) {
       sprite.userData.dim = dim;
       sprite.renderOrder = 22;
       group.add(sprite);
+      dimObstacles.boxes.push({ x: sprite.position.x, y: sprite.position.y,
+                                hw: labelWidth / 2, hh: labelHeight / 2 });
+    }
+
+    // Symboles de relation : à côté de leur entité, sans couvrir un
+    // trait, une cote ou un autre symbole.
+    const glyphSize = span * 0.028;
+    const glyphs = !mode.prefs.showRelations ? []
+      : relationGlyphs(mode.state.constraints, shown, span * 0.025,
+                       { size: glyphSize, obstacles: dimObstacles });
+    for (const glyph of glyphs) {
+      const sprite = createGlyphSprite(glyph.text);
+      sprite.position.set(glyph.x, glyph.y, 0.01);
+      sprite.scale.set(glyphSize, glyphSize, 1);
+      sprite.renderOrder = 22;
+      group.add(sprite);
     }
 
     splineEdit.draw(group);
     hoverObject = null; // group.clear() l'a retiré
     drawHover();
+    trimObject = null;
+    drawTrim();
 
     const dof = mode.state.dof;
     const definition = mode.state.definition
@@ -911,6 +988,7 @@ export function createSketchMode(deps) {
       (s) => ids.has(s.geo) || s.geo === ORIGIN_GEO);
     mode.pendingDim = null;
     mode.pendingDimPair = null;
+    mode.pendingDimPlace = null;
     mode.pendingFillet = null;
     mode.matrix.set(...state.placement);
     mode.inverse.copy(mode.matrix).invert();
@@ -1062,8 +1140,42 @@ export function createSketchMode(deps) {
     }
     say(t(spec.prompts[0]));
     const snaps = spec.snaps?.(pts);
+    const backToLine = mode.arcFromLine;
     await safe(call(out.op,
       { sketch: name, ...out.params, ...(snaps ? { snaps } : {}) }));
+    if (backToLine) {
+      // Arc pris dans une polyligne (touche A) : la ligne reprend au bout
+      // de l'arc, comme dans les modeleurs courants.
+      const end = pts[pts.length - 1];
+      setTool("line");
+      mode.chain = { x: end.x, y: end.y };
+      say(t("Ligne : cliquez le point suivant — A pour un arc tangent"));
+    }
+  }
+
+  /** Touche A dans une polyligne : l'arc tangent part de son bout ; de
+   *  nouveau A, la ligne revient au même point. Rend vrai si la touche a
+   *  servi. */
+  function toggleChainArc() {
+    if (mode.tool === "line" && mode.chain) {
+      // Dans une polyligne, A ne quitte jamais la ligne : sans bout posé
+      // (le moteur répond encore), la touche attend.
+      const start = chainArcStart(mode.state?.entities, mode.chain);
+      if (!start) return true;
+      setTool("tarc");
+      mode.pendingClicks = [start];
+      mode.arcFromLine = true;
+      say(t("Arc tangent : cliquez le point d'arrivée — A pour revenir à la ligne"));
+      return true;
+    }
+    if (mode.tool === "tarc" && mode.arcFromLine && mode.pendingClicks?.length) {
+      const start = mode.pendingClicks[0];
+      setTool("line");
+      mode.chain = { x: start.x, y: start.y };
+      say(t("Ligne : cliquez le point suivant — A pour un arc tangent"));
+      return true;
+    }
+    return false;
   }
 
   async function onClick(event) {
@@ -1189,10 +1301,10 @@ export function createSketchMode(deps) {
       }
     } else if (mode.tool === "slot") {
       if (!mode.pendingSlot) {
-        mode.pendingSlot = { a: { x: snapped.x, y: snapped.y } };
+        mode.pendingSlot = { a: clickOf(snapped) };
         say("Rainure : cliquez le centre du second bout");
       } else if (!mode.pendingSlot.b) {
-        mode.pendingSlot.b = { x: snapped.x, y: snapped.y };
+        mode.pendingSlot.b = clickOf(snapped);
         say("Rainure : cliquez pour donner la largeur");
       } else {
         const { a, b } = mode.pendingSlot;
@@ -1204,7 +1316,8 @@ export function createSketchMode(deps) {
             - (b.y - a.y) * (a.x - snapped.x)) / len);
         if (width <= 0) { say("Rainure : largeur nulle", true); return; }
         safe(call("sketch_add_slot", { sketch: name,
-          x1: a.x, y1: a.y, x2: b.x, y2: b.y, width }));
+          x1: a.x, y1: a.y, x2: b.x, y2: b.y, width,
+          snaps: slotSnaps({ start: a, end: b }) }));
       }
     } else if (mode.tool === "polygon") {
       if (!mode.pendingPoly) return; // le nombre de côtés a été annulé
@@ -1221,6 +1334,16 @@ export function createSketchMode(deps) {
           cx: c.x, cy: c.y, x: vertex.x, y: vertex.y, sides }));
       }
     } else if (mode.tool === "skfillet") {
+      const corner = !mode.pendingFillet && clickedCorner(snapped);
+      if (corner) {
+        const radius = mode.filletRadius;
+        if (!(radius > 0)) {
+          say(t("Congé d'esquisse : rayon invalide"), true);
+          return;
+        }
+        await safe(call("sketch_fillet", { sketch: name, ...corner, radius }));
+        return;
+      }
       const target = nearestEntity(event);
       if (target === null) return;
       if (!mode.pendingFillet) {
@@ -1235,12 +1358,23 @@ export function createSketchMode(deps) {
           say(t("Congé d'esquisse : rayon invalide"), true);
           return;
         }
-        say(t("Congé d'esquisse : cliquez deux lignes près du coin"));
+        say(t("Congé d'esquisse : cliquez le sommet du coin, ou ses deux lignes"));
         await safe(call("sketch_fillet", { sketch: name,
           geo1: first.geo, geo2: target,
           x1: first.x, y1: first.y, x2: local.x, y2: local.y, radius }));
       }
     } else if (mode.tool === "skchamfer") {
+      const corner = !mode.pendingFillet && clickedCorner(snapped);
+      if (corner) {
+        const { distance, distance2 } = mode.chamfer;
+        if (!(distance > 0)) {
+          say(t("Chanfrein d'esquisse : distance invalide"), true);
+          return;
+        }
+        await safe(call("sketch_chamfer", { sketch: name, ...corner, distance,
+          ...(distance2 > 0 ? { distance2 } : {}) }));
+        return;
+      }
       const target = nearestEntity(event);
       if (target === null) return;
       if (!mode.pendingFillet) {
@@ -1254,7 +1388,7 @@ export function createSketchMode(deps) {
           say(t("Chanfrein d'esquisse : distance invalide"), true);
           return;
         }
-        say(t("Chanfrein d'esquisse : cliquez deux lignes près du coin"));
+        say(t("Chanfrein d'esquisse : cliquez le sommet du coin, ou ses deux lignes"));
         await safe(call("sketch_chamfer", { sketch: name,
           geo1: first.geo, geo2: target, x1: first.x, y1: first.y,
           x2: local.x, y2: local.y, distance,
@@ -1313,8 +1447,8 @@ export function createSketchMode(deps) {
       if (target !== null) {
         const measure = { dimarc: "arc_length", dimaxis: "axis_angle",
                           dimdia: "diameter" }[mode.tool];
-        safe(call("sketch_dim", { sketch: name, geo: target, measure,
-          at: [snapped.x, snapped.y] }));
+        // Comme la cotation : la cote posée demande aussitôt sa valeur.
+        await addDim({ sketch: name, geo: target, measure }, event);
       }
     } else if (mode.tool === "ordx" || mode.tool === "ordy") {
       // Cote ordonnée : le point de base, puis chaque point coté depuis
@@ -1387,6 +1521,14 @@ export function createSketchMode(deps) {
           { sketch: name, geo: target }));
       }
     } else if (mode.tool === "dim") {
+      if (mode.pendingDimPlace) {
+        // 3e clic : la cote entre deux entités se pose là.
+        const { params } = mode.pendingDimPlace;
+        mode.pendingDimPlace = null;
+        if (previewLine) previewLine.visible = false;
+        await addDim(params, event);
+        return;
+      }
       if (mode.pendingDimPair) {
         // 3e clic : l'endroit choisi décide horizontale, verticale ou alignée.
         const { first, second, a, b } = mode.pendingDimPair;
@@ -1455,6 +1597,11 @@ export function createSketchMode(deps) {
           params = { sketch: name, geo: first.geo, geo2: target.geo };
           if (first.point != null) params.point = first.point;
           if (target.point != null) params.point2 = target.point;
+          // Point et ligne, deux lignes, cercle et ligne : comme dans les
+          // modeleurs courants, un 3e clic pose la cote là où on veut.
+          mode.pendingDimPlace = { params, ...placeEnds(pair) };
+          say(t("Cotation : cliquez où poser la cote"));
+          return;
         }
         await addDim(params, event);
       }
@@ -1493,6 +1640,51 @@ export function createSketchMode(deps) {
   }
 
   /** Coordonnées locales d'un point choisi (extrémité, centre, origine). */
+  /** Les deux bouts de la cote à venir entre deux entités (un point et
+   *  son pied sur la ligne ; deux lignes parallèles : le début de la
+   *  1re et son pied sur la 2e), pour l'aperçu de la pose. Rien pour un
+   *  angle. */
+  function placeEnds(pair) {
+    const lineOf = (pick) => {
+      const e = pick.point == null
+        && mode.state?.entities.find((x) => x.id === pick.geo);
+      return e?.type === "line" ? e : null;
+    };
+    const foot = (p, line) => {
+      const ax = line.p1[0], ay = line.p1[1];
+      const vx = line.p2[0] - ax, vy = line.p2[1] - ay;
+      const len2 = vx * vx + vy * vy;
+      if (len2 < 1e-18) return null;
+      const u = ((p.x - ax) * vx + (p.y - ay) * vy) / len2;
+      return { x: ax + u * vx, y: ay + u * vy };
+    };
+    const [l1, l2] = pair.map(lineOf);
+    const [q1, q2] = pair.map(pickPoint);
+    let a = null, line = null;
+    if (q1 && l2) [a, line] = [q1, l2];
+    else if (q2 && l1) [a, line] = [q2, l1];
+    else if (l1 && l2) {
+      const d1 = [l1.p2[0] - l1.p1[0], l1.p2[1] - l1.p1[1]];
+      const d2 = [l2.p2[0] - l2.p1[0], l2.p2[1] - l2.p1[1]];
+      const cross = d1[0] * d2[1] - d1[1] * d2[0];
+      if (Math.abs(cross) <= 1e-7 * Math.hypot(...d1) * Math.hypot(...d2)) {
+        [a, line] = [{ x: l1.p1[0], y: l1.p1[1] }, l2];
+      }
+    }
+    const b = a && foot(a, line);
+    return a && b ? { a, b } : {};
+  }
+
+  /** Le coin cliqué (un sommet où deux lignes se joignent), en
+   *  paramètres de sketch_fillet / sketch_chamfer, sinon null. */
+  function clickedCorner(snapped) {
+    const at = snapped.onPoint && pickPoint(snapped.onPoint);
+    const corner = at && cornerAt(mode.state.entities, at);
+    return corner && { geo1: corner.geo1, geo2: corner.geo2,
+                       x1: corner.p1.x, y1: corner.p1.y,
+                       x2: corner.p2.x, y2: corner.p2.y };
+  }
+
   function pickPoint(pick) {
     if (pick.geo === ORIGIN_GEO) return { x: 0, y: 0 };
     const entity = mode.state?.entities.find((e) => e.id === pick.geo);
@@ -1779,6 +1971,7 @@ export function createSketchMode(deps) {
       if (inferLines || snapPoint || !readoutEl?.hidden) clearInference();
       emitPointer(toLocal(event));
     }
+    if (mode.tool === "trim" || trimObject) drawTrim();
     if (mode.box) {
       const here = { x: event.clientX, y: event.clientY };
       if (isDrag(mode.box, here)) boxOverlay?.show(mode.box, here);
@@ -1868,7 +2061,7 @@ export function createSketchMode(deps) {
       }
       const [a, b] = lineEnds(mode.pendingDim);
       const path = pointPairDimPath(a, b, pointPairDimKind(a, b, local), local);
-      previewLine.geometry.setFromPoints(
+      setLinePoints(previewLine,
         path.map((p) => new THREE.Vector3(p.x, p.y, 0)));
       previewLine.visible = true;
     } else if ((CLICK_TOOLS[mode.tool] || OPEN_TOOLS[mode.tool])
@@ -1881,22 +2074,30 @@ export function createSketchMode(deps) {
         previewLine.visible = false;
         return;
       }
-      previewLine.geometry.setFromPoints(
+      setLinePoints(previewLine,
         pts.map((q) => new THREE.Vector3(q.x, q.y, 0)));
+      previewLine.visible = true;
+    } else if (mode.tool === "dim" && mode.pendingDimPlace?.a && previewLine) {
+      const local = toLocal(event);
+      if (!local) return;
+      const { a, b } = mode.pendingDimPlace;
+      const path = pointPairDimPath(a, b, "Distance", local);
+      setLinePoints(previewLine,
+        path.map((p) => new THREE.Vector3(p.x, p.y, 0)));
       previewLine.visible = true;
     } else if (mode.tool === "dim" && mode.pendingDimPair && previewLine) {
       const local = toLocal(event);
       if (!local) return;
       const { a, b } = mode.pendingDimPair;
       const path = pointPairDimPath(a, b, pointPairDimKind(a, b, local), local);
-      previewLine.geometry.setFromPoints(
+      setLinePoints(previewLine,
         path.map((p) => new THREE.Vector3(p.x, p.y, 0)));
       previewLine.visible = true;
     } else if (mode.tool === "line" && mode.chain && previewLine) {
       const local = toLocal(event);
       if (!local) return;
       const snapped = snap(local, event);
-      previewLine.geometry.setFromPoints([
+      setLinePoints(previewLine, [
         new THREE.Vector3(mode.chain.x, mode.chain.y, 0),
         new THREE.Vector3(snapped.x, snapped.y, 0)]);
       previewLine.visible = true;
@@ -1904,7 +2105,7 @@ export function createSketchMode(deps) {
       const local = toLocal(event);
       if (!local) return;
       const a = mode.pendingRect, b = snap(local, event);
-      previewLine.geometry.setFromPoints([
+      setLinePoints(previewLine, [
         new THREE.Vector3(a.x, a.y, 0), new THREE.Vector3(b.x, a.y, 0),
         new THREE.Vector3(b.x, b.y, 0), new THREE.Vector3(a.x, b.y, 0),
         new THREE.Vector3(a.x, a.y, 0)]);
@@ -1914,7 +2115,7 @@ export function createSketchMode(deps) {
       if (!local) return;
       const c = mode.pendingRectC, k = snap(local, event);
       const a = { x: 2 * c.x - k.x, y: 2 * c.y - k.y };
-      previewLine.geometry.setFromPoints([
+      setLinePoints(previewLine, [
         new THREE.Vector3(a.x, a.y, 0), new THREE.Vector3(k.x, a.y, 0),
         new THREE.Vector3(k.x, k.y, 0), new THREE.Vector3(a.x, k.y, 0),
         new THREE.Vector3(a.x, a.y, 0)]);
@@ -1924,7 +2125,7 @@ export function createSketchMode(deps) {
       const local = toLocal(event);
       if (!local) return;
       const snapped = snap(local, event);
-      previewLine.geometry.setFromPoints([
+      setLinePoints(previewLine, [
         ...mode.pendingSpline.map((p) => new THREE.Vector3(p.x, p.y, 0)),
         new THREE.Vector3(snapped.x, snapped.y, 0)]);
       previewLine.visible = true;
@@ -1945,7 +2146,7 @@ export function createSketchMode(deps) {
         previewLine.visible = false;
         return;
       }
-      previewLine.geometry.setFromPoints(
+      setLinePoints(previewLine,
         pts.map((p) => new THREE.Vector3(p.x, p.y, 0)));
       previewLine.visible = true;
     }
@@ -2084,7 +2285,7 @@ export function createSketchMode(deps) {
 
   /** Écart, en décalage, entre le curseur qui saisit l'étiquette et la
    *  ligne de cote actuelle — gardé pendant le glisser. null : cote qui
-   *  ne se déplace pas (diamètre, rayon, angle). */
+   *  ne se déplace pas. */
   function grabDelta(dim, event) {
     const under = dragOffset(dim, event);
     if (under == null) return null;
@@ -2092,7 +2293,10 @@ export function createSketchMode(deps) {
       .find((c) => c.id === dim.id);
     const shape = dimGeometry(dim, constraint, mode.state.entities,
       dimDrawSize());
-    const line = shape?.segments?.[2];
+    // Rayon, diamètre : l'étiquette tourne autour du centre.
+    const radial = dim.type === "Radius" || dim.type === "Diameter";
+    const line = radial && shape?.label
+      ? [shape.label.x, shape.label.y] : shape?.segments?.[2];
     if (!line) return null;
     const current = dimOffsetAt(dim, constraint, mode.state.entities,
       { x: line[0], y: line[1] });
@@ -2172,7 +2376,9 @@ export function createSketchMode(deps) {
     } else if (key === "l") setTool("line");
     else if (key === "r") setTool("rect");
     else if (key === "c") setTool("circle");
-    else if (key === "a") setTool("arc3");
+    else if (key === "a") {
+      if (!toggleChainArc()) setTool("arc3");
+    }
     else if (key === "e") setTool("ellipse");
     else if (key === "t") setTool("trim");
     else if (key === "g") setTool("construction");
@@ -2200,8 +2406,10 @@ export function createSketchMode(deps) {
     mode.pendingFillet = null;
     mode.pendingDim = null;
     mode.pendingDimPair = null;
+    mode.pendingDimPlace = null;
     mode.pendingSpline = null;
     mode.pendingClicks = null;
+    mode.arcFromLine = false;
     mode.ordinateBase = null;
     mode.pendingG2 = null;
     mode.pendingEllipse = null;
@@ -2301,6 +2509,9 @@ export function createSketchMode(deps) {
     ["dblclick", onDoubleClick],
   ];
 
+  /** Entre dans l'esquisse, sans outil actif (sélection), comme dans
+   *  les modeleurs courants — neuve ou rééditée. Seul un outil du ruban
+   *  cliqué hors esquisse (`pendingTool`) l'ouvre avec cet outil. */
   async function enter(statePromise) {
     try {
       const state = await statePromise;
@@ -2351,7 +2562,7 @@ export function createSketchMode(deps) {
       document.addEventListener("keyup", onModifierKey);
       // Le ruban bascule sur l'onglet Esquisse (main.js écoute).
       document.dispatchEvent(new Event("freesolid:sketch-enter"));
-      setTool(pendingTool ?? "line");
+      setTool(pendingTool ?? "select");
       pendingTool = null;
       call("sketch_picture", { sketch: state.sketch }).then(({ picture }) => {
         if (picture?.data && mode.active && mode.state?.sketch === state.sketch) {
@@ -2395,12 +2606,14 @@ export function createSketchMode(deps) {
     }
     controls.enableRotate = true;
 
+    let kept = false;
     if (keep && mode.state) {
       mode.lastFinished = mode.state.sketch;
       try {
         const tree = await call("sketch_finish",
           { sketch: mode.state.sketch });
         await refresh(Promise.resolve(tree));
+        kept = true;
         if (tree.open_profile) {
           say("Esquisse terminée — profil non fermé : il servira de "
               + "trajectoire ou de surface, pas de profil d'extrusion.");
@@ -2420,6 +2633,10 @@ export function createSketchMode(deps) {
       await refresh(call("get_tree"));
     }
     mode.state = null;
+    // Esquisse terminée (gardée ou non) : une fonction lancée sans
+    // esquisse libre attend ce signal pour s'ouvrir.
+    document.dispatchEvent(new CustomEvent("freesolid:sketch-done",
+      { detail: { kept } }));
   }
 
   // Preview line must survive redraws: patch redraw to re-add it.

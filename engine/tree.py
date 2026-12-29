@@ -4,6 +4,8 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+import os
+
 #: Esquisse sortie de sa fonction par la barre de retour (propriété du corps).
 _BAR_SKETCH_PROP = "FreeSolidBarSketch"
 #: Corps nommé à la main : le dossier garde son nom (propriété du corps).
@@ -147,6 +149,22 @@ class TreeMixin:
             if linked is not None:
                 # Esquisse partagée : elle voyage avec sa première fonction.
                 consumed.setdefault(linked.Name, obj.Name)
+            rib = (self._rib_state(obj)
+                   or self._sketch_pattern_state(obj))
+            if rib is not None:
+                # La nervure, la répétition pilotée par esquisse : leur
+                # esquisse se range sous elles.
+                consumed.setdefault(rib["sketch"], obj.Name)
+            swept = self._swept_spec(obj)
+            if swept is not None:
+                # Lissage, balayage : toutes leurs esquisses (sections,
+                # trajectoire) se rangent sous eux, comme dans les
+                # modeleurs courants — pas seulement le premier profil.
+                links = swept.get("profiles") or [swept.get("profile"),
+                                                  swept.get("spine")]
+                for link in links:
+                    if link and not link.get("curve"):
+                        consumed.setdefault(link["name"], obj.Name)
         for obj in self._doc.Objects:
             if not self._is_surface_obj(obj):
                 continue
@@ -447,6 +465,10 @@ class TreeMixin:
             for named in (linked, source):
                 if named is not None:
                     used.add(named.Name)
+            rib = (self._rib_state(obj)
+                   or self._sketch_pattern_state(obj))
+            if rib is not None:
+                used.add(rib["sketch"])
         return [o for o in body.Group
                 if o.TypeId == "Sketcher::SketchObject"
                 and o.Name not in used
@@ -1286,6 +1308,8 @@ class TreeMixin:
                 item["placement"] = [
                     float(v) for v in obj.Placement.Matrix.A]
                 item["rolled_back"] = self._is_rolled_back(obj)
+                if self._is_hidden(obj):
+                    item["hidden"] = True
                 # Ce qui la porte : sa réédition le re-choisit au rang.
                 try:
                     reference = self._reference_spec(obj)
@@ -1343,9 +1367,13 @@ class TreeMixin:
                     item["shell"]["faces"] = faces
             if obj.TypeId == "PartDesign::Draft":
                 faces = self._base_face_ids(obj)
-                if faces and len(faces) == 1:
-                    item["draft"] = {"face": faces[0],
-                                     "neutral": self._draft_neutral_token(obj)}
+                if faces:
+                    item["draft"] = {
+                        "faces": faces,
+                        "face": faces[0],
+                        "neutral": self._draft_neutral_token(obj),
+                        "neutral_face": self._draft_neutral_face_id(obj),
+                        "reversed": bool(getattr(obj, "Reversed", False))}
             if obj.TypeId == "PartDesign::Hole":
                 hole = self._hole_state(obj)
                 if hole is not None:
@@ -1384,6 +1412,19 @@ class TreeMixin:
                     "vertex": vertex, "distances": distances,
                     # Son coin, sur la pièce à son rang.
                     "point": self._vertex_chamfer_point(obj)}
+            rib = self._rib_state(obj)
+            if rib is not None:
+                # Nervure : épaisseur, direction et côté se rééditent.
+                item["rib"] = rib
+            driven = self._sketch_pattern_state(obj)
+            if driven is not None:
+                # Répétition pilotée par esquisse : ses fonctions se
+                # re-choisissent ; l'esquisse se réédite à part.
+                item["sketch_pattern"] = driven
+            table = self._table_pattern_state(obj)
+            if table is not None:
+                # Répétition pilotée par table : décalages et fonctions.
+                item["table_pattern"] = table
             deleted = getattr(obj, "FreeSolidDeletefaces", "")
             if deleted:
                 item["delete_face"] = {"faces": [
@@ -1503,7 +1544,12 @@ class TreeMixin:
                 entry["hidden"] = True
             if entry["name"] in removed:
                 entry["removed"] = True  # hors du dossier, pas de l'histoire
-        tree = {"body": body.Label, "tip": tip, "bodies": bodies,
+        # Le nom de la pièce, comme dans les modeleurs courants : celui de
+        # son fichier une fois enregistrée ou ouverte (titre, barre d'état).
+        path = str(getattr(self._doc, "FileName", "") or "")
+        file = (os.path.splitext(os.path.basename(path))[0]
+                if path.lower().endswith(".fcstd") else None)
+        tree = {"body": body.Label, "file": file, "tip": tip, "bodies": bodies,
                 "planes": planes, "features": items,
                 "other_features": other_items,
                 "surfaces": surfaces,

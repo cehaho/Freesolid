@@ -57,6 +57,8 @@ from engine.sketchshare import SketchShareMixin
 from engine.sketchlayers import SketchLayersMixin
 from engine.docprops import DocPropsMixin
 from engine.vertexchamfer import VertexChamferMixin
+from engine.rib import RibMixin
+from engine.sketchpattern import SketchPatternMixin
 from engine.selectchain import SelectChainMixin
 from engine.materials import MaterialsMixin
 from engine.refgeom import REFERENCE_TYPES, RefGeomMixin
@@ -323,7 +325,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -485,7 +487,8 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
         # corps, outils des corps concernés : ils suivent les fonctions
         # d'avant, une passe par niveau d'imbrication.
         for _ in range(8):
-            changed = self._refresh_frozen_shapes()
+            changed = self._refresh_edge_axes()
+            changed = self._refresh_frozen_shapes() or changed
             changed = self._refresh_removals() or changed
             changed = self._refresh_repetitions() or changed
             if not changed:
@@ -897,6 +900,9 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
             "freecadcmd": sys.executable or "",
             "freesolid": freesolid_version(),
             "platform": sys.platform,
+            # L'esquisse ouverte, s'il y en a une : la page rechargée y
+            # retourne au lieu de la laisser ouverte sans le montrer.
+            "sketch": (self._sketch_session or {}).get("sketch", ""),
         }
 
     def list_plugins(self):

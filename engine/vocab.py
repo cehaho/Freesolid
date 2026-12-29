@@ -147,6 +147,8 @@ TYPE_KEYS: dict[str, str] = {
     "PartDesign::LinearPattern": "linear_pattern",
     "PartDesign::PolarPattern": "polar_pattern",
     "PartDesign::Boolean": "boolean",
+    # Nervure : une fonction additive dont le moteur pose la forme.
+    "PartDesign::FeatureAdditivePython": "rib",
     "PartDesign::Plane": "datum_plane",
     "PartDesign::Line": "datum_axis",
     "PartDesign::Point": "datum_point",
@@ -223,7 +225,7 @@ _EXTRUDE_PARAM_KEYS = {
 }
 _REVOLVED_PARAM_KEYS = {
     "Angle": "angle", "Reversed": "reversed", "Midplane": "midplane",
-    "axis": "axis",
+    "axis": "axis", "Angle2": "angle2",
     "Thickness": "thinT", "Thickness2": "thinT2", "CapThickness": "thinCapT",
 }
 _HELIX_PARAM_KEYS = {"Pitch": "pitch", "Height": "height", "Angle": "angle"}

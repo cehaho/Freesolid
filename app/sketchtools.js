@@ -5,7 +5,7 @@
 // ici, en fonctions pures.
 
 import { circlePoints, ellipsePoints, slotPoints } from "./geom2d.js";
-import { circleSnaps, lineSnaps, pointSnaps } from "./sketchsnap.js";
+import { circleSnaps, lineSnaps, pointSnaps, slotSnaps } from "./sketchsnap.js";
 
 const TAU = Math.PI * 2;
 
@@ -355,8 +355,10 @@ export const CLICK_TOOLS = {
       const width = slotWidth(a, b, w);
       if (!(width > 0)) return { error: "Rainure : largeur nulle" };
       return { op: "sketch_add_slot", params: {
-        x1: a.x, y1: a.y, x2: b.x, y2: b.y, width } };
+        x1: a.x, y1: a.y, x2: b.x, y2: b.y, width, center: true } };
     },
+    // Le bout opposé est le symétrique du cliqué : seul celui-ci accroche.
+    snaps: ([c, b]) => slotSnaps({ center: c, end: b }),
     preview: (pts, cur) => {
       const [c, b] = pts;
       if (!b) return [{ x: 2 * c.x - cur.x, y: 2 * c.y - cur.y }, xy(cur)];
@@ -516,6 +518,31 @@ export function endpointDirection(entity, point) {
     return point === 2 ? { x: -ry, y: rx } : { x: ry, y: -rx };
   }
   return null;
+}
+
+/** Le départ d'un arc tangent depuis le bout d'une polyligne (`chain`,
+ *  le point où la ligne suivante partirait) : la dernière ligne ou le
+ *  dernier arc qui y finit, avec sa direction — `{ x, y, geo, point,
+ *  dir }`, le premier clic de l'outil Arc tangent. null sinon. */
+export function chainArcStart(entities, chain, tol = 1e-6) {
+  if (!chain) return null;
+  const ends = [];
+  for (const e of entities ?? []) {
+    if (e.external || e.construction) continue;
+    if (e.type !== "line" && e.type !== "arc") continue;
+    for (const point of [2, 1]) {
+      const p = point === 2 ? e.p2 : e.p1;
+      if (p && Math.hypot(p[0] - chain.x, p[1] - chain.y) < tol) {
+        ends.push({ e, point });
+        break;
+      }
+    }
+  }
+  if (!ends.length) return null;
+  // La plus récente : celle que la polyligne vient de tracer.
+  const { e, point } = ends.reduce((a, b) => (b.e.id > a.e.id ? b : a));
+  const dir = endpointDirection(e, point);
+  return dir ? { x: chain.x, y: chain.y, geo: e.id, point, dir } : null;
 }
 
 /** Couleurs proposées pour un calque ([valeur, libellé]) ; "" : la

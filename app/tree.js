@@ -14,7 +14,7 @@ import { featureDrop } from "./treedrop.js";
 import { renameClickAction } from "./rename.js";
 import {
   chamferRows, chamferFieldValue, chamferEditValues, chamferProblem,
-  draftEditGroups, draftEditValues, dressupPick, dressupPickValues,
+  draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
   holePositionValues, holePositions, holePositionsPick,
   holePositionsRow, textEditValues, textRows,
@@ -27,9 +27,11 @@ import {
   shellEditValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
   vertexChamferPointValues, vertexChamferRow, vertexChamferRows,
+  ribEditValues, ribGroups,
   REMOVE_BODIES_NOTE, removeBodiesGroups, removeBodiesParams,
   patternEditGroups, patternEditValues, patternFeaturesPick,
-  patternFeaturesValues, patternSourcesPick, patternSourcesValues,
+  patternFeaturesValues, patternSourcesPick, tableOffsetsGroup,
+  tableOffsetsValues, patternSourcesValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
   COMBINE_TYPES, combineEditOptions, combineEditValues,
   cutOptionValues, extendPick, extendTargetValues, filletEdgesPick,
@@ -88,6 +90,7 @@ export const TREE_ICONS = {
   sweep_cut: "PartDesign_SubtractivePipe",
   helix: "nodes_helix",
   boolean: "boolean",
+  rib: "rib",
   remove_bodies: "remove_bodies",
   body: "body",
   surface_extrude: "nodes_extrude",
@@ -162,6 +165,8 @@ const PARAM_LABELS_BY_KIND = {
   body_pattern: { length: ["Distance", "mm"],
                   length2: ["Distance (direction 2)", "mm"],
                   angle: ["Angle total", "°"] },
+  revolution: { angle2: ["Angle (direction 2)", "°"] },
+  groove: { angle2: ["Angle (direction 2)", "°"] },
 };
 
 /** Libellés des cotes d'un genre (`type_key`), clé neutre -> [libellé, unité]. */
@@ -229,45 +234,108 @@ export function installTree(ctx) {
   })());
 
 
-  // ---------- plans de référence (fantôme + sélection d'esquisse) ----------
+  // ---------- plans de référence (vue + sélection d'esquisse) ----------
+  // Comme dans les modeleurs courants, un plan de référence reste dessiné
+  // dans la vue (sauf masqué) et s'y choisit d'un clic (picking.js lit
+  // `ctx.datumMeshes`). Le survol — de sa ligne ou dans la vue — et la
+  // sélection le soulignent ; un plan masqué ne se montre qu'alors.
 
-  let datumGhost = null;
+  let datumGroup = null;
+  ctx.datumMeshes = [];
 
-  function refreshDatumGhost(hoverFeature) {
-    if (datumGhost) {
-      disposeSubtree(datumGhost);
-      scene.remove(datumGhost);
-      datumGhost = null;
+  function datumStyle(name, hover, selected) {
+    if (name === selected) {
+      return { color: sceneTheme.selection, fill: 0.18, border: 0.95 };
     }
-    const feature = hoverFeature ?? ctx.selectedDatumFeature;
-    if (!feature?.placement) return;
-    const { radius } = partCenterRadius();
-    const size = Math.max(radius * 1.4, 60);
-    const holder = new THREE.Group();
-    holder.matrixAutoUpdate = false;
-    holder.matrix.set(...feature.placement);
-    const fillMaterial = new THREE.MeshBasicMaterial({
-      color: sceneTheme.accent, transparent: true, opacity: 0.14,
-      side: THREE.DoubleSide, depthWrite: false });
-    fillMaterial.userData.own = true;
-    const fill = new THREE.Mesh(
-      new THREE.PlaneGeometry(size, size), fillMaterial);
-    const borderMaterial = new THREE.LineBasicMaterial(
-      { color: sceneTheme.accent, transparent: true, opacity: 0.7 });
-    borderMaterial.userData.own = true;
-    const border = new THREE.LineSegments(
-      new THREE.EdgesGeometry(fill.geometry), borderMaterial);
-    holder.add(fill, border);
-    scene.add(holder);
-    datumGhost = holder;
+    if (name === hover) return { color: sceneTheme.accent, fill: 0.16, border: 0.9 };
+    return { color: sceneTheme.accent, fill: 0.05, border: 0.45 };
   }
 
-  function onDatumRow(feature) {
+  /** Rectangle d'un plan de référence, dans son repère : l'emprise de la
+   *  pièce projetée sur lui, avec une marge — comme dans les modeleurs
+   *  courants. Sans pièce, un carré de 60 mm autour de son origine. */
+  function datumExtent(box, matrix) {
+    if (box.isEmpty()) return { cx: 0, cy: 0, width: 60, height: 60 };
+    const inverse = matrix.clone().invert();
+    const local = new THREE.Box3();
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) {
+          local.expandByPoint(new THREE.Vector3(x, y, z).applyMatrix4(inverse));
+        }
+      }
+    }
+    const width = local.max.x - local.min.x;
+    const height = local.max.y - local.min.y;
+    const margin = Math.max(width, height, 10) * 0.1;
+    return { cx: (local.min.x + local.max.x) / 2,
+             cy: (local.min.y + local.max.y) / 2,
+             width: width + 2 * margin, height: height + 2 * margin };
+  }
+
+  function refreshDatumGhost(hoverFeature) {
+    if (datumGroup) {
+      disposeSubtree(datumGroup);
+      scene.remove(datumGroup);
+      datumGroup = null;
+    }
+    ctx.datumMeshes = [];
+    const hover = hoverFeature?.name ?? ctx.hoveredDatum?.name ?? null;
+    const selected = ctx.selectedDatumFeature?.name ?? null;
+    const datums = (ctx.lastTree?.features ?? []).filter((f) =>
+      f.type_key === "datum_plane" && !f.body && f.placement
+      && !f.rolled_back && !f.suppressed
+      && (!f.hidden || f.name === hover || f.name === selected));
+    if (hoverFeature?.placement
+        && !datums.some((f) => f.name === hoverFeature.name)) {
+      datums.push(hoverFeature);
+    }
+    if (!datums.length) return;
+    const box = new THREE.Box3();
+    for (const mesh of [ctx.partMesh, ...(ctx.othersMeshes ?? [])]) {
+      if (mesh?.geometry) box.expandByObject(mesh);
+    }
+    datumGroup = new THREE.Group();
+    for (const feature of datums) {
+      const style = datumStyle(feature.name, hover, selected);
+      const holder = new THREE.Group();
+      holder.matrixAutoUpdate = false;
+      holder.matrix.set(...feature.placement);
+      const { cx, cy, width, height } = datumExtent(box, holder.matrix);
+      const fillMaterial = new THREE.MeshBasicMaterial({
+        color: style.color, transparent: true, opacity: style.fill,
+        side: THREE.DoubleSide, depthWrite: false });
+      fillMaterial.userData.own = true;
+      const fill = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height), fillMaterial);
+      fill.position.set(cx, cy, 0);
+      fill.userData.datum = { name: feature.name, label: feature.label,
+                              placement: feature.placement };
+      const borderMaterial = new THREE.LineBasicMaterial(
+        { color: style.color, transparent: true, opacity: style.border });
+      borderMaterial.userData.own = true;
+      const border = new THREE.LineSegments(
+        new THREE.EdgesGeometry(fill.geometry), borderMaterial);
+      border.position.copy(fill.position);
+      holder.add(fill, border);
+      datumGroup.add(holder);
+      ctx.datumMeshes.push(fill);
+    }
+    scene.add(datumGroup);
+    datumGroup.updateMatrixWorld(true);
+  }
+
+  /** Choisit un plan de référence (ligne de l'arbre, ou clic dans la
+   *  vue avec `toggle: false` : un second clic le garde choisi). */
+  function onDatumRow(feature, { toggle = true } = {}) {
+    // Un panneau qui attend un plan (celui d'une symétrie) le prend.
+    if (panel.notifyPick("datum",
+      { kind: "datum", name: feature.name, label: feature.label })) return;
     cancelPendingSurfaceClick();
     clearSketchSelection({ quiet: true });
     clearSurfaceSelection({ quiet: true });
     ctx.selectedDatumFeature =
-      ctx.selectedDatumFeature?.name === feature.name
+      toggle && ctx.selectedDatumFeature?.name === feature.name
         ? null
         : { name: feature.name, placement: feature.placement };
     if (ctx.selectedDatumFeature) {
@@ -520,18 +588,7 @@ export function installTree(ctx) {
         label: t("Modifier"),
         title: t("Modifier l'esquisse"),
         className: "paction",
-        onClick: () => {
-          ctx.sketchInfoOpen = false;
-          const target = {
-            type_key: "sketch",
-            name: feature.name,
-            label: feature.label,
-          };
-          ctx.selectedSketch = null;
-          clearSketchHighlight();
-          if (ctx.lastTree) renderTree(ctx.lastTree);
-          editFeature(target);
-        },
+        onClick: () => editSelectedSketch(feature),
       }],
       onCancel: () => {
         // Fermer / Échap uniquement (open() remplace en silencieux).
@@ -1279,6 +1336,7 @@ export function installTree(ctx) {
     clearAssemblyView(); // un arbre de pièce = le mode assemblage s'efface
     dropRolledBackSelection(tree);
     ctx.lastTree = tree;
+    refreshDatumGhost(null);
     for (const hook of ctx.treeHooks ?? []) hook(tree);
     updateEditMode();
     ctx.treeHoverPlane = null;
@@ -1628,6 +1686,9 @@ export function installTree(ctx) {
         ? "linear_pattern"
         : feature.surface_cut ? "surface_cut"
           : feature.vertex_chamfer ? "vertex_chamfer"
+          : feature.rib ? "rib"
+          : feature.sketch_pattern ? "sketch_pattern"
+          : feature.table_pattern ? "table_pattern"
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
@@ -1667,6 +1728,7 @@ export function installTree(ctx) {
     } else if (feature.type_key === "datum_plane") {
       // Un plan de référence se choisit comme un plan d'origine.
       row.classList.add("plane");
+      if (feature.hidden) row.classList.add("hidden-object");
       if (ctx.selectedDatumFeature?.name === feature.name) {
         row.classList.add("sel");
       }
@@ -2429,6 +2491,7 @@ export function installTree(ctx) {
         axis: spec.axis,
         reversed: spec.reversed,
         midplane: spec.midplane,
+        angle2: spec.angle2,
       }), ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
       onChange: (v) => {
         const values = build(v);
@@ -2448,7 +2511,7 @@ export function installTree(ctx) {
       onApply: (v) => {
         const values = build(v);
         if (values === null) {
-          say(revolutionProblem(), true);
+          say(revolutionProblem(v), true);
           return;
         }
         applyEdit(feature, v, values);
@@ -2673,18 +2736,19 @@ export function installTree(ctx) {
     });
   }
 
-  /** Dépouille : sa face, son angle et son plan neutre. */
+  /** Dépouille : ses faces, son plan neutre, son angle et son sens. */
   function editDraft(feature) {
-    const face = feature.draft?.face;
+    const faces = feature.draft?.faces;
     return editAtRank(feature, {
       icon: "draft",
-      zone: Number.isInteger(face) ? {
-        label: "Face à dépouiller",
-        row: { type: "selection", key: "sel", accepts: ["face"],
-               value: { kind: "face", face } },
-        changed: (v) => dressupPickValues(v.sel, { face }),
-        missing: "Cliquez une face dans la zone graphique",
-        select: () => ctx.selectFaceId?.(face),
+      zone: faces?.length ? {
+        label: "Faces à dépouiller",
+        row: { type: "selection", key: "faces", accepts: ["face"],
+               multiple: true,
+               hint: "Cliquez les faces à dépouiller — un second clic retire",
+               value: shellFacesPick(faces) },
+        changed: (v) => draftFacesValues(v.faces, faces),
+        missing: "Dépouille : cliquez au moins une face",
       } : null,
       groups: draftEditGroups(feature),
       values: (v) => draftEditValues(v, feature),
@@ -2729,9 +2793,10 @@ export function installTree(ctx) {
     return {
       label,
       row: { type: "selection", key: "sel", accepts: ["edges", "face"],
-             hint: "Cliquez des arêtes (Ctrl = ajouter) ou une face", value },
+             edgeSet: true,
+             hint: "Cliquez des arêtes ou des faces (un second clic retire)", value },
       changed: (v) => dressupPickValues(v.sel, feature.dressup),
-      missing: "Cliquez des arêtes (Ctrl = ajouter) ou une face",
+      missing: "Cliquez des arêtes ou des faces (un second clic retire)",
       select: () => (value.kind === "edges"
         ? ctx.selectEdgeIds?.(value.edges) : ctx.selectFaceId?.(value.face)),
     };
@@ -3001,6 +3066,57 @@ export function installTree(ctx) {
     });
   }
 
+  /** Répétition pilotée par esquisse : ses fonctions, re-choisies dans
+   *  l'arbre ; son esquisse se réédite à part (double-clic sur elle). */
+  function editSketchPattern(feature) {
+    const driven = feature.sketch_pattern;
+    return editAtRank(feature, {
+      icon: "sketch_pattern",
+      zone: {
+        label: "Fonctions à répéter",
+        row: { type: "selection", key: "features", accepts: ["feature"],
+               multiple: true, hint: "Cliquez les fonctions dans l'arbre",
+               value: patternFeaturesPick(driven, ctx.lastTree) },
+        changed: (v) => patternFeaturesValues(v.features, driven),
+        missing: "Cliquez les fonctions dans l'arbre",
+      },
+      groups: [],
+      values: () => ({}),
+      problem: () => "Cliquez les fonctions dans l'arbre",
+    });
+  }
+
+  /** Répétition pilotée par table : ses décalages et ses fonctions. */
+  function editTablePattern(feature) {
+    const table = feature.table_pattern;
+    return editAtRank(feature, {
+      icon: "table_pattern",
+      zone: {
+        label: "Fonctions à répéter",
+        row: { type: "selection", key: "features", accepts: ["feature"],
+               multiple: true, hint: "Cliquez les fonctions dans l'arbre",
+               value: patternFeaturesPick(table, ctx.lastTree) },
+        changed: (v) => patternFeaturesValues(v.features, table),
+        missing: "Cliquez les fonctions dans l'arbre",
+      },
+      groups: [tableOffsetsGroup(table.offsets)],
+      values: (v) => tableOffsetsValues(v, table.offsets),
+      problem: () => "Ajoutez au moins une copie",
+    });
+  }
+
+  /** Nervure : épaisseur, direction et côté ; son esquisse se réédite
+   *  à part (double-clic sur elle). */
+  function editRib(feature) {
+    const rib = feature.rib;
+    return editAtRank(feature, {
+      icon: "rib",
+      groups: ribGroups(rib),
+      values: (v) => ribEditValues(v, rib),
+      problem: () => "Épaisseur invalide",
+    });
+  }
+
   /** Chanfrein de sommet : le panneau de sa création, son coin
    *  re-choisi sur la pièce à son rang. */
   function editVertexChamfer(feature) {
@@ -3117,11 +3233,18 @@ export function installTree(ctx) {
       changed: (v) => patternFeaturesValues(v.features, pattern),
       missing: "Cliquez les fonctions dans l'arbre",
     };
-    return editAtRank(feature, {
+    // Comme à la création : la flèche du sens des occurrences, sur la
+    // pièce à son rang.
+    const arrow = typeKey === "linear_pattern"
+      ? ctx.patternDirectionHandle?.() : null;
+    const opened = editAtRank(feature, {
       icon: (kind ? BODY_PATTERN_ICONS[kind] : TREE_ICONS[feature.type_key])
         ?? "body",
       zone,
-      groups: [...patternEditGroups(pattern, typeKey, dims),
+      onValues: (v) => arrow?.update(v),
+      onClosed: () => arrow?.close(),
+      groups: [...patternEditGroups(pattern, typeKey, dims,
+                                    { bodies: !!kind }),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => {
         const own = patternEditValues(v, pattern, typeKey);
@@ -3130,6 +3253,19 @@ export function installTree(ctx) {
       },
       problem: () => "Valeurs invalides",
     });
+    if (arrow) {
+      await opened;
+      const length = params.find((p) => p.key === "length");
+      arrow.update({
+        dirKind: Number.isInteger(pattern?.edge) ? "edge" : "axis",
+        axis: pattern?.axis ?? "X",
+        edge: Number.isInteger(pattern?.edge)
+          ? { kind: "edges", edges: [pattern.edge] } : null,
+        reversed: !!pattern?.reversed,
+        length: length ? String(length.expr ?? length.value) : null,
+      });
+    }
+    return opened;
   }
 
   /** Les cotes de get_params, avec l'aperçu jaune et la flèche ; les
@@ -3200,6 +3336,9 @@ export function installTree(ctx) {
       ctx.sketchMode.enter(call("sketch_edit", { feature: feature.name }));
     },
     vertex_chamfer: editVertexChamfer,
+    rib: editRib,
+    sketch_pattern: editSketchPattern,
+    table_pattern: editTablePattern,
     reference: (feature) => editReference(feature),
     text: editText,
     surface_cut: (feature) => editSurfaceCut(feature),
@@ -3222,6 +3361,20 @@ export function installTree(ctx) {
     params: editParams,
   };
 
+  /** Rouvre l'esquisse choisie dans l'arbre — « Modifier » de son
+   *  panneau, ou le bouton Esquisse quand elle est sélectionnée, comme
+   *  dans les modeleurs courants. */
+  function editSelectedSketch(feature = ctx.selectedSketch) {
+    if (!feature) return false;
+    if (ctx.sketchInfoOpen && panel.active) panel.close({ silent: true });
+    ctx.sketchInfoOpen = false;
+    ctx.selectedSketch = null;
+    clearSketchHighlight();
+    if (ctx.lastTree) renderTree(ctx.lastTree);
+    editFeature({ type_key: "sketch", name: feature.name, label: feature.label });
+    return true;
+  }
+
   async function editFeature(feature) {
     const editor = featureEditor(feature);
     if (!editor) {
@@ -3238,7 +3391,7 @@ export function installTree(ctx) {
     clearSurfaceSelection, selectSketch, onPlaneRow,
     beginInlineRename, treeRowFor, beginRenameSelected,
     renderTree, editSurface, editFeature, editSketchPlane,
-    editRepeatFeatures,
+    editRepeatFeatures, editSelectedSketch,
     moveBar, stepBar, barToPrevious, barCommands, isAfterBar, handleBarKey,
     setFlatTree, isFlatTree,
   };
