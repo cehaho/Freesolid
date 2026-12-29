@@ -1,4 +1,10 @@
 {
+ "mise en plan : feuille illisible ({})": "drawing: unreadable sheet ({})",
+ "Face": "Front",
+ "Dessus": "Top",
+ "Droite": "Right",
+ "Isométrique": "Isometric",
+ "mise en plan : la pièce n'a pas de volume": "drawing: the part has no volume",
  "la table est vide — ajoutez une ligne par copie": "the table is empty — add a row per copy",
  "ligne de table invalide — X, Y, Z attendus": "invalid table row — X, Y, Z expected",
  "toutes les copies tombent sur l'original — décalez-les": "all copies fall on the original — offset them",

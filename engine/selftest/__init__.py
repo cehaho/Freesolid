@@ -290,6 +290,7 @@ def _etapes():
         fonctions.p173_accroche_autre_esquisse,
         fonctions.p174_percage_faces_coplanaires,
         assemblage.p152_piece_reenregistree_relue,
+        document.p155_feuille_de_mise_en_plan,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,
