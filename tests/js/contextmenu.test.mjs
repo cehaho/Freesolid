@@ -24,6 +24,11 @@ describe("cible du menu de l'arbre", () => {
       false);
     assert.equal(canModifyMenuTarget({ type_key: "sketch" }), true);
     assert.equal(canModifyMenuTarget({ type_key: "pad", has_params: true }), true);
+    // Une contrainte d'assemblage se rouvre, la fixation d'une pièce non.
+    assert.equal(canModifyMenuTarget(
+      { name: "Joint", type: "Distance", mate: "coincidente" }), true);
+    assert.equal(canModifyMenuTarget(
+      { name: "GroundedJoint", type: "Fixé" }), false);
     // Pas de cote, pas d'éditeur à lui : le double-clic n'ouvrirait rien.
     assert.equal(canModifyMenuTarget({ type_key: "mirror", has_params: false }),
       false);
