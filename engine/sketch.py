@@ -439,6 +439,7 @@ class SketchMixin:
                 "value": float(c.Value),
                 "driving": bool(getattr(c, "Driving", True))})
         solver_code = 0
+        touched = "Touched" in getattr(sk, "State", ())
         try:
             solver_code = int(sk.solve())
         except Exception:
@@ -446,6 +447,10 @@ class SketchMixin:
         # Bleu / blanc / rouge côté client : entité libre, définie, en trop.
         from engine.sketchstatus import entity_status, sketch_definition
         dependent = self._free_geometry(sk)
+        if not touched and "Touched" in getattr(sk, "State", ()):
+            # Depuis la 26.3, résoudre marque l'esquisse à recalculer :
+            # lire son état n'y change rien, la marque est retirée.
+            sk.purgeTouched()
         # Esquisse de perçage : le diamètre du perçage tient les rayons.
         from engine.sketchstatus import drop_driven_radii
         driven = self._hole_circles(sk)

@@ -219,7 +219,11 @@ def p17_spline_ellipse_decalage(self, mark, report, etat):
     kept = sorted(d["type"] for d in filleted["dims"])
     report["p17_conge_garde_cotes"] = (
         kept == ["Distance", "Distance", "Radius"]
-        and any(e["type"] == "point" for e in filleted["entities"]))
+        # Le coin gardé : un point (1.1), deux bouts de lignes de
+        # construction depuis la 26.3.
+        and any(e["type"] == "point"
+                or (e["type"] == "line" and e["construction"])
+                for e in filleted["entities"]))
     report["p17_offset_sens"] = (
         abs(radius(outer["points"]) - 12) < 0.1
         and abs(radius(inner["points"]) - 8) < 0.1

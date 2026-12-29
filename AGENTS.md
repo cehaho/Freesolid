@@ -29,6 +29,9 @@ porte amont vers FreeCAD.
   `MAMBA_ROOT_PREFIX` n'a pas besoin d'être exporté.
 - Lancer une commande FreeCAD :
   `~/.local/bin/micromamba run -n freecad freecadcmd <script.py>`
+- **La 1.1.3 reste prise en charge** : la CI y rejoue le selftest avec le
+  repli explicite. Ce qui diffère entre les deux (côtés d'une révolution)
+  passe par `engine/revolvesides.py`.
 - **Repli 1.0.x** via le kernel (`setJointConnectors` puis propriétés
   `Reference1`/`Reference2`) pour les joints. Le selftest **refuse** une
   version autre que la référence, sauf repli explicite

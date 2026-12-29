@@ -8,7 +8,7 @@ import os
 import re
 
 #: Version que la CI installe et que le selftest exige.
-FREECAD = "1.1.3"
+FREECAD = "26.3"
 
 #: Repli explicite : travailler sciemment sur une autre version.
 #: Les mesures du rapport ne sont alors pas comparables.
@@ -46,6 +46,15 @@ def normalize_version(value) -> str:
     return ".".join(digits[:3]) if digits else str(value).strip()
 
 
+def same_version(one, other) -> bool:
+    """« 26.3 » (tag, conda) et « 26.3.0 » (ce que FreeCAD annonce) sont la
+    même version : un numéro absent vaut 0."""
+    def key(value):
+        parts = normalize_version(value).split(".")
+        return (parts + ["0", "0"])[:3] if parts[0] else None
+    return key(one) is not None and key(one) == key(other)
+
+
 def version_status(running, reference=None, allow=None) -> dict:
     """Compare la version courante à la référence.
 
@@ -58,7 +67,7 @@ def version_status(running, reference=None, allow=None) -> dict:
         allow = ""
     else:
         allow = normalize_version(allow)
-    if running == reference:
+    if same_version(running, reference):
         return {
             "running": running,
             "reference": reference,
@@ -66,7 +75,7 @@ def version_status(running, reference=None, allow=None) -> dict:
             "override": False,
             "message": "FreeCAD {}".format(running),
         }
-    if allow and running == allow:
+    if allow and same_version(running, allow):
         return {
             "running": running,
             "reference": reference,

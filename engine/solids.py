@@ -1852,16 +1852,16 @@ class SolidsMixin:
         return "vertical"
 
     def _revolution_state(self, obj):
+        from engine.revolvesides import has_second_angle, is_midplane
         profile, _ = self._profile_of(obj)   # à travers un liant
         return {
             "axis": self._revolution_axis_token(obj),
             "angle": self._prop_float(obj, "Angle"),
             "reversed": bool(getattr(obj, "Reversed", False)),
-            "midplane": bool(getattr(obj, "Midplane", False)),
+            "midplane": is_midplane(obj),
             # Deux directions : l'angle de la seconde, sinon None.
             "angle2": (self._prop_float(obj, "Angle2")
-                       if str(getattr(obj, "Type", "")) == "TwoAngles"
-                       else None),
+                       if has_second_angle(obj) else None),
             "profile": getattr(profile, "Name", "") or "",
         }
 
@@ -1901,6 +1901,7 @@ class SolidsMixin:
         arête droite de la pièce.
         """
         from engine.kernel import label_for_type
+        from engine.revolvesides import set_midplane, set_second_angle
         active = self._require_body()
         degrees, second = self._revolution_angles(angle, angle2, midplane)
         profile = (self._get_sketch(sketch) if sketch is not None
@@ -1923,12 +1924,11 @@ class SolidsMixin:
             feature.ReferenceAxis = reference
             feature.Angle = degrees
             if second is not None:
-                feature.Type = "TwoAngles"
-                feature.Angle2 = second
+                set_second_angle(feature, second)
             if reversed:
                 feature.Reversed = True
             if midplane:
-                feature.Midplane = True
+                set_midplane(feature, True)
             feature.Label = label_for_type(type_id, self.lang)
             self._own_thin_helpers(feature, helpers)
             helpers += self._fuse_result(body, feature, fused)

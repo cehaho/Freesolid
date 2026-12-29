@@ -471,7 +471,9 @@ def _capture_feature(kernel, obj):
         feat["flip"] = bool(getattr(obj, "FlipDirection", False))
     if obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove"):
         feat["axis"] = kernel._revolution_axis_token(obj)
-        feat["angle2"] = kernel._revolution_state(obj)["angle2"]
+        sides = kernel._revolution_state(obj)
+        feat["angle2"] = sides["angle2"]
+        feat["midplane"] = sides["midplane"]
     if obj.TypeId == "PartDesign::Draft":
         feat["neutral"] = kernel._draft_neutral_token(obj)
         feat["neutral_face"] = kernel._draft_neutral_face_id(obj)

@@ -7853,6 +7853,31 @@ def p163_revolution_deux_directions_et_arete(self, mark, report, etat):
         and self._revolution_state(groove)["angle2"] is None
         and near(float(body.Shape.Volume), 1000 - quarter))
 
+    # Deux angles, puis plan milieu : relus tels quels après réouverture
+    # (FreeCAD 26.3 y migre ses propriétés de côté).
+    import os
+    import tempfile
+    path = os.path.join(tempfile.gettempdir(), "freesolid-revolution.FCStd")
+    kept = []
+    for values, wanted in (
+            ({"angle": 30, "angle2": 60}, (60, False)),
+            ({"angle2": 0, "angle": 90, "midplane": True}, (None, True))):
+        changed = dispatch(self, "set_params", {"feature": groove.Name,
+                                                "values": values})
+        volume = float(body.Shape.Volume)
+        dispatch(self, "save_part", {"path": path})
+        opened = dispatch(self, "open_part", {"path": path})
+        body = self._require_body()
+        groove = body.Tip
+        state = self._revolution_state(groove)
+        kept.append(changed.get("ok") is True and opened.get("ok") is True
+                    and near(float(body.Shape.Volume), volume)
+                    and (state["angle2"], state["midplane"]) == wanted)
+    report["p163_cotes_relues_apres_ouverture"] = kept == [True, True]
+    dispatch(self, "set_params", {"feature": groove.Name,
+                                  "values": {"midplane": False,
+                                             "angle": 360}})
+
     # La pièce change (cube plus haut) : l'arête née de l'extrusion reste
     # l'axe, la gorge suit — un lien direct à l'arête s'y perdait.
     pad = self._require_doc().getObject("Pad")
