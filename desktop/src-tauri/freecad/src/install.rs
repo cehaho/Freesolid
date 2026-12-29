@@ -47,6 +47,8 @@ fn client() -> Result<reqwest::blocking::Client, reqwest::Error> {
     reqwest::blocking::Client::builder()
         .user_agent("FreeSolid-desktop")
         .connect_timeout(Duration::from_secs(30))
+        // Client bloquant : le délai vaut pour chaque lecture, pas pour le
+        // téléchargement entier. Seul un silence de dix minutes le coupe.
         .timeout(Duration::from_secs(600))
         .build()
 }

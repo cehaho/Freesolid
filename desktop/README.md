@@ -20,8 +20,8 @@ servie par ce moteur. Fermer la fenêtre arrête le moteur.
    `--version`.
 2. **Propose l'installation** s'il n'y en a pas : téléchargement de l'archive
    officielle de la version de référence (`engine/platform.py`, `FREECAD`)
-   depuis les releases GitHub de FreeCAD, vérification du `-SHA256.txt`
-   publié à côté, extraction dans le dossier de données de l'app. Aucun
+   depuis les releases GitHub de FreeCAD, vérification de son
+   empreinte SHA-256, extraction dans le dossier de données de l'app. Aucun
    droit administrateur, reprise du téléchargement si l'app est fermée
    entre-temps.
    - Linux : AppImage extraite (`--appimage-extract`, sans FUSE), x86_64 et aarch64
