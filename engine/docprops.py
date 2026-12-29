@@ -27,6 +27,7 @@ _PARKED_MAP_PROP = "FreeSolidParkedMapMode"
 #: (``engine/removebodies.py``, ``engine/bodypattern.py``).
 _REMOVAL_PROP = "FreeSolidRemoveBodies"
 _PATTERN_PROP = "FreeSolidBodyPattern"
+_BODYOP_PROP = "FreeSolidBodyOp"
 
 #: Préfixe des transactions ouvertes par ``dispatch`` (kernel.py).
 _PREFIX = "freesolid-"
@@ -225,8 +226,10 @@ class DocPropsMixin:
         if "Suppressed" in getattr(obj, "PropertiesList", ()):
             return True
         props = getattr(obj, "PropertiesList", ())
-        if _REMOVAL_PROP in props or _PATTERN_PROP in props:
-            # Supprimer des corps, réseau de corps : leurs étapes cachées
+        if (_REMOVAL_PROP in props or _PATTERN_PROP in props
+                or _BODYOP_PROP in props):
+            # Supprimer des corps, réseau de corps, travail sur des corps
+            # (déplacer, fractionner, échelle, pièce insérée) : leurs étapes cachées
             # se désactivent avec leur ligne (``_hidden_steps``).
             return True
         if self._is_internal_tool(obj):
@@ -240,6 +243,10 @@ class DocPropsMixin:
         props = getattr(obj, "PropertiesList", ())
         if _REMOVAL_PROP in props:
             return list(self._removal_parts(obj))
+        if _BODYOP_PROP in props:
+            return list(self._body_op_parts(obj).values()) + [
+                child for born in self._body_pattern_copies(obj).values()
+                for child in born.Group if self._is_pattern_base(child)]
         if _PATTERN_PROP in props:
             return [child for copy in self._body_pattern_copies(obj).values()
                     for child in copy.Group

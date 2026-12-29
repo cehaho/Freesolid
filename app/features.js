@@ -12,6 +12,7 @@ import { VOLUMES } from "./features/volumes.js";
 import { HABILLAGE } from "./features/habillage.js";
 import { REPETITIONS } from "./features/repetitions.js";
 import { COMBINER } from "./features/combiner.js";
+import { CORPS } from "./features/corps.js";
 import { SURFACES } from "./features/surfaces.js";
 import { NOEUDS } from "./features/noeuds.js";
 
@@ -128,6 +129,10 @@ export {
   COMBINE_TYPES, combineEditOptions, combineEditValues,
 } from "./features/combiner.js";
 export {
+  BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
+  bodyOpEditValues, bodyOpEditZone, bodyOpProblem,
+} from "./features/corps.js";
+export {
   boundaryParam,
   cutOptionValues,
   deleteFacesBuild,
@@ -174,6 +179,7 @@ export const FEATURES = [
   ...HABILLAGE,
   ...REPETITIONS,
   ...COMBINER,
+  ...CORPS,
   ...SURFACES,
   ...NOEUDS,
 ];

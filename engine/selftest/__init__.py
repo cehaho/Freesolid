@@ -54,6 +54,7 @@ def _etapes():
     """Les étapes dans l'ordre d'exécution, celles des plugins comprises."""
     from engine.selftest import (
         assemblage,
+        corps,
         document,
         esquisse,
         fonctions,
@@ -302,6 +303,12 @@ def _etapes():
         plans.p186_depart_et_arret_d_extrusion,
         assemblage.p152_piece_reenregistree_relue,
         document.p155_feuille_de_mise_en_plan,
+        corps.p196_deplacer_un_corps,
+        corps.p197_copier_des_corps,
+        corps.p192_echelle,
+        corps.p193_fractionner,
+        corps.p194_inserer_une_piece,
+        corps.p195_travail_sur_corps_rouvert,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

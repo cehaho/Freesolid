@@ -53,6 +53,8 @@ export function featureEditor(item) {
   if (item.type_key === "draft" && item.draft) return "draft";
   if (item.type_key === "hole" && item.hole) return "hole";
   if (item.type_key === "remove_bodies") return "remove_bodies";
+  // Corps déplacés, mis à l'échelle, fractionnés, pièce insérée.
+  if (item.type_key === "body_op") return "body_op";
   // Répétition de fonctions ou de corps : ce qu'elle répète, sa
   // direction, son plan.
   if (item.pattern) return "pattern";

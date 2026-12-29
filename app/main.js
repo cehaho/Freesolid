@@ -9,6 +9,7 @@ import {
 } from "./dims.js";
 import { createPropertyPanel } from "./panel.js";
 import { displayDecimals, num, setDisplayDecimals } from "./num.js";
+import { insertPartEntry } from "./insertpart.js";
 import { installDrawingSheet } from "./drawingsheet.js";
 import { ndcToScreen } from "./screen.js";
 import { readScene } from "./theme.js";
@@ -2475,6 +2476,13 @@ const pickFile = installFileDialog(document, {
   native: nativeFileDialog(window),
 });
 ctx.pickFile = pickFile; // assemblage : insérer une pièce
+
+// Insérer une pièce dans la pièce : le fichier d'abord, puis sa position.
+document.getElementById("btn-insert-part").addEventListener("click", () =>
+  featureCommand(async () => {
+    const path = await pickFile("component");
+    if (path) openFeaturePanel(insertPartEntry(path));
+  }));
 
 async function openDocument(path) {
   if (!path) return;

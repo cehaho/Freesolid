@@ -76,6 +76,7 @@ from engine.solids import SolidsMixin
 from engine.holestandard import HoleStandardMixin
 from engine.bodyfuse import BodyFuseMixin
 from engine.bodyscope import BodyScopeMixin
+from engine.bodyops import BODYOP_OF, BODYOP_PROP, BodyOpsMixin
 from engine.bodypattern import BodyPatternMixin
 from engine.skipinstances import SkipInstancesMixin
 from engine.bodysolids import BodySolidsMixin
@@ -330,7 +331,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -466,9 +467,12 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
         for obj in fresh:
             type_id = getattr(obj, "TypeId", "")
             if not (type_id == "Sketcher::SketchObject"
-                    or type_id.startswith("PartDesign::")):
+                    or type_id.startswith("PartDesign::")
+                    or (self._body_op_spec(obj) or {"op": "insert"})["op"]
+                    != "insert"):
                 continue
-            if type_id in self._NUMBERED_SKIP or self._is_internal_tool(obj):
+            if (type_id in self._NUMBERED_SKIP or self._is_internal_tool(obj)
+                    or getattr(obj, BODYOP_OF, "")):
                 continue
             match = re.fullmatch(r"(.*?[^\d\s])(\d{3})?", obj.Label or "")
             if not match or " — " in obj.Label:
@@ -499,6 +503,7 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
             changed = self._refresh_removals() or changed
+            changed = self._refresh_body_ops() or changed
             changed = self._refresh_repetitions() or changed
             if not changed:
                 break
@@ -1217,6 +1222,7 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
                   if o.TypeId == "PartDesign::Plane"}
         bodies = {o.Name for o in doc.Objects
                   if o.TypeId == "PartDesign::Body"}
+        body_ops = {o.Name for o in self._body_op_hosts()}
         # Surfaces, courbes et références d'avant : le fantôme d'une
         # création montre celles qui apparaissent.
         surfaces = {o.Name for o in doc.Objects if self._is_surface_obj(o)}
@@ -1254,6 +1260,11 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
                     o for o in doc.Objects
                     if o.Name not in surfaces and self._is_surface_obj(o)
                     and not self._is_internal_tool(o)])
+            made = [o for o in self._body_op_hosts()
+                    if o.Name not in body_ops]
+            if made:
+                # Travail sur des corps : ceux qu'il change ou fait naître.
+                return self._bodies_mesh(self._body_op_ghost(made[-1]))
             if op == "add_body_pattern":
                 # Le fantôme : les corps qui apparaissent, pas le corps actif.
                 # Et où sont ses occurrences, pour celles qu'on saute.
@@ -1278,6 +1289,8 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
                     list(self._body_pattern_copies(edited).values()))
                 mesh["occurrences"] = self._instance_points(edited)
                 return mesh
+            if BODYOP_PROP in getattr(edited, "PropertiesList", ()):
+                return self._bodies_mesh(self._body_op_ghost(edited))
             if edited is not None and self._is_surface_obj(edited):
                 # Réédition d'une surface : elle-même, rééditée.
                 return self._bodies_mesh([edited])

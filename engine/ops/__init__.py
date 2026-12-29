@@ -5,7 +5,7 @@ méthode dans le mixin du même domaine. Tout ce qui suit en est dérivé.
 """
 
 from engine.ops import (
-    assemblage, document, esquisse, habillage, noeuds, references,
+    assemblage, corps, document, esquisse, habillage, noeuds, references,
     repetitions, surfaces, volumes,
 )
 
@@ -15,6 +15,7 @@ CORE_OPS = (
     + volumes.OPS
     + habillage.OPS
     + repetitions.OPS
+    + corps.OPS
     + references.OPS
     + surfaces.OPS
     + esquisse.OPS

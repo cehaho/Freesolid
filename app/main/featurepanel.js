@@ -59,7 +59,8 @@ export function installFeaturePanel(ctx) {
     const feature = accepts.includes("feature")
       && findFeatureInTree(app.lastTree, app.selectedFeatureName);
     if (feature && feature.type_key !== "sketch"
-        && feature.type_key !== "body_pattern" && !feature.edits) {
+        && feature.type_key !== "body_pattern"
+        && feature.type_key !== "body_op" && !feature.edits) {
       return { kind: "feature", items: [
         { kind: "feature", name: feature.name, label: feature.label }] };
     }

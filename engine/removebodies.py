@@ -111,6 +111,11 @@ class RemoveBodiesMixin:
             if self._is_disabled(host):
                 names.update(copy.Name for copy in
                              self._body_pattern_copies(host).values())
+        # Les corps nés d'un travail sur des corps désactivé non plus.
+        for host in self._body_op_hosts():
+            if self._is_disabled(host):
+                names.update(born.Name for born in
+                             self._body_pattern_copies(host).values())
         for host in self._removal_hosts():
             if self._is_rolled_back(host) or self._is_disabled(host):
                 continue
