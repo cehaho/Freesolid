@@ -78,6 +78,7 @@ from engine.bodyfuse import BodyFuseMixin
 from engine.bodyscope import BodyScopeMixin
 from engine.bodyops import BODYOP_OF, BODYOP_PROP, BodyOpsMixin
 from engine.bodypattern import BodyPatternMixin
+from engine.loftends import LoftEndsMixin
 from engine.skipinstances import SkipInstancesMixin
 from engine.bodysolids import BodySolidsMixin
 from engine.removebodies import RemoveBodiesMixin
@@ -331,7 +332,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, LoftEndsMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):

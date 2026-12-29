@@ -8881,3 +8881,226 @@ def p180_inserer_avant_un_habillage(self, mark, report, etat):
     self.tip_to_end()
     report["p180_arete_disparue_refusee"] = (
         not reply.get("ok") and abs(volume() - before) < 1e-3)
+
+
+def p220_extremites_du_lissage(self, mark, report, etat):
+    mark("p220: un lissage part et arrive perpendiculairement à ses profils")
+    import math
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def edit(obj, **values):
+        return dispatch(self, "set_params",
+                        {"feature": obj.Name, "values": values})
+
+    def refused(answer, text):
+        return answer.get("ok") is False and text in (answer["error"] or "")
+
+    def plane(z, angle=0.0):
+        self.add_datum_plane(base="XY", offset=z, angle=angle)
+        return [o for o in self._doc.Objects
+                if o.TypeId == "PartDesign::Plane"][-1]
+
+    def sketch(draw, datum=None):
+        name = (self.sketch_start(datum=datum.Name) if datum
+                else self.sketch_start(plane="XY"))["sketch"]
+        draw(name)
+        self.sketch_finish(name)
+        return name
+
+    def circle(*radii):
+        return lambda name: [self.sketch_add_circle(name, 0, 0, r)
+                             for r in radii]
+
+    def square(half):
+        return lambda name: self.sketch_add_rectangle(name, -half, -half,
+                                                      half, half)
+
+    def slot(half, r):
+        def draw(name):
+            self.sketch_add_slot(name, -half, 0, half, 0, 2 * r)
+        return draw
+
+    def lean(name, shape):
+        """Plus grand écart (°) entre la surface du lissage et la normale
+        de l'esquisse ``name``, le long de son profil."""
+        sk = self._doc.getObject(name)
+        normal = sk.getGlobalPlacement().Rotation.multVec(
+            self._app().Vector(0, 0, 1))
+        base = sk.getGlobalPlacement().Base
+        worst, seen = 0.0, 0
+        for face in shape.Faces:
+            if abs(face.normalAt(*face.Surface.parameter(
+                    face.CenterOfMass)).dot(normal)) > 0.9999:
+                continue
+            for edge in face.Edges:
+                first, last = edge.ParameterRange
+                points = [edge.valueAt(first + (last - first) * t)
+                          for t in (0.2, 0.45, 0.8)]
+                if any(abs((p - base).dot(normal)) > 1e-5 for p in points):
+                    continue
+                for p in points:
+                    n = face.normalAt(*face.Surface.parameter(p))
+                    worst = max(worst, math.degrees(math.asin(
+                        min(1.0, abs(n.dot(normal))))))
+                    seen += 1
+        return worst if seen else 90.0
+
+    def state(obj):
+        swept = self._swept_spec(obj)  # ce que l'arbre en dit
+        return swept["start"], swept["end"], [
+            p["name"] for p in swept["profiles"]]
+
+    def clean():
+        return not any("Invalid" in (o.State or ())
+                       for o in self._doc.Objects)
+
+    # Plusieurs formes, droites ou sur un plan incliné ; un profil percé.
+    shapes = {
+        "ronds": (circle(10), circle(20), 40, 0),
+        "carré vers rond": (square(10), circle(12), 40, 0),
+        "carrés": (square(10), square(20), 40, 0),
+        "oblong vers rond": (slot(10, 5), circle(12), 40, 0),
+        "tube": (circle(10, 7), circle(20, 15), 40, 0),
+        "plan incliné": (square(8), square(8), 40, 30),
+        "petit": (circle(1), circle(2), 2, 0),
+        "vers le bas": (circle(10), square(15), -40, 0),
+    }
+    wrong = []
+    for label, (low, high, z, angle) in shapes.items():
+        self.new_part("Extrémités")
+        body = self._require_body()
+        top = plane(z, angle)
+        a, b = sketch(low), sketch(high, top)
+        dispatch(self, "add_loft", {"sketches": [a, b]})
+        loft = body.Tip
+        free = lean(a, body.Shape)
+        count = len(self._doc.Objects)
+        dispatch(self, "undo", {})
+        body = self._require_body()
+        self.add_loft([a, b], start="normal", end="normal")
+        loft = body.Tip
+        ok = (body.Shape.isValid() and len(body.Shape.Solids) == 1
+              and lean(a, body.Shape) < 0.05
+              and lean(b, body.Shape) < 0.05
+              and (free > 1 or label in ("tube", "plan incliné"))
+              and state(loft) == ("normal", "normal", [a, b]))
+        back = edit(loft, start="none", end="none")
+        if not (ok and back.get("ok") is True and clean()
+                and len(self._doc.Objects) == count):
+            wrong.append((label, free, lean(a, body.Shape)))
+    report["p220_formes"] = not wrong or wrong
+
+    # Réédition : un bout, l'autre, les profils ; le plan bouge et passe
+    # dessous ; le fichier se rouvre.
+    self.new_part("Extrémités rééditées")
+    body = self._require_body()
+    top, middle = plane(40), plane(20)
+    a, b = sketch(square(10)), sketch(circle(20), top)
+    c = sketch(circle(8), middle)
+    self.add_loft([a, b])
+    loft = body.Tip
+    plain = body.Shape.Volume
+    bare = len(self._doc.Objects)
+    one = edit(loft, end="normal")
+    only_end = (lean(b, body.Shape) < 0.05 and lean(a, body.Shape) > 1
+                and state(loft)[:2] == ("none", "normal"))
+    both = edit(loft, start="normal", profiles=[a, c, b])
+    three = (lean(a, body.Shape) < 0.05 and lean(b, body.Shape) < 0.05
+             and state(loft) == ("normal", "normal", [a, c, b])
+             and len(self._doc.Objects) == bare + 2)
+    edit(loft, profiles=[a, b])
+    moved = edit(top, offset=-30)
+    below = (lean(a, body.Shape) < 0.05 and lean(b, body.Shape) < 0.05
+             and abs(body.Shape.BoundBox.ZMax) < 0.01)
+    edit(top, offset=40)
+    no_ruled = refused(edit(loft, ruled=True), "droit")
+    no_closed = refused(edit(loft, closed=True), "boucle")
+    no_word = refused(edit(loft, start="autre"), "extrémité")
+    kept = (state(loft) == ("normal", "normal", [a, b]) and clean()
+            and len(self._doc.Objects) == bare + 2)
+    handle, path = tempfile.mkstemp(suffix=".FCStd")
+    os.close(handle)
+    volume = body.Shape.Volume
+    self.save_part(path)
+    self.open_part(path)
+    os.unlink(path)
+    body = self._require_body()
+    loft = body.Tip
+    top = next(o for o in self._doc.Objects
+               if o.TypeId == "PartDesign::Plane")
+    edit(top, offset=50)
+    reopened = (abs(volume - plain) > 1 and body.Shape.Volume > volume
+                and lean(b, body.Shape) < 0.05
+                and state(loft)[:2] == ("normal", "normal"))
+    straight = edit(loft, ruled=True, start="none", end="none")
+    report["p220_reedition"] = (
+        one.get("ok") is True and only_end and both.get("ok") is True
+        and three and moved.get("ok") is True and below
+        and no_ruled and no_closed and no_word and kept and reopened
+        and straight.get("ok") is True
+        and len(self._doc.Objects) == bare and clean())
+
+    # Un profil d'un autre corps, déplacé ; « Fusionner » décochée puis
+    # recochée ; copier-coller ; enlèvement.
+    self.new_part("Extrémités ailleurs")
+    body = self._require_body()
+    a = sketch(square(10))
+    self.add_pad(5, sketch=a)
+    low, top = plane(5), plane(45)
+    b = sketch(square(8), low)
+    self.add_body()
+    other = self._require_body()
+    d = sketch(circle(12, 6), plane(45))   # frôle le lissage : refusé
+    e = sketch(circle(9, 4), plane(5))
+    f, g = sketch(circle(6, 3), plane(5)), sketch(circle(8, 5), plane(45))
+    self.set_active_body(body.Name)
+    c = sketch(circle(12), top)
+    self.add_loft([b, c], start="normal", end="normal")
+    loft = body.Tip
+    joined = body.Shape.Volume
+    out = edit(loft, merge=False)
+    alone = loft.getParentGeoFeatureGroup()
+    apart = (alone is not body and lean(b, alone.Shape) < 0.05
+             and lean(c, alone.Shape) < 0.05
+             and state(loft) == ("normal", "normal", [b, c]))
+    again = edit(loft, merge=True)
+    dispatch(self, "undo", {})
+    dispatch(self, "undo", {})
+    loft = self._doc.getObject(loft.Name)
+    body = self._doc.getObject(body.Name)
+    undone = abs(body.Shape.Volume - joined) < 1e-6
+    self.set_active_body(body.Name)
+    before = len(self._doc.Objects)
+    grazing = dispatch(self, "add_loft", {
+        "sketches": [e, d], "start": "normal", "end": "normal",
+        "subtractive": True})
+    safe = (refused(grazing, "modeleur") and clean()
+            and len(self._doc.Objects) == before
+            and abs(body.Shape.Volume - joined) < 1e-6)
+    linked = dispatch(self, "add_loft", {
+        "sketches": [f, g], "start": "normal", "end": "normal",
+        "subtractive": True})
+    cut = body.Tip
+    # Un tube percé : son trou compte une fois, même par des copies liées.
+    tube = math.pi * 40 * (7 ** 2 - 4 ** 2)
+    hollow = (body.Shape.isValid()
+              and abs(joined - body.Shape.Volume - tube) < 0.05 * tube)
+    far = lean(f, cut.AddSubShape) < 0.05 and lean(g, cut.AddSubShape) < 0.05
+    gone = dispatch(self, "delete_feature", {"feature": cut.Name})
+    pasted = dispatch(self, "paste_feature",
+                      {"feature": loft.Name, "plane": "YZ"})
+    twin = body.Tip
+    report["p220_autres_corps"] = (
+        out.get("ok") is True and apart and again.get("ok") is True
+        and undone and safe and linked.get("ok") is True and hollow and far
+        and gone.get("ok") is True and pasted.get("ok") is True
+        and twin is not loft and state(twin)[:2] == ("normal", "normal")
+        and lean(state(twin)[2][0], twin.AddSubShape) < 0.05 and clean()
+        and other is not body) or {
+            "out": out.get("error"), "apart": apart,
+            "again": again.get("error"), "undone": undone,
+            "grazing": grazing, "removed": joined - body.Shape.Volume,
+            "linked": linked.get("error"), "hollow": hollow, "far": far,
+            "gone": gone.get("error"), "pasted": pasted.get("error")}

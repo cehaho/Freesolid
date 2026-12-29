@@ -813,6 +813,28 @@ export function loftOptionRows(swept = null) {
   ];
 }
 
+/** Un lissage droit ou en boucle n'a pas d'extrémités à contraindre. */
+const hasLoftEnds = (v) => !v.ruled && !v.closed;
+
+/** Contraintes aux extrémités : la matière quitte le premier profil, ou
+ *  arrive sur le dernier, perpendiculairement à son plan. `swept` : celles
+ *  de l'arbre, à la réédition. */
+export function loftEndGroups(swept = null) {
+  const row = (key) => ({ type: "select", key, value: swept?.[key] ?? "none",
+    options: [["none", "Aucune"], ["normal", "Normale au profil"]] });
+  return [
+    { label: "Contrainte de début", rows: [row("start")],
+      showIf: hasLoftEnds },
+    { label: "Contrainte de fin", rows: [row("end")], showIf: hasLoftEnds },
+  ];
+}
+
+/** `{ start, end }` choisis ; « none » quand ils ne s'appliquent pas. */
+export function loftEnds(v) {
+  const pick = (key) => (hasLoftEnds(v) ? v[key] : null) ?? "none";
+  return { start: pick("start"), end: pick("end") };
+}
+
 /** Zone des profils d'un lissage réédité, dans l'ordre du lissage. */
 export function loftProfilesPick(swept) {
   return { kind: "sketch", items: (swept?.profiles ?? []).map(
@@ -836,6 +858,9 @@ export function loftOptionValues(v, swept) {
   const out = {};
   if (!!v.ruled !== !!swept?.ruled) out.ruled = !!v.ruled;
   if (!!v.closed !== !!swept?.closed) out.closed = !!v.closed;
+  for (const [key, value] of Object.entries(loftEnds(v))) {
+    if (value !== (swept?.[key] ?? "none")) out[key] = value;
+  }
   return out;
 }
 
@@ -1555,6 +1580,7 @@ export const VOLUMES = [
             label: "Enlever de la matière", value: false },
           ...loftOptionRows(),
         ] },
+      ...loftEndGroups(),
       ...mergeGroups(ctx?.lastTree?.bodies, { when: added }),
       ...cutGroups(ctx?.lastTree?.bodies, { when: (v) => !added(v) }),
     ],
@@ -1566,6 +1592,7 @@ export const VOLUMES = [
         subtractive: !!v.subtractive,
         ruled: !!v.ruled,
         closed: !!v.closed,
+        ...loftEnds(v),
         ...addedMergeParams(v, ctx) } };
     },
     invalid: "Lissage : au moins deux profils",

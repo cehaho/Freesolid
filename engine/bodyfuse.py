@@ -413,6 +413,12 @@ class BodyFuseMixin:
             except ExtrudeError as exc:
                 raise KernelError(str(exc))
         body = feature.getParentGeoFeatureGroup()
+        ends = None
+        if feature.TypeId == "PartDesign::AdditiveLoft":
+            # Les extrémités contraintes se refont dans le corps neuf.
+            ends = self._loft_ends(feature)
+            self._set_loft_ends(feature, {})
+            self._drop_loft_ends(feature)
         helpers = self._thin_helpers(feature)
         moving = [obj for obj in body.Group
                   if obj is feature or obj in helpers]
@@ -461,6 +467,8 @@ class BodyFuseMixin:
         if reference is not None:
             feature.ReferenceAxis = reference
         self._own_thin_helpers(feature, new)
+        if ends is not None:
+            self._set_loft_ends(feature, ends)
         made.Tip = self._tip_with_helpers(feature)
 
     def _swept_links(self, feature, made, helpers):
@@ -480,7 +488,9 @@ class BodyFuseMixin:
                 raise KernelError(
                     "« {} » : un profil ou une trajectoire que la réédition "
                     "ne sait pas reprendre".format(feature.Label))
-            copy = self._profile_copy(made, obj, label)
+            copy_of = (self._loft_copy if "Loft" in feature.TypeId
+                       else self._profile_copy)
+            copy = copy_of(made, obj, label)
             copies.append(copy)
             return copy, copy
 
