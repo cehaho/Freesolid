@@ -7,6 +7,7 @@ Une fonction par étape, dans l'ordre d'exécution ;
 
 import math
 import os
+import re
 
 from engine.kernel import KernelError
 
@@ -8881,3 +8882,157 @@ def p180_inserer_avant_un_habillage(self, mark, report, etat):
     self.tip_to_end()
     report["p180_arete_disparue_refusee"] = (
         not reply.get("ok") and abs(volume() - before) < 1e-3)
+
+
+def p198_pas_fins(self, mark, report, etat):
+    mark("p198: trou taraudé à pas fin")
+    from engine.kernel import dispatch
+    self.new_part("Pas fins")
+    self.add_rect_sketch(60, 40)
+    self.add_pad(20)
+    body = self._require_body()
+    top = next(i for i, f in enumerate(body.Shape.Faces)
+               if abs(f.CenterOfMass.z - 20) < 1e-6)
+    self.add_hole(8, through=True, size="M8x1", tapped=True, face=top,
+                  points=[[0, 0, 20]])
+    hole = body.Tip
+
+    def state():
+        return self._hole_state(hole)
+
+    ok = (abs(float(hole.Diameter) - 7) < 1e-9
+          and state()["size"] == "M8x1"
+          and hole.Label == self._t("Trou taraudé M{}").format("8x1"))
+    # Du pas fin au pas gros et retour, une tête choisie garde ses cotes.
+    self.set_params(hole.Name, {"cut": "lamage", "headCustom": True,
+                                "cutDiameter": 18, "cutDepth": 4})
+    self.set_params(hole.Name, {"size": "M8"})
+    head = (float(hole.HoleCutDiameter), float(hole.HoleCutDepth))
+    ok = (ok and abs(float(hole.Diameter) - 6.8) < 1e-9
+          and state()["size"] == "M8" and head == (18.0, 4.0)
+          and state()["headCustom"] is True)
+    self.set_params(hole.Name, {"size": "M10x1.25", "headCustom": False})
+    ok = (ok and abs(float(hole.Diameter) - 8.75) < 1e-9
+          and hole.HoleCutType == "ISO 4762"
+          and abs(float(hole.HoleCutDiameter) - 18) < 1e-9
+          and hole.Label == self._t("Trou taraudé M{}").format("10x1.25"))
+    # Un pas qui n'existe pas : refusé, le trou reste.
+    refused = dispatch(self, "set_params", {
+        "feature": hole.Name, "values": {"size": "M10x3"}})
+    ok = (ok and refused.get("ok") is False
+          and state()["size"] == "M10x1.25"
+          and hole.HoleCutType == "ISO 4762")
+    # Le jeu de passage ne garde pas le pas.
+    self.set_params(hole.Name, {"std": "passage", "cut": "none"})
+    report["p198_pas_fins"] = (
+        ok and state()["size"] == "M10"
+        and abs(float(hole.Diameter) - 11) < 1e-9)
+    # Toutes les tailles du panneau existent dans FreeCAD.
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "app", "features", "volumes.js")
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+    listed = sorted(set(re.findall(r'"(M[0-9.]+(?:x[0-9.]+)?)"', source)))
+    missing = []
+    for size in listed:
+        answer = dispatch(self, "set_params", {
+            "feature": hole.Name, "values": {"std": "taraude",
+                                             "size": size}})
+        if not answer.get("ok") or state()["size"] != size:
+            missing.append(size)
+    report["p198_tailles_du_panneau"] = len(listed) > 30 and not missing
+
+
+def p199_filet_dessine(self, mark, report, etat):
+    mark("p199: le filet d'un trou taraudé se dessine, sans géométrie")
+    self.new_part("Filet dessiné")
+    self.add_rect_sketch(100, 60)
+    self.add_pad(20)
+    body = self._require_body()
+
+    def top():
+        return next(i for i, f in enumerate(body.Shape.Faces)
+                    if abs(f.CenterOfMass.z - 20) < 1e-6)
+
+    def threads():
+        lines = self.tessellate().get("threads") or {"positions": []}
+        flat = lines["positions"]
+        return [flat[i:i + 3] for i in range(0, len(flat), 3)]
+
+    def around(points, x, y, reach=6):
+        return [p for p in points
+                if math.hypot(p[0] - x, p[1] - y) < reach]
+
+    # Un trou lisse Ø5 et un M6 (avant-trou Ø5) : seul le second a un filet.
+    self.add_hole(5, through=True, face=top(), points=[[-40, 20, 20]])
+    ok = threads() == []
+    self.add_hole(6, depth=15, size="M6", tapped=True, thread_depth=10,
+                  face=top(), points=[[-40, -20, 20]])
+    tapped = body.Tip
+    faces = len(body.Shape.Faces)
+    points = threads()
+    here = around(points, -40, -20)
+    helix = [p for p in here if math.hypot(p[0] + 40, p[1] + 20) < 2.6]
+    ring = [p for p in here if abs(math.hypot(p[0] + 40, p[1] + 20) - 3)
+            < 1e-6]
+    ok = (ok and len(here) == len(points) and len(ring) == 49
+          and abs(min(p[2] for p in helix) - 10) < 1e-6
+          and abs(max(p[2] for p in helix) - 20) < 1e-6
+          and all(abs(p[2] - 20) < 1e-6 for p in ring)
+          and len(body.Shape.Faces) == faces)
+    report["p199_filet_du_trou"] = ok
+
+    # Répété, puis coupé par une rainure : chaque copie garde son filet,
+    # rien ne flotte dans la rainure.
+    self.add_linear_pattern(30, 2, features=[tapped.Name], axis="X")
+    ok = len(around(threads(), -10, -20)) == len(here)
+    sketch = self.sketch_start(face=top())["sketch"]
+    self.sketch_add_rectangle(sketch, -45, -20, -35, -10)
+    self.sketch_finish(sketch)
+    self.add_pocket(length=5)
+    cut = around(threads(), -40, -20)
+    ok = (ok and cut and not [p for p in cut
+                              if p[1] > -20 + 1e-3 and p[2] > 15 + 1e-3]
+          and [p for p in cut if p[1] < -21 and p[2] > 16])
+    report["p199_repete_et_rogne"] = bool(ok)
+
+    # Le corps déplacé emporte ses filets, et le trou lisse reste lisse.
+    before = threads()
+    self.add_move_bodies([body.Name], dx=7, dy=3, dz=50)
+    moved = threads()
+    report["p199_corps_deplace"] = bool(
+        # À la limite de la rainure, un point bascule selon la version.
+        before and abs(len(moved) - len(before)) <= 6
+        and abs(max(p[2] for p in moved) - max(p[2] for p in before) - 50)
+        < 1e-3 and around(moved, -33, 23) == [])
+
+    # Désactivé, le trou n'a plus de filet.
+    self.new_part("Filet désactivé")
+    self.add_rect_sketch(40, 40)
+    self.add_pad(20)
+    body = self._require_body()
+    self.add_hole(6, through=True, size="M8x1", tapped=True, face=top(),
+                  points=[[0, 0, 20]])
+    ends = {round(p[2], 3) for p in threads()
+            if abs(math.hypot(p[0], p[1]) - 4) < 1e-6}
+    drawn = bool(threads())
+    self.set_suppressed([body.Tip.Name], True)
+    report["p199_traversant_et_desactive"] = (
+        drawn and ends == {0.0, 20.0} and threads() == [])
+
+    # Dans un assemblage, le filet suit le composant.
+    import tempfile
+    self.set_suppressed([body.Tip.Name], False)
+    path = os.path.join(tempfile.mkdtemp(prefix="freesolid-selftest-"),
+                        "taraude.FCStd")
+    self.save_part(path)
+    self.new_assembly()
+    name = self.insert_component(path)["components"][0]["name"]
+    self.move_component(name, x=30, y=0, z=10, yaw=90)
+    drawn = self.tessellate_assembly()["components"][0].get("threads")
+    flat = drawn["positions"] if drawn else []
+    spots = [flat[i:i + 3] for i in range(0, len(flat), 3)]
+    report["p199_en_assemblage"] = bool(
+        spots and abs(min(p[2] for p in spots) - 10) < 1e-3
+        and abs(max(p[2] for p in spots) - 30) < 1e-3
+        and all(math.hypot(p[0] - 30, p[1]) < 4 + 1e-3 for p in spots))

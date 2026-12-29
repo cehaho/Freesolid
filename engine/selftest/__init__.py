@@ -292,6 +292,8 @@ def _etapes():
         fonctions.p173_accroche_autre_esquisse,
         fonctions.p174_percage_faces_coplanaires,
         fonctions.p179_percage_normalise,
+        fonctions.p198_pas_fins,
+        fonctions.p199_filet_dessine,
         fonctions.p180_inserer_avant_un_habillage,
         assemblage.p175_assemblage_rouvert,
         assemblage.p176_liens_repares,

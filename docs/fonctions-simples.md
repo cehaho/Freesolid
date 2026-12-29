@@ -57,8 +57,8 @@ listée au palier 3.
 - ~~**Assistant de perçage**~~ : **fait en version simple** (2026-08-11) —
   perçage borgne/à travers tout, lamage, fraisage, aperçu jaune. Depuis le
   2026-12-29, perçage normalisé : tailles métriques à pas gros, trou taraudé,
-  jeu de passage, têtes de vis. Restent : les pas fins, les filetages en
-  pouces et la représentation du filet dans la vue.
+  jeu de passage, têtes de vis, puis pas fins et filet dessiné dans la vue
+  (des traits, sans changer la géométrie). Restent : les filetages en pouces.
 - ~~**Congé / chanfrein sur arêtes**~~ : **fait** (2026-08-11) — le
   picking d'arêtes est en place (`tessellate_edges` + `pack_edges`,
   mêmes ids par construction que les faces ; Ctrl+clic = multi-sélection).

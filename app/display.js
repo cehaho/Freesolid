@@ -11,6 +11,7 @@ const DEFAULTS = {
   origin: false,
   sketches: true,
   edges: true,
+  threads: true,
   perspective: false,
 };
 
@@ -27,7 +28,8 @@ export function readDisplay(storage) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return state;
     if (DISPLAY_STYLES.includes(parsed.style)) state.style = parsed.style;
-    for (const key of ["planes", "origin", "sketches", "edges", "perspective"]) {
+    for (const key of ["planes", "origin", "sketches", "edges", "threads",
+                       "perspective"]) {
       if (typeof parsed[key] === "boolean") state[key] = parsed[key];
     }
   } catch {
@@ -44,6 +46,7 @@ export function writeDisplay(storage, state) {
       origin: !!state.origin,
       sketches: !!state.sketches,
       edges: !!state.edges,
+      threads: state.threads !== false,
       perspective: !!state.perspective,
     }));
   } catch {
@@ -69,6 +72,7 @@ export function displayEffects(state) {
     faces: style !== "wireframe",
     edges: wireframe || hidden ? edgesOn : (style === "shaded-edges" && edgesOn),
     ghostEdges: hidden && edgesOn,
+    threads: state?.threads !== false,
     sketches: state?.sketches !== false,
     planes: !!state?.planes,
     origin: !!state?.origin,

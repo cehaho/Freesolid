@@ -15,7 +15,7 @@ export function explodeStep(factor, target, step = 0.06) {
  *  reste de l'application appelle déjà. */
 export function installAssembly(ctx) {
   const {
-    THREE, scene, sceneTheme, showMesh, showEdgeLines,
+    THREE, scene, sceneTheme, showMesh, showEdgeLines, buildThreadLines,
     selectedMaterial, baseMaterial,
     call, say, sayUntilAck, panel, prompt,
     startProgressWatch, stopProgressWatch,
@@ -65,6 +65,7 @@ export function installAssembly(ctx) {
         new THREE.EdgesGeometry(geometry, 25),
         asmOutlineMaterial);
       mesh.add(outline);
+      if (comp.threads) mesh.add(buildThreadLines(comp.threads));
       ctx.asmGroup.add(mesh);
     }
     scene.add(ctx.asmGroup);
