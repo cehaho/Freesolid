@@ -25,7 +25,7 @@ ELEMENTS_PROP = "FreeSolidSourceElements"
 KINDS = (("Face", "Faces"), ("Edge", "Edges"), ("Vertex", "Vertexes"))
 
 #: Au-delà, l'élément qui a bougé ne se cherche plus de proche en proche.
-_MAX_PAIRS = 20000
+_MAX_PAIRS = 2000
 
 
 def match_ids(old, new, start, overlaps=None):
