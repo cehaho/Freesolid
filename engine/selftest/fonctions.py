@@ -8382,3 +8382,127 @@ def p174_percage_faces_coplanaires(self, mark, report, etat):
     report["p174_percage_faces_coplanaires"] = (
         hole.Shape.isValid() and len(bores) == 2
         and linked == ["Coincident", "Coincident"])
+
+
+def p179_percage_normalise(self, mark, report, etat):
+    mark("p179: perçage normalisé — jeu de passage, trou taraudé, têtes")
+    from engine.kernel import dispatch
+    self.new_part("Perçage normalisé")
+    self.add_rect_sketch(80, 40)
+    self.add_pad(20)
+    body = self._require_body()
+
+    def top():
+        return next(i for i, f in enumerate(body.Shape.Faces)
+                    if abs(f.CenterOfMass.z - 20) < 1e-6)
+
+    def row(tree, hole):
+        return next(f for f in tree["features"] if f["name"] == hole.Name)
+
+    def bored(diameter, height=20.0):
+        return math.pi * diameter ** 2 / 4 * height
+
+    # M6 à travers tout : 6,6 en jeu normal, 6,4 serré, 5 en taraudage.
+    tree = self.add_hole(6, through=True, size="M6", face=top(),
+                         points=[[-25, 0, 20]])
+    hole = body.Tip
+    state = row(tree, hole).get("hole") or {}
+    ok = (abs(body.Shape.Volume - (64000 - bored(6.6))) < 1e-3
+          and (state.get("std"), state.get("size"), state.get("fit"))
+          == ("passage", "M6", "normal")
+          and not row(tree, hole).get("params")
+          and hole.Label == self._t("Perçage M{}").format(6))
+    self.set_params(hole.Name, {"fit": "etroit"})
+    ok = ok and abs(body.Shape.Volume - (64000 - bored(6.4))) < 1e-3
+    report["p179_jeu_de_passage"] = ok
+
+    tree = self.set_params(hole.Name, {"std": "taraude", "cond": "borgne",
+                                       "depth": 15, "threadDepth": 12})
+    state = row(tree, hole).get("hole") or {}
+    ok = (abs(float(hole.Diameter) - 5) < 1e-9 and hole.Threaded
+          and hole.ThreadClass == "6H"
+          and abs(float(hole.ThreadDepth) - 12) < 1e-9
+          and state.get("std") == "taraude" and state["threadDepth"] == 12
+          and [p["key"] for p in row(tree, hole)["params"]]
+          == ["depth", "threadDepth"]
+          and hole.Label == self._t("Trou taraudé M{}").format(6))
+    volume = body.Shape.Volume
+    # Filetage plus profond que le trou, taille inconnue, diamètre saisi :
+    # refusés, la pièce ne bouge pas.
+    for values in ({"threadDepth": 16}, {"size": "M6,3"}, {"std": "npt"},
+                   {"size": "M8", "diameter": 9}):
+        refused = dispatch(self, "set_params", {
+            "feature": hole.Name, "values": values})
+        ok = (ok and refused.get("ok") is False and hole.Threaded
+              and abs(float(hole.Diameter) - 5) < 1e-9
+              and abs(float(hole.ThreadDepth) - 12) < 1e-9
+              and abs(body.Shape.Volume - volume) < 1e-6)
+    self.set_params(hole.Name, {"size": "M8", "cond": "travers"})
+    ok = (ok and abs(body.Shape.Volume - (64000 - bored(6.8))) < 1e-3
+          and hole.ThreadDepthType == "Hole Depth"
+          and hole.Label == self._t("Trou taraudé M{}").format(8))
+    report["p179_trou_taraude"] = ok
+
+    # Lamage : la tête de la vis M8 (15 × 8,6), puis des cotes choisies.
+    self.set_params(hole.Name, {"std": "passage", "fit": "normal",
+                                "cut": "lamage", "headCustom": False})
+    ok = (abs(body.Shape.Volume
+              - (64000 - bored(9, 11.4) - bored(15, 8.6))) < 1e-3
+          and hole.Label == self._t("Lamage M{}").format(8))
+    self.set_params(hole.Name, {"headCustom": True, "cutDiameter": 18,
+                                "cutDepth": 4})
+    ok = ok and abs(body.Shape.Volume
+                    - (64000 - bored(9, 16) - bored(18, 4))) < 1e-3
+    # Une autre taille garde les cotes choisies, puis la norme revient.
+    self.set_params(hole.Name, {"size": "M6"})
+    ok = ok and abs(body.Shape.Volume
+                    - (64000 - bored(6.6, 16) - bored(18, 4))) < 1e-3
+    self.set_params(hole.Name, {"headCustom": False})
+    ok = ok and abs(body.Shape.Volume
+                    - (64000 - bored(6.6, 13.6) - bored(11, 6.4))) < 1e-3
+    # Un nom choisi ne suit plus la taille ; un diamètre libre revient.
+    self.rename(hole.Name, "Fixation")
+    tree = self.set_params(hole.Name, {"std": "libre", "cut": "none",
+                                       "diameter": 7})
+    ok = (ok and abs(body.Shape.Volume - (64000 - bored(7))) < 1e-3
+          and hole.Label == "Fixation"
+          and [p["key"] for p in row(tree, hole)["params"]] == ["diameter"])
+    report["p179_tete_normalisee"] = ok
+
+    # Deux trous de même taille ne portent pas le même nom ; le fraisage
+    # et le taraudage passent la réouverture ; un refus ne laisse rien.
+    self.add_hole(5, depth=12, size="M5", tapped=True, thread_depth=10,
+                  face=top(), points=[[0, 0, 20]])
+    first = body.Tip
+    self.add_hole(5, through=True, size="M5", tapped=True, cut="fraisage",
+                  face=top(), points=[[25, 0, 20]])
+    second = body.Tip
+    count = len(self._doc.Objects)
+    refused = dispatch(self, "add_hole", {
+        "diameter": 5, "depth": 8, "size": "M5", "tapped": True,
+        "thread_depth": 9, "face": top(), "points": [[10, 10, 20]]})
+    label = self._t("Trou taraudé M{}").format(5)
+    report["p179_noms_et_refus"] = (
+        (first.Label, second.Label) == (label, label + " — 2")
+        and second.HoleCutType == "ISO 10642"
+        and abs(float(first.ThreadDepth) - 10) < 1e-9
+        and refused.get("ok") is False
+        and len(self._doc.Objects) == count and body.Tip is second
+        and not any("Invalid" in (o.State or ())
+                    for o in self._doc.Objects))
+
+    # Répété par rejeu, un trou garde sa taille, son filetage et sa tête.
+    from engine.replay import capture_group
+    from engine.ops import REPLAYERS
+    seen = {}
+
+    class Spy:
+        def add_hole(self, **kwargs):
+            seen.update(kwargs)
+    feat = capture_group(self, [second.Name])["features"][0]
+    REPLAYERS["PartDesign::Hole"].replay(
+        Spy(), feat, None, lambda prop: feat["params"][prop])
+    report["p179_rejeu"] = (
+        seen.get("size") == "M5" and seen.get("tapped") is True
+        and seen.get("cut") == "fraisage" and seen.get("through") is True
+        and "cut_diameter" not in seen)

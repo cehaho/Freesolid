@@ -289,6 +289,7 @@ def _etapes():
         fonctions.p172_balayage_absorbe_trajectoire,
         fonctions.p173_accroche_autre_esquisse,
         fonctions.p174_percage_faces_coplanaires,
+        fonctions.p179_percage_normalise,
         assemblage.p175_assemblage_rouvert,
         assemblage.p176_liens_repares,
         assemblage.p177_piece_fixee,

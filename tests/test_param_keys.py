@@ -32,7 +32,8 @@ EXTRA_PROPS = {
     "pad": ("Length2", "Type", "Type2", "Midplane", "Reversed", "TaperAngle",
             "TaperAngle2", "Offset", "FreeSolidThinReversed"),
     "thickness": ("Reversed",),
-    "hole": ("HoleCutType", "DepthType", "HoleCutCountersinkAngle"),
+    "hole": ("HoleCutType", "DepthType", "HoleCutCountersinkAngle",
+             "ThreadDepth"),
 }
 
 

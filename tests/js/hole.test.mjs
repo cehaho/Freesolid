@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  FEATURES, hasFreeSketch, holePositionValues, holePositions, holePositionsPick, holePositionsRow,
+  FEATURES, hasFreeSketch, holeEditInitial, holeEditValues, holeGroups, holeParams, holeProblem, holePositionValues, holePositions, holePositionsPick, holePositionsRow,
   holeSamePlane, holeSamePosition,
 } from "../../app/features.js";
 import { movePosition, planeAxes, zoneToggle } from "../../app/panel.js";
@@ -189,5 +189,100 @@ describe("perçage : positions sur des faces au même plan", () => {
     assert.deepEqual(holePositions({ items: [a, b] }),
       { face: 7, points: [[-30, 0, 9], [30, 0, 9]] });
     assert.ok(holePositions({ items: [a, low] }).error);
+  });
+});
+
+/** Valeurs d'un panneau tel qu'il s'ouvre. */
+function rowValues(groups) {
+  return Object.fromEntries(groups.flatMap((g) => g.rows)
+    .map((r) => [r.key, r.value]));
+}
+
+describe("perçage normalisé", () => {
+  const open = (feature) => rowValues(holeGroups(
+    feature ? holeEditInitial(feature) : null));
+  const shown = (values) => holeGroups().flatMap((g) => g.rows)
+    .filter((r) => !r.showIf || r.showIf(values)).map((r) => r.key);
+
+  it("le panneau montre ce que la spécification demande", () => {
+    const v = open();
+    assert.deepEqual(shown(v), ["cut", "std", "diameter", "cond"]);
+    assert.deepEqual(shown({ ...v, std: "passage" }),
+      ["cut", "std", "size", "fit", "cond"]);
+    assert.deepEqual(shown({ ...v, std: "taraude", cond: "borgne" }),
+      ["cut", "std", "size", "cond", "depth", "threadDepth"]);
+    assert.deepEqual(shown({ ...v, std: "passage", cut: "lamage" }),
+      ["cut", "std", "size", "fit", "headCustom", "cond"]);
+    assert.deepEqual(
+      shown({ ...v, std: "passage", cut: "lamage", headCustom: true }),
+      ["cut", "std", "size", "fit", "headCustom", "cutDiameter", "cutDepth",
+       "cond"]);
+  });
+
+  it("la création envoie la taille, pas les cotes de la norme", () => {
+    const v = open();
+    assert.deepEqual(holeParams(v), { diameter: 6, cut: "none",
+                                      through: true });
+    assert.deepEqual(holeParams({ ...v, std: "passage", size: "M8",
+                                  cut: "lamage" }),
+      { diameter: 8, cut: "lamage", size: "M8", tapped: false, fit: "normal",
+        through: true });
+    assert.deepEqual(holeParams({ ...v, std: "taraude", size: "M2.5",
+                                  cond: "borgne", depth: "9",
+                                  threadDepth: "7" }),
+      { diameter: 2.5, cut: "none", size: "M2.5", tapped: true, depth: 9,
+        thread_depth: 7 });
+  });
+
+  it("un filetage plus profond que le trou est refusé, et dit", () => {
+    const v = { ...open(), std: "taraude", cond: "borgne", depth: 10,
+                threadDepth: 12 };
+    assert.equal(holeParams(v), null);
+    assert.equal(holeProblem(v), "Le filetage dépasse la profondeur du trou");
+    assert.equal(holeProblem({ ...v, cond: "travers" }),
+                 "Valeurs du perçage invalides");
+  });
+
+  const tapped = { name: "Hole", type_key: "hole",
+    hole: { cut: "none", cond: "borgne", diameter: 5, depth: 15,
+            cutDiameter: null, cutDepth: null, cutAngle: null,
+            std: "taraude", size: "M6", fit: null, headCustom: false,
+            threadDepth: 12 },
+    params: [{ key: "depth", value: 15 }, { key: "threadDepth", value: 12 }] };
+
+  it("réédition : rien à l'ouverture, puis seulement ce qui change", () => {
+    const v = open(tapped);
+    assert.deepEqual(holeEditValues(v, tapped), {});
+    assert.deepEqual(holeEditValues({ ...v, size: "M8" }, tapped),
+                     { size: "M8" });
+    assert.deepEqual(holeEditValues({ ...v, std: "passage" }, tapped),
+                     { std: "passage", size: "M6", fit: "normal" });
+    assert.deepEqual(holeEditValues({ ...v, std: "libre" }, tapped),
+                     { std: "libre", diameter: 5 });
+    assert.deepEqual(holeEditValues({ ...v, cut: "lamage" }, tapped),
+                     { cut: "lamage", headCustom: false });
+    assert.equal(holeEditValues({ ...v, depth: 10 }, tapped), null);
+  });
+
+  it("un diamètre libre devient taraudé, sa tête suit la norme", () => {
+    const free = { name: "Hole", type_key: "hole",
+      hole: { cut: "lamage", cond: "borgne", diameter: 6, depth: 20,
+              cutDiameter: 11, cutDepth: 3, cutAngle: null, std: "libre",
+              size: null, fit: null, headCustom: true, threadDepth: null },
+      params: [{ key: "diameter", value: 6 }, { key: "depth", value: 20 },
+               { key: "cutDiameter", value: 11 },
+               { key: "cutDepth", value: 3 }] };
+    const v = open(free);
+    assert.deepEqual(holeEditValues(v, free), {});
+    assert.deepEqual(holeEditValues({ ...v, std: "taraude" }, free),
+      { std: "taraude", size: "M6", headCustom: false, threadDepth: 12 });
+  });
+
+  it("une taille hors de la liste reste choisie", () => {
+    const odd = { ...tapped, hole: { ...tapped.hole, size: "M7" } };
+    const row = holeGroups(holeEditInitial(odd)).flatMap((g) => g.rows)
+      .find((r) => r.key === "size");
+    assert.equal(row.value, "M7");
+    assert.deepEqual(row.options[0], ["M7", "M7"]);
   });
 });

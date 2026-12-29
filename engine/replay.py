@@ -453,6 +453,8 @@ def _capture_feature(kernel, obj):
         through = str(getattr(obj, "Type", "")) == "ThroughAll"
     elif obj.TypeId == "PartDesign::Hole":
         through = str(getattr(obj, "DepthType", "")) == "ThroughAll"
+        # Un diamètre donné par une norme n'est pas une cote rééditable.
+        params.setdefault("Diameter", kernel._prop_float(obj, "Diameter"))
     edges, faces = _base_indices(obj)
     feat = {
         "name": obj.Name,
@@ -466,6 +468,8 @@ def _capture_feature(kernel, obj):
         "edges": edges,
         "faces": faces,
     }
+    if obj.TypeId == "PartDesign::Hole":
+        feat["hole"] = kernel._hole_state(obj)
     if obj.TypeId == "PartDesign::Chamfer":
         feat["chamfer_type"] = kernel._chamfer_kind(obj)
         feat["flip"] = bool(getattr(obj, "FlipDirection", False))
