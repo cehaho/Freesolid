@@ -1739,5 +1739,8 @@
  "Cotes de tête personnalisées": "Custom head sizes",
  "Prof. filetage": "Thread depth",
  "Profondeur du filetage": "Thread depth",
- "Le filetage dépasse la profondeur du trou": "The thread is deeper than the hole"
+ "Le filetage dépasse la profondeur du trou": "The thread is deeper than the hole",
+ "Plusieurs rayons": "Multiple radii",
+ "Choisissez d'abord des arêtes": "Pick edges first",
+ "Vide : le rayon commun": "Empty: the common radius"
 }

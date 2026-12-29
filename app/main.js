@@ -7,7 +7,7 @@ import {
   chamferBubbleLabel,
   filletRadiusLabel,
 } from "./dims.js";
-import { createPropertyPanel } from "./panel.js";
+import { createPropertyPanel, pickedElements } from "./panel.js";
 import { displayDecimals, num, setDisplayDecimals } from "./num.js";
 import { insertPartEntry } from "./insertpart.js";
 import { installDrawingSheet } from "./drawingsheet.js";
@@ -922,16 +922,15 @@ function showGhost(mesh) {
 const filletBubbleGroup = new THREE.Group();
 filletBubbleGroup.renderOrder = 24;
 scene.add(filletBubbleGroup);
-let filletRadiusSprite = null;
-let bubbleField = "radius";
+let filletBubbles = []; // { sprite, field } — le champ que montre chacune
 
 function clearFilletRadiusBubble() {
-  if (!filletRadiusSprite) return;
-  filletRadiusSprite.removeFromParent();
-  const material = filletRadiusSprite.material;
-  material.map?.dispose();
-  material.dispose();
-  filletRadiusSprite = null;
+  for (const { sprite } of filletBubbles) {
+    sprite.removeFromParent();
+    sprite.material.map?.dispose();
+    sprite.material.dispose();
+  }
+  filletBubbles = [];
 }
 
 function selectedEdgeCenter(edgeId) {
@@ -963,21 +962,35 @@ function filletBubbleAnchor(sel) {
   return null;
 }
 
-function updateFilletRadiusBubble(values, { chamfer = false } = {}) {
-  clearFilletRadiusBubble();
-  bubbleField = chamfer ? "size" : "radius";
-  const text = chamfer ? chamferBubbleLabel(values)
-    : filletRadiusLabel(values?.radius);
-  const anchor = filletBubbleAnchor(values?.sel);
+function addFilletBubble(text, anchor, field) {
   if (!text || !anchor) return;
   const towardCamera = camera.position.clone().sub(controls.target);
   if (towardCamera.lengthSq() > 1e-8) {
     anchor.add(towardCamera.normalize().multiplyScalar(8));
   }
-  filletRadiusSprite = keepScreenSize(
+  const sprite = keepScreenSize(
     createDimSprite(text, anchor.x, anchor.y, anchor.z));
-  filletRadiusSprite.renderOrder = 24;
-  filletBubbleGroup.add(filletRadiusSprite);
+  sprite.renderOrder = 24;
+  filletBubbleGroup.add(sprite);
+  filletBubbles.push({ sprite, field });
+}
+
+function updateFilletRadiusBubble(values, { chamfer = false } = {}) {
+  clearFilletRadiusBubble();
+  if (!chamfer && values?.multi) {
+    // Plusieurs rayons : une bulle par élément, qui mène à son champ.
+    for (const { key, kind, id } of pickedElements(values.sel).slice(0, 40)) {
+      const own = String(values.radii?.[key] ?? "").trim();
+      addFilletBubble(filletRadiusLabel(own || values.radius),
+        filletBubbleAnchor(kind === "edge" ? { kind: "edges", edges: [id] }
+          : { kind: "face", face: id }),
+        `radii:${key}`);
+    }
+    return;
+  }
+  addFilletBubble(chamfer ? chamferBubbleLabel(values)
+    : filletRadiusLabel(values?.radius),
+    filletBubbleAnchor(values?.sel), chamfer ? "size" : "radius");
 }
 
 function focusPanelField(key) {
@@ -989,14 +1002,20 @@ function focusPanelField(key) {
 }
 
 function pickFilletRadiusBubble(event) {
-  if (!filletRadiusSprite) return false;
   const rect = renderer.domElement.getBoundingClientRect();
-  const projected = filletRadiusSprite.position.clone().project(camera);
-  const screen = ndcToScreen(projected.x, projected.y, rect);
-  const sx = screen.x;
-  const sy = screen.y;
-  return Math.hypot(sx - event.clientX, sy - event.clientY) < 28
-    ? bubbleField : false;
+  let best = false;
+  let reach = 28;
+  for (const { sprite, field } of filletBubbles) {
+    const projected = sprite.position.clone().project(camera);
+    const screen = ndcToScreen(projected.x, projected.y, rect);
+    const away = Math.hypot(screen.x - event.clientX,
+                            screen.y - event.clientY);
+    if (away < reach) {
+      reach = away;
+      best = field;
+    }
+  }
+  return best;
 }
 
 // Chaque frappe dans le panneau relance l'aperçu, débouncé — le serveur
