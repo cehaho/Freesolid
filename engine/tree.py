@@ -160,8 +160,8 @@ class TreeMixin:
                 # Lissage, balayage : toutes leurs esquisses (sections,
                 # trajectoire) se rangent sous eux, comme dans les
                 # modeleurs courants — pas seulement le premier profil.
-                links = swept.get("profiles") or [swept.get("profile"),
-                                                  swept.get("spine")]
+                links = swept.get("profiles") or [
+                    swept.get(key) for key in ("profile", "spine", "guide")]
                 for link in links:
                     if link and not link.get("curve"):
                         consumed.setdefault(link["name"], obj.Name)
@@ -1555,7 +1555,9 @@ class TreeMixin:
                 "surfaces": surfaces,
                 "variables": self.list_variables()["variables"],
                 "configurations": self.list_configurations(),
-                "options": self.document_options()}
+                "options": self.document_options(),
+                # Une répétition de fonctions sait sauter des occurrences.
+                "can_skip": self._can_skip()}
         self._plugins.contribute_tree(self, tree)
         return tree
 

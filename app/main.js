@@ -49,6 +49,7 @@ import {
 } from "./refgeom.js";
 import { installGestures } from "./gestures.js";
 import { installHandles } from "./handles.js";
+import { installOccurrences } from "./occurrences.js";
 import { installCommandSearch, installShortcutBar } from "./shortcutbar.js";
 import { installFileDialog, nativeFileDialog } from "./filedialog.js";
 import { rememberRecent } from "./welcome.js";
@@ -151,6 +152,7 @@ const panel = createPropertyPanel({
   onPicks: (items) => {
     setSelectedBoundaries(items);
     setPickedBodies(items);
+    ctx.occurrences?.setPicks(items);
   },
   onToggle: () => {
     updateConfirmCorner();
@@ -813,6 +815,7 @@ let previewNext = null; // { built, gen } : attend la requête en cours
 /** Retire le fantôme de la vue, sans toucher aux aperçus demandés. */
 function hideGhost() {
   clearPlaneGhost();
+  ctx.occurrences?.show(null);
   for (const obj of [ghostMesh, ghostEdges, ghostLines]) {
     obj?.removeFromParent();
     obj?.geometry.dispose();
@@ -1030,6 +1033,8 @@ function sendPreview(built, gen) {
     if (mesh.plane) showPlaneGhost(mesh.plane);
     else if (mesh.reference) showReferenceGhost(mesh.reference);
     else showGhost(mesh);
+    // Une répétition : un point par occurrence, à cliquer pour la sauter.
+    ctx.occurrences?.show(mesh.occurrences);
     if (previewFailed) say("");
     previewFailed = false;
   }, (error) => {
@@ -2062,6 +2067,8 @@ ctx.treeHooks = [(tree) => {
 
 // Gestes de la souris : glisser au bouton droit dans la vue.
 installGestures(ctx);
+// Avant la flèche : un point d'occurrence posé dessous prend le clic.
+ctx.occurrences = installOccurrences(ctx);
 ctx.handles = installHandles(ctx);
 
 // Axes, points et repères : panneaux du ruban, dessin à chaque arbre.

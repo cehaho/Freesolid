@@ -497,7 +497,11 @@ class BodyFuseMixin:
                     "balayage dans un autre corps : le profil doit être "
                     "d'un seul tenant")
             profile = (copy, ["Face1"])
-        return {"Profile": profile, "Spine": spine}, copies
+        links = {"Profile": profile, "Spine": spine}
+        if getattr(feature, "AuxiliarySpine", None):
+            links["AuxiliarySpine"], _ = entering(feature.AuxiliarySpine,
+                                                  "Courbe guide liée")
+        return links, copies
 
     @staticmethod
     def _set_link(feature, prop, value):

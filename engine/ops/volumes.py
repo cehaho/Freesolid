@@ -149,9 +149,12 @@ OPS = (
        undo=True, preview=True,
        no_replay="plusieurs profils (Sections), pas get_params"),
                                        # optional: subtractive, ruled, closed
+    # orientation follow | fixed | curvature | guide (avec ``guide``) ;
+    # corner miter | round.
     Op("add_sweep", Req(("profile", str), ("spine", str),
                         optional={"merge": bool, "body": str,
-                                  "bodies": list}),
+                                  "bodies": list, "orientation": str,
+                                  "guide": str, "corner": str}),
        undo=True, preview=True,
        no_replay="Profile + Spine, pas get_params"),  # optional: subtractive
     Op("add_helix", Req(("pitch", float), ("height", float),

@@ -1208,10 +1208,54 @@ class SolidsMixin:
         self._body = body
         return self.get_tree()
 
+    #: Comment le profil d'un balayage tourne le long de sa trajectoire :
+    #: il la suit, garde sa direction de départ, suit la courbure (une
+    #: hélice) ou une courbe guide.
+    _SWEEP_ORIENTATIONS = {"follow": "Standard", "fixed": "Fixed",
+                           "curvature": "Frenet", "guide": "Auxiliary"}
+    #: Coins vifs de la trajectoire. Sans traitement (« none », le défaut
+    #: de FreeCAD), une trajectoire à angle droit perd en silence tout ce
+    #: qui suit le coin : gardé pour les balayages d'avant, pas proposé.
+    _SWEEP_CORNERS = {"miter": "Right corner", "round": "Round corner",
+                      "none": "Transformed"}
+
+    #: Courbes 3D qu'un balayage prend pour trajectoire ou courbe guide.
+    _RAIL_CURVES = ("Part::Feature", "Part::Helix")
+
+    @staticmethod
+    def _sweep_choice(table, value):
+        from engine.kernel import KernelError
+        if str(value) not in table:
+            raise KernelError(
+                "balayage : option inconnue « {} » — attendu : {}".format(
+                    value, ", ".join(table)))
+        return table[str(value)]
+
+    def _sweep_failure(self, pipe, exc):
+        """Le refus d'un balayage : avec une courbe guide, FreeCAD dit
+        seulement « command not done »."""
+        from engine.kernel import KernelError
+        if (pipe is None or str(getattr(pipe, "Mode", "")) != "Auxiliary"
+                or "Invalid" not in (pipe.State or ())):
+            return exc
+        return KernelError(
+            "balayage : la courbe guide ne couvre pas toute la trajectoire "
+            "— prolongez-la un peu au-delà des deux bouts")
+
+    def _set_sweep_guide(self, pipe, guide):
+        """La courbe guide d'un balayage. ``AuxiliaryCurvilinear`` à faux :
+        en 26.3, vrai (son défaut) gonfle le balayage hors de son profil."""
+        self._set_link(pipe, "AuxiliarySpine", guide)
+        pipe.AuxiliaryCurvilinear = False
+
     def add_sweep(self, profile, spine, subtractive=False, merge=True,
-                  body=None, bodies=None):
+                  body=None, bodies=None, orientation="follow", guide=None,
+                  corner="miter"):
         """Balayage (ou enlèvement) : un profil suit une
         trajectoire — deux esquisses, souvent sur des plans différents.
+        ``orientation`` : ``_SWEEP_ORIENTATIONS`` ; ``guide`` : l'esquisse
+        ou la courbe 3D qui oriente le profil (elle ne change pas sa
+        taille) ; ``corner`` : ``_SWEEP_CORNERS``.
         ``merge``, ``body``, ``bodies`` : comme l'extrusion
         (``_result_body``) ; un enlèvement creuse le corps actif, et
         ``bodies`` ou, sans liste, les corps qu'il traverse
@@ -1222,22 +1266,18 @@ class SolidsMixin:
         )
         active = self._require_body()
         doc = self._require_doc()
+        mode = self._sweep_choice(self._SWEEP_ORIENTATIONS, orientation)
+        transition = self._sweep_choice(self._SWEEP_CORNERS, corner)
         section = self._get_sketch(str(profile))
         # La trajectoire : une esquisse OU une courbe 3D (Part::Feature).
-        path = doc.getObject(str(spine))
-        if (path is None
-                or path.TypeId not in ("Sketcher::SketchObject",
-                                       "Part::Feature")
-                or not getattr(path, "Shape", None)
-                or not path.Shape.Edges):
-            raise KernelError(
-                "trajectoire inconnue : {} (esquisse ou courbe 3D)".format(
-                    spine))
+        path = self._sweep_rail(spine)
         if section.Name == path.Name:
             raise KernelError("profil et trajectoire doivent être "
                               "différents")
-        sketches = [section] + ([path] if path.TypeId == "Sketcher::"
-                                "SketchObject" else [])
+        rail = self._sweep_guide(guide, section.Name, path.Name) if (
+            orientation == "guide") else None
+        sketches = [section] + [o for o in (path, rail) if getattr(
+            o, "TypeId", "") == "Sketcher::SketchObject"]
         if subtractive:
             body, made, fused = active, False, []
         else:
@@ -1245,29 +1285,32 @@ class SolidsMixin:
                                                   bodies=bodies)
         type_id = ("PartDesign::SubtractivePipe" if subtractive
                    else "PartDesign::AdditivePipe")
-        binder = None
+        binders = []
         helpers = []
         pipe = None
-        try:
-            if path.TypeId == "Part::Feature":
+
+        def entering(source, label, curve_label):
+            """``source``, ou le liant qui la fait entrer dans le corps."""
+            if source.TypeId in self._RAIL_CURVES:
                 # PartDesign n'accepte que des liens internes au corps
                 # (« out of the allowed scope » sinon) : un SubShapeBinder
                 # importe la courbe 3D dans le corps.
-                binder = body.newObject("PartDesign::SubShapeBinder",
-                                        "SpineBinder")
-                try:
-                    binder.Support = [(path, ("",))]
-                except TypeError:
-                    binder.Support = (path, [""])
-                binder.Label = self._t("Trajectoire — {}").format(path.Label)
+                binder = self._curve_binder(body, source, curve_label)
+                binders.append(binder)
                 doc.recompute()
-                path = binder
-            else:
-                # Esquisse d'un autre corps : un liant caché, comme le profil.
-                copy = self._profile_copy(body, path, "Trajectoire liée")
-                if copy is not None:
-                    helpers.append(copy)
-                    path = copy
+                return binder
+            # Esquisse d'un autre corps : un liant caché, comme le profil.
+            copy = self._profile_copy(body, source, label)
+            if copy is None:
+                return source
+            helpers.append(copy)
+            return copy
+
+        try:
+            path = entering(path, "Trajectoire liée", "Trajectoire — {}")
+            if rail is not None:
+                rail = entering(rail, "Courbe guide liée",
+                                "Courbe guide — {}")
             copy = self._profile_copy(body, section)
             if copy is not None:
                 helpers.insert(0, copy)
@@ -1281,29 +1324,66 @@ class SolidsMixin:
                         "être d'un seul tenant")
             pipe = body.newObject(type_id, type_id.split("::")[-1])
             pipe.Profile = (copy, ["Face1"]) if copy is not None else section
-            try:
-                pipe.Spine = path
-            except TypeError:
-                pipe.Spine = (path, ("",))
+            self._set_link(pipe, "Spine", path)
+            if rail is not None:
+                self._set_sweep_guide(pipe, rail)
+            pipe.Mode = mode
+            pipe.Transition = transition
             pipe.Label = label_for_type(type_id, self.lang)
             # Les liants partent avec le balayage, celui de la courbe 3D
             # compris : un corps neuf n'en garde rien.
             self._own_thin_helpers(
-                pipe, helpers + ([binder] if binder is not None else []))
+                pipe, helpers + binders)
             helpers += self._fuse_result(body, pipe, fused)
             self._recompute()
             if subtractive:
                 self._cut_others(body, pipe, bodies)
-        except Exception:
+        except Exception as exc:
+            refusal = self._sweep_failure(pipe, exc)
             if pipe is not None:
                 self._undo_cut_others(pipe)
             self._remove_all(([body] if made else [])
-                             + ([binder] if binder is not None else [])
-                             + helpers
+                             + binders + helpers
                              + ([pipe] if pipe is not None else []))
-            raise
+            raise refusal
         self._body = body
         return self.get_tree()
+
+    def _sweep_rail(self, name):
+        """L'esquisse ou la courbe 3D ``name`` : une trajectoire ou une
+        courbe guide."""
+        from engine.kernel import KernelError
+        rail = self._require_doc().getObject(str(name)) if name else None
+        if (rail is None
+                or rail.TypeId not in ("Sketcher::SketchObject",
+                                       *self._RAIL_CURVES)
+                or not getattr(rail, "Shape", None)
+                or not rail.Shape.Edges):
+            raise KernelError(
+                "trajectoire inconnue : {} (esquisse ou courbe 3D)".format(
+                    name))
+        return rail
+
+    def _sweep_guide(self, name, profile, spine):
+        """La courbe guide ``name``, autre que le profil et la trajectoire
+        (leurs noms)."""
+        from engine.kernel import KernelError
+        if not name:
+            raise KernelError("balayage : choisissez la courbe guide")
+        if str(name) in (profile, spine):
+            raise KernelError("la courbe guide doit être différente du "
+                              "profil et de la trajectoire")
+        return self._sweep_rail(name)
+
+    def _curve_binder(self, body, curve, label):
+        """Le liant qui fait entrer une courbe 3D dans ``body``."""
+        binder = body.newObject("PartDesign::SubShapeBinder", "SpineBinder")
+        try:
+            binder.Support = [(curve, ("",))]
+        except TypeError:
+            binder.Support = (curve, [""])
+        binder.Label = self._t(label).format(curve.Label)
+        return binder
 
     #: Lissages et balayages : leurs profils, leur trajectoire, se
     #: re-choisissent à la réédition (``_set_swept_params``).
@@ -1334,7 +1414,7 @@ class SolidsMixin:
             if source is None:
                 return None
             out = {"name": source.Name, "label": source.Label}
-            if source.TypeId == "Part::Feature":
+            if source.TypeId in self._RAIL_CURVES:
                 out["curve"] = True   # une courbe 3D, du dossier des surfaces
             return out
 
@@ -1350,7 +1430,19 @@ class SolidsMixin:
         profile, spine = entry(obj.Profile), entry(obj.Spine)
         if profile is None or spine is None:
             return None
-        return {"kind": "sweep", "profile": profile, "spine": spine}
+
+        def word(table, value):
+            return next((key for key, prop in table.items()
+                         if prop == str(value)), None)
+
+        # Une orientation que la création n'offre pas (fichier fait dans
+        # FreeCAD) : None, la réédition la laisse.
+        spec = {"kind": "sweep", "profile": profile, "spine": spine,
+                "orientation": word(self._SWEEP_ORIENTATIONS, obj.Mode),
+                "corner": word(self._SWEEP_CORNERS, obj.Transition)}
+        if spec["orientation"] == "guide":
+            spec["guide"] = entry(obj.AuxiliarySpine)
+        return spec
 
     def _swept_helpers(self, obj):
         """Les liants cachés de ``obj`` : esquisse d'un autre corps, courbe
@@ -1368,7 +1460,7 @@ class SolidsMixin:
         from engine.kernel import KernelError
         doc = self._require_doc()
         source = doc.getObject(str(name)) if name else None
-        kinds = (("Sketcher::SketchObject", "Part::Feature") if spine
+        kinds = (("Sketcher::SketchObject", *self._RAIL_CURVES) if spine
                  else ("Sketcher::SketchObject",))
         if (source is None or source.TypeId not in kinds
                 or not getattr(source, "Shape", None)
@@ -1383,15 +1475,11 @@ class SolidsMixin:
         for helper in self._swept_helpers(obj):
             if self._swept_source(obj, helper) is source:
                 return helper, None
-        if source.TypeId == "Part::Feature":
+        if source.TypeId in self._RAIL_CURVES:
             # Comme à la création : la courbe 3D entre par un liant.
-            helper = body.newObject("PartDesign::SubShapeBinder",
-                                    "SpineBinder")
-            try:
-                helper.Support = [(source, ("",))]
-            except TypeError:
-                helper.Support = (source, [""])
-            helper.Label = self._t("Trajectoire — {}").format(source.Label)
+            helper = self._curve_binder(
+                body, source, "Courbe guide — {}" if label
+                == "Courbe guide liée" else "Trajectoire — {}")
         else:
             helper = self._profile_copy(body, source, label)
         self._own_thin_helpers(obj, [helper])
@@ -1405,19 +1493,20 @@ class SolidsMixin:
     def _set_swept_params(self, obj, values):
         """``set_params`` d'un lissage — ``profiles`` (noms d'esquisses, dans
         l'ordre du lissage), ``ruled``, ``closed`` — ou d'un balayage —
-        ``profile``, ``spine``. Une esquisse d'un autre corps entre par un
+        ``profile``, ``spine``, ``orientation``, ``guide``, ``corner``. Une esquisse d'un autre corps entre par un
         liant caché, comme à la création ; celui d'un profil retiré part.
         Les autres clés (corps concernés, « Fusionner ») suivent par
         ``set_params``. Tout ou rien."""
         from engine.kernel import KernelError, _explain
         loft = "Loft" in obj.TypeId
-        keys = ("profiles", "ruled", "closed") if loft else ("profile",
-                                                             "spine")
+        keys = (("profiles", "ruled", "closed") if loft
+                else self._SWEEP_PICKS)
         values = dict(values)
         picks = {key: values.pop(key) for key in keys if key in values}
         doc = self._require_doc()
         props = (("Profile", "Sections", "Ruled", "Closed") if loft
-                 else ("Profile", "Spine"))
+                 else ("Profile", "Spine", "AuxiliarySpine",
+                       "AuxiliaryCurvilinear", "Mode", "Transition"))
         saved = [(prop, getattr(obj, prop)) for prop in props]
         made = []
         try:
@@ -1476,15 +1565,16 @@ class SolidsMixin:
                                                  spine=True)
                     if new is not None:
                         made.append(new)
-                    try:
-                        obj.Spine = link
-                    except TypeError:
-                        obj.Spine = (link, ("",))
+                    self._set_link(obj, "Spine", link)
+                made += self._set_sweep_options(obj, picks, spec, profile,
+                                                spine)
             if values:
                 self.set_params(obj.Name, values)
             else:
                 self._recompute()
         except Exception as exc:  # noqa: BLE001
+            if not loft:
+                exc = self._sweep_failure(obj, exc)
             for prop, value in saved:
                 try:
                     setattr(obj, prop, value)
@@ -1508,13 +1598,41 @@ class SolidsMixin:
         # Les liants des profils retirés partent.
         used = {self._as_object(link) for link in
                 [obj.Profile] + list(getattr(obj, "Sections", None) or [])
-                + [getattr(obj, "Spine", None)]}
+                + [getattr(obj, "Spine", None),
+                   getattr(obj, "AuxiliarySpine", None)]}
         dropped = [h for h in self._swept_helpers(obj) if h not in used]
         for helper in dropped:
             doc.removeObject(helper.Name)
         if dropped:
             self._recompute()
         return self.get_tree()
+
+    #: Clés de ``set_params`` d'un balayage.
+    _SWEEP_PICKS = ("profile", "spine", "orientation", "guide", "corner")
+
+    def _set_sweep_options(self, obj, picks, spec, profile, spine):
+        """Orientation, courbe guide et coins re-choisis d'un balayage dont
+        ``profile`` et ``spine`` sont les noms. Rend les liants neufs."""
+        if "corner" in picks:
+            obj.Transition = self._sweep_choice(
+                self._SWEEP_CORNERS, picks["corner"])
+        mode = (self._sweep_choice(self._SWEEP_ORIENTATIONS,
+                                   picks["orientation"])
+                if "orientation" in picks else str(obj.Mode))
+        made = []
+        if mode == "Auxiliary":
+            guide = str(picks.get("guide")
+                        or (spec.get("guide") or {}).get("name", ""))
+            self._sweep_guide(guide, profile, spine)
+            if "guide" in picks:
+                link, new = self._swept_link(obj, guide, "Courbe guide liée",
+                                             spine=True)
+                self._set_sweep_guide(obj, link)
+                made += [new] if new is not None else []
+        elif getattr(obj, "AuxiliarySpine", None):
+            obj.AuxiliarySpine = None
+        obj.Mode = mode
+        return made
 
     def add_helix(self, pitch, height, sketch=None, angle=0.0):
         """Hélice additive (ressort, filet réel) — le profil tourne autour
@@ -2050,9 +2168,14 @@ class SolidsMixin:
         body = self._require_body()
         doc = self._require_doc()
         originals = self._pattern_originals(features)
+        before = body.Tip
         feature = body.newObject(type_id, type_id.split("::")[-1])
         feature.Originals = originals
-        configure(feature)
+        try:
+            configure(feature)
+        except KernelError:
+            self._drop_failed_feature(body, doc, feature, before)
+            raise
         feature.Label = label_for_type(type_id, self.lang)
         # FreeCAD 1.0 laisse le Tip sur l'original après newObject d'un
         # Transformed : la répétition existe alors sans devenir le solide
@@ -2152,7 +2275,7 @@ class SolidsMixin:
     def add_linear_pattern(self, length, count, axis="X", features=None,
                            edge=None, spacing=False, reversed=False,
                            length2=None, count2=None, axis2=None, edge2=None,
-                           reversed2=False, scope=None):
+                           reversed2=False, scope=None, skip=None):
         """Réseau linéaire d'une ou plusieurs fonctions le long d'un axe
         ou d'une arête droite — et, avec ``count2``, d'une deuxième
         direction (``axis2`` ou ``edge2``, ``length2``) : un quadrillage.
@@ -2161,7 +2284,8 @@ class SolidsMixin:
         pas entre deux occurrences (de même pour ``length2``).
         ``features`` : noms des fonctions à répéter. Absent : la dernière
         fonction additive ou soustractive. ``scope`` : corps concernés,
-        voir ``_transform``.
+        voir ``_transform``. ``skip`` : occurrences à sauter
+        (``engine/skipinstances.py``).
         """
         from engine.kernel import KernelError
         direction = self._pattern_direction(axis, edge)
@@ -2202,18 +2326,21 @@ class SolidsMixin:
                     feature.Length2 = extent
                 if reversed2:
                     feature.Reversed2 = True
+            if skip:
+                setattr(feature, *self._skip_value(feature, skip))
         return self._transform("PartDesign::LinearPattern", configure,
                                features=features, scope=scope)
 
     def add_polar_pattern(self, count, angle=360.0, axis="Z", features=None,
-                          edge=None, reversed=False, scope=None):
+                          edge=None, reversed=False, scope=None, skip=None):
         """Réseau circulaire d'une ou plusieurs fonctions autour d'un
         axe d'origine, d'une arête droite ou de l'axe d'une arête
         circulaire (``edge``).
 
         ``features`` : noms des fonctions à répéter. Absent : la dernière
         fonction additive ou soustractive du corps actif. ``scope`` :
-        corps concernés, voir ``_transform``.
+        corps concernés, voir ``_transform``. ``skip`` : occurrences à
+        sauter (``engine/skipinstances.py``).
         """
         from engine.kernel import KernelError
         axis_ref = self._pattern_direction(axis, edge)
@@ -2227,6 +2354,8 @@ class SolidsMixin:
                 feature.Reversed = True
             feature.Angle = float(angle)
             feature.Occurrences = occurrences
+            if skip:
+                setattr(feature, *self._skip_value(feature, skip))
         return self._transform("PartDesign::PolarPattern", configure,
                                features=features, scope=scope)
 
@@ -2238,7 +2367,7 @@ class SolidsMixin:
     _PATTERN_PICKS = ("features", "axis", "edge", "reversed", "plane",
                       "mirror_face", "mirror_datum",
                       "mode", "dir2", "axis2", "edge2", "reversed2",
-                      "length2")
+                      "length2", "skip")
 
     #: Ce que compte la « Distance » d'un réseau linéaire, dans les mots
     #: de la création : le pas entre deux occurrences, ou la longueur
@@ -2321,6 +2450,7 @@ class SolidsMixin:
         state.update(self._pattern_link_state(
             obj.Direction if linear else obj.Axis, base))
         state["reversed"] = bool(obj.Reversed)
+        state["skip"] = self._skip_state(obj)
         if linear:
             state["mode"] = ("spacing" if self._counts_in_pitch(obj)
                              else "extent")
@@ -2420,6 +2550,8 @@ class SolidsMixin:
             put("Direction" if linear else "Axis", link)
         if "reversed" in picks:
             put("Reversed", flag("reversed"))
+        if "skip" in picks:
+            put(*self._skip_value(obj, picks["skip"]))
         second = [key for key in picks
                   if key in ("dir2", "axis2", "edge2", "reversed2", "length2")]
         if second and not linear:

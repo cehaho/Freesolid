@@ -73,6 +73,7 @@ from engine.solids import SolidsMixin
 from engine.bodyfuse import BodyFuseMixin
 from engine.bodyscope import BodyScopeMixin
 from engine.bodypattern import BodyPatternMixin
+from engine.skipinstances import SkipInstancesMixin
 from engine.bodysolids import BodySolidsMixin
 from engine.removebodies import RemoveBodiesMixin
 from engine.tree import TreeMixin
@@ -325,7 +326,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -1241,9 +1242,13 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
                     and not self._is_internal_tool(o)])
             if op == "add_body_pattern":
                 # Le fantôme : les corps qui apparaissent, pas le corps actif.
-                return self._bodies_mesh([
+                # Et où sont ses occurrences, pour celles qu'on saute.
+                mesh = self._bodies_mesh([
                     o for o in doc.Objects if o.TypeId == "PartDesign::Body"
                     and o.Name not in bodies and not self._is_internal_tool(o)])
+                mesh["occurrences"] = self._instance_points(
+                    self._body_pattern_hosts()[-1])
+                return mesh
             edited = (doc.getObject(str(params.get("feature") or ""))
                       if op == "set_params" else None)
             if getattr(edited, "TypeId", "") == "PartDesign::Plane":
@@ -1255,12 +1260,20 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
             if "FreeSolidBodyPattern" in getattr(edited, "PropertiesList", ()):
                 # Réédition d'un réseau de corps : ses copies, telles
                 # qu'elles deviennent.
-                return self._bodies_mesh(
+                mesh = self._bodies_mesh(
                     list(self._body_pattern_copies(edited).values()))
+                mesh["occurrences"] = self._instance_points(edited)
+                return mesh
             if edited is not None and self._is_surface_obj(edited):
                 # Réédition d'une surface : elle-même, rééditée.
                 return self._bodies_mesh([edited])
-            return self.tessellate()
+            pattern = (edited if op == "set_params"
+                       else self._body.Tip if op in _PATTERN_PREVIEWS
+                       else None)
+            mesh = self.tessellate()
+            if pattern is not None and self._is_feature_pattern(pattern):
+                mesh["occurrences"] = self._instance_points(pattern)
+            return mesh
         finally:
             self._previewing = False
             self._body = active
@@ -1289,6 +1302,10 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
 #: Créations dont l'aperçu est une référence (axe, point, repère).
 _REFERENCE_PREVIEWS = frozenset({"add_datum_axis", "add_datum_point",
                                  "add_datum_cs"})
+
+
+#: Répétitions de fonctions dont l'aperçu dit où sont les occurrences.
+_PATTERN_PREVIEWS = frozenset({"add_linear_pattern", "add_polar_pattern"})
 
 
 #: Ops recorded as one undo step each. Left out on purpose: document

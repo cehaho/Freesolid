@@ -5126,7 +5126,8 @@ def p119_repetition_rechoisit_au_rang(self, mark, report, etat):
     call("undo")
     report["p119_repetition_rechoisit_fonctions_et_direction"] = (
         listed == {"features": [first.Name], "axis": "X", "edge": None,
-                   "reversed": False, "mode": "spacing", "dir2": False}
+                   "reversed": False, "skip": [], "mode": "spacing",
+                   "dir2": False}
         and at_rank and rechosen and on_edge
         and state(self.get_tree(), linear.Name) == listed and clean())
 
@@ -5252,7 +5253,8 @@ def p120_repetition_de_corps_rechoisit(self, mark, report, etat):
     call("undo")
     report["p120_corps_et_direction"] = (
         listed == {"sources": [a.Name], "axis": "X", "edge": None,
-                   "reversed": False, "mode": "spacing", "dir2": False}
+                   "reversed": False, "skip": [], "mode": "spacing",
+                   "dir2": False}
         and both.get("ok") is True and moved
         and extent.get("ok") is True and spread
         and along.get("ok") is True and lifted and on_edge
@@ -6022,7 +6024,8 @@ def p129_lissage_balayage_rechoisissent(self, mark, report, etat):
                              spline=True)["surfaces"][-1]["name"]
     self.add_sweep(big, short)
     pipe = body.Tip
-    first = spec(pipe) == {"kind": "sweep",
+    first = spec(pipe) == {"kind": "sweep", "orientation": "follow",
+                           "corner": "miter",
                            "profile": {"name": big, "label": self._doc
                                        .getObject(big).Label},
                            "spine": {"name": short, "label": self._doc
@@ -8382,3 +8385,264 @@ def p174_percage_faces_coplanaires(self, mark, report, etat):
     report["p174_percage_faces_coplanaires"] = (
         hole.Shape.isValid() and len(bores) == 2
         and linked == ["Coincident", "Coincident"])
+
+
+def p190_occurrences_sautees(self, mark, report, etat):
+    mark("p190: une répétition saute des occurrences")
+    from engine.kernel import KernelError, dispatch
+
+    def call(op, **params):
+        """Par ``dispatch`` : un pas d'annulation, comme l'interface."""
+        answer = dispatch(self, op, params)
+        if not answer["ok"]:
+            raise KernelError(answer["error"])
+
+    def holes(shape):
+        return sorted({(round(f.Surface.Center.x), round(f.Surface.Center.y))
+                       for f in shape.Faces
+                       if type(f.Surface).__name__ == "Cylinder"})
+
+    def refuses(call):
+        try:
+            call()
+        except KernelError:
+            return True
+        return False
+
+    def drilled(name, x):
+        """Une plaque de 200 × 200, percée en (x, 0)."""
+        self.new_part(name)
+        self.add_rect_sketch(200, 200)
+        self.add_pad(10)
+        circle = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_circle(circle, x, 0, 3)
+        self.sketch_finish(circle)
+        self.add_pocket(through=True, midplane=True)
+        return self._require_body()
+
+    def state(name):
+        return next(f for f in self.get_tree()["features"]
+                    if f["name"] == name)["pattern"]
+
+    body = drilled("Occurrences sautées", 0)
+    plain = body.Tip
+    grid = {"length": 20, "count": 4, "spacing": True, "length2": 30,
+            "count2": 2}
+    if not self._can_skip():
+        # FreeCAD d'avant la 26.3 : refusé, la pièce reste.
+        report["p190_occurrences_sautees"] = (
+            refuses(lambda: self.add_linear_pattern(skip=[[1, 0]], **grid))
+            and body.Tip is plain and self.get_tree()["can_skip"] is False)
+        report["p190_circulaire_sautee"] = True
+        report["p190_corps_creuses_sans_les_sautees"] = True
+    else:
+        every = {(x, y) for x in (0, 20, 40, 60) for y in (0, 30)}
+        shown = self.preview("add_linear_pattern",
+                             {**grid, "skip": [[1, 0]]})["occurrences"]
+        seen = sorted((*o["at"], *(round(c) for c in o["point"][:2]))
+                      for o in shown)
+        situated = seen == sorted(
+            (i, j, 20 * i, 30 * j) for i in range(4) for j in range(2)
+            if i or j)
+        self.add_linear_pattern(skip=[[1, 0], [2, 1]], **grid)
+        row = body.Tip
+        made = (holes(row.Shape) == sorted(every - {(20, 0), (40, 30)})
+                and state(row.Name)["skip"] == [[1, 0], [2, 1]])
+        call("set_params", feature=row.Name, values={"skip": [[3, 0]]})
+        edited = holes(row.Shape) == sorted(every - {(60, 0)})
+        self.undo()
+        row = body.Tip
+        undone = holes(row.Shape) == sorted(every - {(20, 0), (40, 30)})
+        # Moins d'occurrences, puis autant : la sautée le reste.
+        self.set_params(row.Name, {"count": 2})
+        self.set_params(row.Name, {"count": 4, "dir2": False})
+        kept = (holes(row.Shape) == [(0, 0), (40, 0), (60, 0)]
+                and state(row.Name)["skip"] == [[1, 0]])
+        original = (refuses(lambda: self.set_params(
+            row.Name, {"skip": [[0, 0]]}))
+            and holes(row.Shape) == [(0, 0), (40, 0), (60, 0)])
+        self.set_params(row.Name, {"skip": []})
+        back = holes(row.Shape) == [(0, 0), (20, 0), (40, 0), (60, 0)]
+        report["p190_occurrences_sautees"] = (
+            situated and made and edited and undone and kept and original
+            and back)
+
+        # Circulaire, autour d'une arête circulaire : les points tombent
+        # sur les trous.
+        self.new_part("Circulaire sautée")
+        disk = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_circle(disk, 0, 0, 50)
+        self.sketch_finish(disk)
+        self.add_pad(10)
+        circle = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_circle(circle, 30, 0, 3)
+        self.sketch_finish(circle)
+        self.add_pocket(through=True, midplane=True)
+        body = self._require_body()
+        turning = True
+        for edge in [i for i, e in enumerate(body.Shape.Edges)
+                     if type(e.Curve).__name__ == "Circle"
+                     and e.Curve.Radius > 40]:
+            shown = self.preview("add_polar_pattern", {
+                "count": 5, "angle": 200, "edge": edge})["occurrences"]
+            call("add_polar_pattern", count=5, angle=200, edge=edge,
+                 skip=[[2, 0]])
+            ring = body.Tip
+            points = {o["at"][0]: tuple(round(c) for c in o["point"][:2])
+                      for o in shown}
+            left = [p for p in points.values() if p != points[2]]
+            turning = (turning and len(points) == 4
+                       and [p for p in holes(ring.Shape) if p != (0, 0)]
+                       == sorted(left + [(30, 0)])
+                       and state(ring.Name)["skip"] == [[2, 0]])
+            self.undo()
+        report["p190_circulaire_sautee"] = turning
+
+        # Un autre corps traversé : la sautée ne le creuse pas non plus.
+        body = drilled("Corps creusés", 0)
+        self.add_rect_sketch(200, 200)
+        self.add_pad(5, reversed=True, merge=False)
+        other = self._require_body()
+        self.set_active_body(body.Name)
+        self.add_linear_pattern(20, 3, spacing=True, skip=[[1, 0]])
+        row = body.Tip
+        cut = (0, 0) not in holes(other.Shape) and holes(other.Shape) == [
+            (40, 0)]
+        self.set_params(row.Name, {"skip": [[1, 0], [2, 0]]})
+        none = holes(other.Shape) == [] and holes(row.Shape) == [(0, 0)]
+        self.set_params(row.Name, {"skip": []})
+        report["p190_corps_creuses_sans_les_sautees"] = (
+            cut and none and holes(other.Shape) == [(20, 0), (40, 0)])
+
+    # Des corps : sur toutes les versions. Une copie supprimée à la main
+    # est une occurrence sautée, la réédition la fait revenir.
+    self.new_part("Corps sautés")
+    self.add_rect_sketch(10, 10)
+    self.add_pad(10)
+    source = self._require_body()
+    tree = self.add_body_pattern("linear", [source.Name], length=20, count=4,
+                                 spacing=True, skip=[[2, 0]])
+    host = self._body_pattern_hosts()[-1]
+
+    def ranks():
+        return sorted(key for _, key in self._body_pattern_copies(host))
+
+    first = ranks() == ["1", "3"] and len(tree["bodies"]) == 3
+    self.delete_feature(self._body_pattern_copies(host)[
+        (source.Name, "1")].Name)
+    deleted = ranks() == ["3"] and state(host.Name)["skip"] == [[1, 0],
+                                                                [2, 0]]
+    points = self.preview("set_params", {
+        "feature": host.Name, "values": {"skip": [[2, 0]]}})["occurrences"]
+    situated = sorted((o["at"][0], round(o["point"][0])) for o in points) == [
+        (1, 20), (2, 40), (3, 60)]
+    self.set_params(host.Name, {"skip": [[2, 0]]})
+    revived = ranks() == ["1", "3"]
+    self.set_params(host.Name, {"dir2": True, "count2": 2, "length2": 20,
+                                "skip": [[2, 0], [1, 1]]})
+    report["p190_corps_sautes"] = (
+        first and deleted and situated and revived
+        and ranks() == ["0,1", "1,0", "2,1", "3,0", "3,1"])
+
+
+def p191_options_du_balayage(self, mark, report, etat):
+    mark("p191: un balayage garde ses coins, son orientation, sa courbe "
+         "guide")
+    from engine.kernel import KernelError
+
+    def lines(plane, points):
+        sketch = self.sketch_start(plane=plane)["sketch"]
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            self.sketch_add_line(sketch, x1, y1, x2, y2)
+        self.sketch_finish(sketch)
+        return sketch
+
+    def box():
+        return lines("XY", [(-5, -3), (5, -3), (5, 3), (-5, 3), (-5, -3)])
+
+    def volume():
+        return round(float(self._require_body().Shape.Volume), 1)
+
+    def swept():
+        name = self._require_body().Tip.Name
+        return next(f for f in self.get_tree()["features"]
+                    if f["name"] == name)["swept"]
+
+    def refuses(call):
+        try:
+            call()
+        except KernelError:
+            return True
+        return False
+
+    # Un angle droit : sans traitement, FreeCAD perd la seconde branche.
+    self.new_part("Coins d'un balayage")
+    path = lines("XZ", [(0, 0), (0, 50), (50, 50)])
+    self.add_sweep(box(), path)
+    pipe = self._require_body().Tip
+    miter = volume() == 6000 and swept()["corner"] == "miter"
+    self.set_params(pipe.Name, {"corner": "round"})
+    rounded = 5900 < volume() < 6000 and swept()["corner"] == "round"
+    refused = (refuses(lambda: self.set_params(pipe.Name, {"corner": "x"}))
+               and 5900 < volume() < 6000)
+    report["p191_coins_du_balayage"] = miter and rounded and refused
+
+    # Un coude à 31° : la section garde sa direction, ou suit.
+    self.new_part("Orientation d'un balayage")
+    path = lines("XZ", [(0, 0), (0, 50), (30, 100)])
+    self.add_sweep(box(), path, orientation="fixed")
+    pipe = self._require_body().Tip
+    fixed = volume() == 6000 and swept()["orientation"] == "fixed"
+    self.set_params(pipe.Name, {"orientation": "follow"})
+    report["p191_orientation_du_balayage"] = (
+        fixed and volume() > 6400 and swept()["orientation"] == "follow")
+
+    # Une courbe guide en hélice : le profil fait un quart de tour, sans
+    # changer de taille.
+    self.new_part("Courbe guide")
+    path = lines("XZ", [(0, 0), (0, 70)])
+    profile = box()
+    curve = self.curve_helix(pitch=320, height=80, radius=10)[
+        "surfaces"][-1]["name"]
+    short = lines("XZ", [(10, 0), (10, 40)])
+    straight = lines("XZ", [(10, -5), (10, 80)])
+    self.add_sweep(profile, path, orientation="guide", guide=curve)
+    pipe = self._require_body().Tip
+    bounds = pipe.Shape.BoundBox
+    turned = (volume() == 4200 and bounds.YMax > 5
+              and bounds.XMax < 6.1 and bounds.YMax < 6.1
+              and swept()["guide"]["name"] == curve)
+    # Trop courte : refusée avec son motif, le balayage reste.
+    try:
+        self.set_params(pipe.Name, {"guide": short})
+        reason = ""
+    except KernelError as exc:
+        reason = str(exc)
+    kept = ("ne couvre pas toute la trajectoire" in reason
+            and volume() == 4200 and swept()["guide"]["name"] == curve
+            and refuses(lambda: self.set_params(pipe.Name, {"guide": path})))
+    # Une esquisse la remplace, rangée sous le balayage ; puis plus de
+    # guide : son liant part.
+    self.set_params(pipe.Name, {"guide": straight})
+    top = [f["name"] for f in self.get_tree()["features"]]
+    replaced = (volume() == 4200 and pipe.Shape.BoundBox.YMax < 3.1
+                and straight not in top and not self._swept_helpers(pipe))
+    self.set_params(pipe.Name, {"guide": curve})
+    self.set_params(pipe.Name, {"orientation": "follow"})
+    gone = ("guide" not in swept() and not self._swept_helpers(pipe)
+            and volume() == 4200)
+    report["p191_courbe_guide"] = turned and kept and replaced and gone
+
+    # Un ressort : la courbe hélice sert aussi de trajectoire.
+    self.new_part("Ressort")
+    curve = self.curve_helix(pitch=10, height=30, radius=10)[
+        "surfaces"][-1]["name"]
+    ring = self.sketch_start(plane="XZ")["sketch"]
+    self.sketch_add_circle(ring, 10, 0, 2)
+    self.sketch_finish(ring)
+    self.add_sweep(ring, curve, orientation="curvature")
+    length = 3 * math.hypot(2 * math.pi * 10, 10)
+    shape = self._require_body().Tip.Shape
+    report["p191_ressort"] = (
+        shape.isValid() and swept()["spine"]["curve"]
+        and abs(shape.Volume / (math.pi * 4 * length) - 1) < 0.03)

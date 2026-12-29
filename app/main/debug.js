@@ -159,6 +159,8 @@ export function installDebug(ctx) {
     /** Esquisse 3D ouverte : outil, définition, points et cotes à l'écran. */
     get sketch3dScreen() { return ctx.sketch3dTool?.screen() ?? null; },
     refresh: () => refresh(call("get_tree")),
+    /** Points des occurrences d'une répétition en cours d'édition. */
+    get occurrenceScreenPoints() { return ctx.occurrences.screen(); },
     get graphFeatureActive() { return ctx.graphFn.active; },
     get graphFeatureKind() { return ctx.graphFn.kind; },
     get graphFeatureErrorNode() { return ctx.graphFn.errorNode; },

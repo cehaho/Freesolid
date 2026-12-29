@@ -37,13 +37,16 @@
 //         paraît (« Arête » choisie dès qu'on clique une arête) ;
 //         edgeSet? — zone de plusieurs arêtes (congé…) : un clic simple
 //         dans la vue ajoute l'arête, un second la retire ;
+//         optional? — la zone peut rester vide : elle ne réclame rien, et
+//         ne devient pas active en apparaissant ;
+//         countText? — « {n} corps » d'une longue liste d'autre chose ;
 //         solids? — une zone de corps qui vise aussi un solide d'un corps ;
 //         samePlane? — avec oneFace : deux choix qui vont ensemble (faces
 //         au même plan), par défaut la même face ;
 //         coords? — une zone de positions montre, sous le compte, les
 //         deux coordonnées de chaque point dans le plan de sa face, à
 //         retaper (le point devient `typed`) }
-//         Une zone multiple de corps (ou de surfaces) liste un objet par
+//         Une zone multiple de corps (surfaces, occurrences) liste un objet par
 //         ligne, chacun retirable (✕). La zone active — la dernière
 //         cliquée, ou tout juste apparue — prend les clics de la vue.
 //       { type: "text", key, label, value?, placeholder?, unit? }
@@ -127,7 +130,8 @@ export function selectionLineGuides(groups, values) {
     if (!groupShown(group, values)) continue;
     for (const row of group.rows ?? []) {
       if (row.showIf && !row.showIf(values ?? {})) continue;
-      if (row.type === "selection" && !selectionFilled(values?.[row.key])) {
+      if (row.type === "selection" && !row.optional
+          && !selectionFilled(values?.[row.key])) {
         return true;
       }
     }
@@ -154,7 +158,7 @@ export function panelNotice(notice, { selectionGuides = false } = {}) {
 export function pendingHint(raw, groups, values) {
   if (typeof raw !== "string" || raw === "") return raw;
   const waiting = (groups ?? []).some((group) => (group.rows ?? []).some(
-    (row) => row.type === "selection"
+    (row) => row.type === "selection" && !row.optional
       && !selectionFilled(values?.[row.key])));
   return waiting ? { text: raw, tone: "guide" } : raw;
 }
@@ -194,23 +198,26 @@ export function movePosition(items, index, axis, value) {
     : { ...item, [["x", "y", "z"][axis]]: value, typed: true }));
 }
 
-/** Une zone d'objets entiers : des corps, des surfaces. */
+/** Une zone d'objets entiers : des corps, des surfaces, des occurrences. */
 export function objectZone(row) {
   return (row.accepts ?? ["face"]).every(
-    (kind) => kind === "body" || kind === "surface");
+    (kind) => kind === "body" || kind === "surface"
+      || kind === "occurrence");
 }
 
 /** La vue vise-t-elle des corps entiers ? Oui quand une zone de corps est
  *  visible et que c'est elle qu'on remplit : la zone active (`focus`),
  *  sinon la seule à prendre ses choix dans la vue — une zone de fonctions
- *  se remplit dans l'arbre. `rows` : les zones visibles. */
+ *  se remplit dans l'arbre, une zone d'occurrences par leurs points.
+ *  `rows` : les zones visibles. */
 export function bodyPicking(rows, focus) {
   const takes = (row) => (row.accepts ?? ["face"]).includes("body");
   if (!rows.some(takes)) return false;
   const focused = rows.find((row) => row.key === focus);
   if (focused) return takes(focused);
   return rows.every((row) => takes(row)
-    || (row.accepts ?? ["face"]).every((kind) => kind === "feature"));
+    || (row.accepts ?? ["face"]).every(
+      (kind) => kind === "feature" || kind === "occurrence"));
 }
 
 /** Un corps tel que la zone le garde : un solide seulement si elle en
@@ -451,11 +458,12 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         multiRow, current.items, pick, active.values) };
       active.focus = multiRow.key;
     } else {
-      // Première zone vide, sinon la dernière est remplacée — le
-      // balayage remplit Profil puis Trajectoire en deux clics.
+      // Première zone vide, sinon la zone active, sinon la dernière est
+      // remplacée — le balayage remplit Profil puis Trajectoire en deux
+      // clics.
       const target = rows.find(
         (r) => !selectionFilled(active.values[r.key]))
-        ?? rows[rows.length - 1];
+        ?? focused ?? rows[rows.length - 1];
       active.values[target.key] = zonePick(target, kind, value);
       active.focus = target.key;
     }
@@ -513,7 +521,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
    *  devient la zone active : c'est elle qu'on veut remplir. Rien à
    *  l'ouverture du panneau. */
   function followNewZones() {
-    const keys = shownZones().map((row) => row.key);
+    const keys = shownZones().filter((row) => !row.optional)
+      .map((row) => row.key);
     if (active.shownKeys) {
       const fresh = keys.filter((key) => !active.shownKeys.includes(key));
       if (fresh.length) active.focus = fresh[fresh.length - 1];
@@ -664,7 +673,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     const box = el("div", "pselect-box filled pbodies");
     if (value.items.length > 3) {
       const count = el("div", "pbodies-count");
-      count.textContent = t("{n} corps", { n: value.items.length });
+      count.textContent = t(row.countText ?? "{n} corps",
+        { n: value.items.length });
       box.append(count);
     }
     value.items.forEach((item, index) => {
