@@ -435,7 +435,9 @@ class SolidsMixin:
                 midplane=False, thin=None, merge=True, body=None,
                 bodies=None, **conditions):
         """Extrusion. ``conditions`` : voir ``engine.extrude`` —
-        cond, face, offset, taper, cond2, length2, face2, offset2, taper2.
+        cond, face, offset, taper, cond2, length2, face2, offset2, taper2 ;
+        ``vertex``, ``to_body``, ``start``, ``start_offset``,
+        ``start_face`` : voir ``engine.extrudeends``.
         ``thin`` : paroi mince, voir ``engine.extrude.thin_settings``.
         ``merge`` faux : un nouveau corps ; ``body`` : le corps où
         fusionner, le corps actif par défaut ; ``bodies`` : d'autres corps
@@ -456,9 +458,9 @@ class SolidsMixin:
             helpers += self._profile_helpers(body, profile, helpers)
             pad = body.newObject("PartDesign::Pad", "Pad")
             self._link_profile(pad, profile, helpers)
-            self._apply_extrude(pad, "pad", tip, length=length,
-                                reversed=reversed, midplane=midplane,
-                                **conditions)
+            helpers += self._apply_extrude(
+                pad, "pad", tip, length=length, reversed=reversed,
+                midplane=midplane, **conditions)
             pad.Label = self._t("Extrusion")
             if spec is not None:
                 self._mark_thin(pad, spec)
@@ -467,6 +469,7 @@ class SolidsMixin:
                 helpers += self._thin_cavity(body, pad, profile, spec)
             helpers += self._fuse_result(body, pad, fused)
             self._recompute()
+            self._check_body_arrival(pad)
         except KernelError:
             # Le corps neuf part en dernier, vidé d'abord.
             self._remove_all(([body] if made else [])
@@ -673,6 +676,11 @@ class SolidsMixin:
         cavity.SideType = plan["SideType"]
         # L'enlèvement part à l'opposé de l'extrusion.
         cavity.Reversed = not feature.Reversed
+        if "StartType" in feature.PropertiesList:
+            # Elle part du même endroit.
+            cavity.StartType = feature.StartType
+            cavity.StartOffset = feature.StartOffset
+            cavity.StartReference = feature.StartReference
         for prop in ("Length", "Length2"):
             cavity.setExpression(prop, plan.get(prop))
 
@@ -773,7 +781,8 @@ class SolidsMixin:
                 self._check_cavity(obj)
                 outer, inner = thin_cap_offsets(spec)
                 binders = [h for h in self._thin_helpers(obj)
-                           if h.TypeId == "PartDesign::SubShapeBinder"]
+                           if h.TypeId == "PartDesign::SubShapeBinder"
+                           and not getattr(h, "FreeSolidArrival", "")]
                 steps = [(outer, False), (inner, False)]
                 chain = binders
                 # Conditions rééditées : la cavité suit les côtés et le sens.
@@ -820,6 +829,7 @@ class SolidsMixin:
                 if (h in chain or (h.TypeId == "PartDesign::SubShapeBinder"
                                    and not getattr(h, "FreeSolidProfileCopy",
                                                    False)
+                                   and not getattr(h, "FreeSolidArrival", "")
                                    and self._is_thin_helper(h)))]
         cavities = [h for h in owned if h.TypeId == "PartDesign::Pocket"
                     and self._is_thin_helper(h)]
@@ -886,10 +896,13 @@ class SolidsMixin:
             except Exception:
                 pass
 
-    def _apply_extrude(self, obj, kind, tip, **params):
-        """Pose les propriétés calculées par ``engine.extrude``."""
+    def _apply_extrude(self, obj, kind, tip, vertex=None, to_body=None,
+                       start=None, start_offset=None, start_face=None,
+                       **params):
+        """Pose les propriétés calculées par ``engine.extrude``. Renvoie
+        l'objet caché de l'arrivée (sommet, corps), dans une liste."""
         from engine.kernel import KernelError
-        from engine.extrude import ExtrudeError, extrude_settings
+        from engine.extrude import ARRIVALS, ExtrudeError, extrude_settings
         try:
             props = extrude_settings(kind, **params)
         except (ExtrudeError, TypeError, ValueError) as exc:
@@ -909,8 +922,28 @@ class SolidsMixin:
                         "jusqu'à la face : la pièce n'a pas encore de face")
                 value = (tip, ["Face{}".format(int(value) + 1)])
             setattr(obj, name, value)
+        for name, value in self._start_props(obj, tip, start, start_offset,
+                                             start_face).items():
+            setattr(obj, name, value)
         if props.get("Offset"):
             obj.Offset = props["Offset"] * self._offset_factor(obj)
+        cond = params.get("cond")
+        if cond not in ARRIVALS:
+            return []
+        if cond == "corps" and to_body is None:
+            raise KernelError("jusqu'au corps : cliquez le corps d'arrivée")
+        try:
+            helper, links = self._arrival_helper(
+                obj, tip, vertex, to_body if cond == "corps" else None)
+            for name, value in links.items():
+                setattr(obj, name, value)
+            if cond == "corps":
+                self._aim_at_body(obj)
+        except KernelError:
+            self._remove_all([h for h in self._thin_helpers(obj)
+                              if getattr(h, "FreeSolidArrival", "")])
+            raise
+        return [helper]
 
     def _offset_factor(self, obj):
         """Facteur ±1 entre le décalage client et ``Offset`` de ``obj``
@@ -926,7 +959,14 @@ class SolidsMixin:
             profile = obj.Profile[0].Shape
             plane = profile.findPlane()
             axis = plane.Axis
-            toward = face.CenterOfMass - profile.BoundBox.Center
+            # Vu de l'endroit d'où part la fonction, pas de l'esquisse.
+            center = profile.BoundBox.Center
+            sketch = self._profile_sketch(obj)
+            if sketch is not None:
+                center = center + self._start_shift(
+                    obj, center, sketch.Placement.Rotation.multVec(
+                        self._app().Vector(0, 0, 1)))
+            toward = face.CenterOfMass - center
             if toward.dot(axis) < 0:
                 axis = axis * -1
             return offset_factor(kind, normal.dot(axis))
@@ -946,7 +986,9 @@ class SolidsMixin:
         """Conditions de fin d'une extrusion ou d'un enlèvement, dans les
         mots de la création (``engine.extrude.extrude_state``), plus
         ``face`` : la face d'arrivée, numéro d'une face de la pièce à son
-        rang (None sans elle). None sinon."""
+        rang (None sans elle), le sommet ou le corps d'arrivée
+        (``_arrival_state``) et le départ (``_start_state``). None
+        sinon."""
         from engine.extrude import extrude_state
         kind = self._EXTRUDE_KINDS.get(getattr(obj, "TypeId", ""))
         if kind is None:
@@ -960,8 +1002,12 @@ class SolidsMixin:
             # FreeCAD 1.0 : un booléen pour le plan milieu.
             props["SideType"] = ("Symmetric" if getattr(obj, "Midplane", False)
                                  else "One side")
+        props["Arrival"] = getattr(self._arrival_of(obj), "FreeSolidArrival",
+                                   None)
         state = extrude_state(kind, props)
         if state is not None:
+            state.update(self._arrival_state(obj))
+            state.update(self._start_state(obj))
             if state["offset"]:
                 state["offset"] *= self._offset_factor(obj)
             state["face"] = self._arrival_face(obj)
@@ -983,12 +1029,13 @@ class SolidsMixin:
         return int(found.group(1)) - 1 if found else None
 
     def _set_extrude_options(self, obj, options, previous, exprs_before,
-                             face=None):
+                             face=None, ends=None):
         """Pose les conditions rééditées (``options`` : propriété de
         ``_EXTRUDE_OPTIONS`` -> valeur) par-dessus celles de la fonction.
         ``face`` : la face d'arrivée re-choisie, numéro d'une face de la
-        pièce à son rang. ``previous`` reçoit de quoi tout défaire
-        (``set_params``)."""
+        pièce à son rang. ``ends`` : le sommet ou le corps d'arrivée et le
+        départ, re-choisis (``_EXTRUDE_END_KEYS``). ``previous`` reçoit de
+        quoi tout défaire (``set_params``)."""
         from engine.kernel import KernelError, _explain, parse_user_number
         from engine.extrude import ExtrudeError, extrude_options
         state = self._extrude_state(obj)
@@ -996,8 +1043,10 @@ class SolidsMixin:
             raise KernelError(
                 "{} : conditions de fin que la réédition ne sait pas "
                 "changer".format(obj.Label))
-        state.pop("face")
-        state.pop("alone")
+        was = {key: state.pop(key) for key in
+               ("face", "alone") + self._EXTRUDE_END_KEYS}
+        was["cond"] = state["cond"]
+        ends = dict(ends or {})
         for prop, value in options.items():
             name = self._EXTRUDE_OPTIONS[prop]
             if name in ("midplane", "reversed"):
@@ -1036,6 +1085,30 @@ class SolidsMixin:
                     or not 0 <= face < len(shape.Faces)):
                 raise KernelError("face inconnue : {}".format(face))
             props["UpToFace"] = (base, ["Face{}".format(face + 1)])
+        cond = state["cond"]
+        base = getattr(obj, "BaseFeature", None)
+        if {"start", "start_offset", "start_face"} & set(ends):
+            start = {key: ends.get(key, was[key]) for key in
+                     ("start", "start_offset", "start_face")}
+            props.update(self._start_props(
+                obj, base, start["start"], start["start_offset"],
+                start["start_face"] if start["start"] == "face" else None))
+        for key, name in (("vertex", "sommet"), ("to_body", "corps")):
+            if ends.get(key) is not None and cond != name:
+                raise KernelError("arrivée : la condition de fin ne prend "
+                                  "pas ce choix")
+        moved = (ends.get("vertex") is not None
+                 or ends.get("to_body") is not None)
+        if cond in ("sommet", "corps") and (moved or was["cond"] != cond):
+            if cond == "corps" and not ends.get("to_body"):
+                raise KernelError(
+                    "jusqu'au corps : cliquez le corps d'arrivée")
+            _, links = self._arrival_helper(
+                obj, base, ends.get("vertex"),
+                ends.get("to_body") if cond == "corps" else None)
+            props.update(links)
+        elif cond == "face" and was["cond"] == "sommet" and face is None:
+            raise KernelError("jusqu'à la face : cliquez la face d'arrivée")
         for prop, link in (("Type", "UpToFace"), ("Type2", "UpToFace2")):
             if (props.get(prop) == "UpToFace" and link not in props
                     and not getattr(obj, link, None)):
@@ -1067,6 +1140,8 @@ class SolidsMixin:
                 setattr(obj, prop, value)
             except Exception as exc:  # noqa: BLE001
                 raise KernelError(_explain(exc))
+        if cond == "corps":
+            self._aim_at_body(obj)
 
     def add_pocket(self, length=None, through=False, reversed=False,
                    sketch=None, midplane=False, cond=None, thin=None,
@@ -1097,9 +1172,9 @@ class SolidsMixin:
         if cond is None:
             cond = "travers" if (through or length is None) else "borgne"
         try:
-            self._apply_extrude(pocket, "pocket", tip, cond=cond,
-                                length=length, reversed=reversed,
-                                midplane=midplane, **conditions)
+            helpers += self._apply_extrude(
+                pocket, "pocket", tip, cond=cond, length=length,
+                reversed=reversed, midplane=midplane, **conditions)
         except KernelError:
             self._remove_all([pocket] + helpers)
             raise
@@ -1109,6 +1184,7 @@ class SolidsMixin:
         self._own_thin_helpers(pocket, helpers)
         try:
             self._recompute()
+            self._check_body_arrival(pocket)
             self._cut_others(body, pocket, bodies)
         except KernelError:
             self._undo_cut_others(pocket)
@@ -1116,14 +1192,22 @@ class SolidsMixin:
             raise
         return self.get_tree()
 
-    def add_datum_plane(self, base=None, face=None, offset=0.0, angle=0.0):
+    def add_datum_plane(self, base=None, face=None, offset=0.0, angle=0.0,
+                        mode=None, **given):
         """Plan de référence : décalé (et incliné) d'un plan d'origine ou
         d'une face — le prérequis des pièces qui ne s'empilent pas sur
-        les trois plans."""
+        les trois plans. ``mode`` : une autre façon de le définir, ses
+        appuis dans ``given`` (``engine.refplanes.PLANE_MODES``)."""
         from engine.kernel import KernelError
         body = self._require_body()
         doc = self._require_doc()
         App = self._app()
+        if mode not in (None, "offset"):
+            return self._add_plane_by(body, mode, base=base, face=face,
+                                      angle=angle or None, **given)
+        if given:
+            raise KernelError("propriété non éditable : {}".format(
+                sorted(given)[0]))
         plane = body.newObject("PartDesign::Plane", "DatumPlane")
         if face is not None:
             tip = getattr(body, "Tip", None)
@@ -1150,6 +1234,24 @@ class SolidsMixin:
         except KernelError:
             doc.removeObject(plane.Name)
             raise
+        return self.get_tree()
+
+    def _add_plane_by(self, body, mode, **given):
+        from engine.kernel import KernelError, _explain
+        # Une esquisse ou une courbe porte un plan sans pièce.
+        tip = (body.Tip if given.get("curve") is not None
+               else self._solid_tip("pas de solide pour porter ce plan"))
+        plane = body.newObject("PartDesign::Plane", "DatumPlane")
+        try:
+            self._define_plane(plane, tip, mode, **given)
+            plane.Label = self._t("Plan de référence")
+            self._recompute()
+        except Exception as exc:  # noqa: BLE001
+            helpers = self._thin_helpers(plane)
+            self._remove_all(helpers + [plane])
+            if isinstance(exc, KernelError):
+                raise
+            raise KernelError(_explain(exc))
         return self.get_tree()
 
     def add_loft(self, sketches, subtractive=False, ruled=False,
@@ -2980,24 +3082,29 @@ class SolidsMixin:
 
     def _hole_state(self, obj):
         """Perçage relu pour la réédition, dans les mots de la création :
-        ``{cut, cond, depth, cutDiameter, cutDepth, cutAngle}`` — une cote
-        que le type ne prend pas vaut None. None pour un perçage taraudé
-        ou d'un type que le panneau n'a pas."""
-        cuts = {value: word for word, value in self._HOLE_CUTS.items()}
+        ``{cut, cond, diameter, depth, cutDiameter, cutDepth, cutAngle}``, sa norme
+        ``{std, size, fit, headCustom, threadDepth}`` — une cote que le type
+        ne prend pas vaut None. None pour un perçage d'un type ou d'une
+        norme que le panneau n'a pas."""
+        from engine.holestandard import head_of, standard_of, tapped_blind
         depths = {value: word for word, value in self._HOLE_DEPTHS.items()}
-        cut = cuts.get(str(getattr(obj, "HoleCutType", "")))
         cond = depths.get(str(getattr(obj, "DepthType", "")))
-        if cut is None or cond is None or getattr(obj, "Threaded", False):
+        standard = standard_of(obj)
+        if standard is None or cond is None:
             return None
+        cut = head_of(obj)[0]
         def size(prop, wanted):
             value = self._prop_float(obj, prop) if wanted else 0.0
             return value if value > 0 else None
         return {
             "cut": cut, "cond": cond,
+            "diameter": size("Diameter", True),
             "depth": size("Depth", cond == "borgne"),
             "cutDiameter": size("HoleCutDiameter", cut != "none"),
             "cutDepth": size("HoleCutDepth", cut == "lamage"),
             "cutAngle": size("HoleCutCountersinkAngle", cut == "fraisage"),
+            **standard,
+            "threadDepth": size("ThreadDepth", tapped_blind(obj)),
         }
 
     #: Habillages dont les arêtes (ou la face) se re-choisissent.
@@ -3191,7 +3298,8 @@ class SolidsMixin:
 
     def add_hole(self, diameter, depth=None, through=False, cut="none",
                  cut_diameter=None, cut_depth=None, cut_angle=None,
-                 face=None, points=None, bodies=None, dims=None):
+                 face=None, points=None, bodies=None, dims=None,
+                 size=None, tapped=False, fit=None, thread_depth=None):
         """Perçage.
 
         Avec ``face`` et ``points`` (les centres cliqués sur la face, en
@@ -3205,6 +3313,13 @@ class SolidsMixin:
         tapé au clavier, ses deux coordonnées deviennent des cotes depuis
         l'origine de l'esquisse (comme une position cotée dans les
         modeleurs courants).
+
+        ``size`` (« M6 ») : perçage normalisé, la norme donne le diamètre
+        (``diameter`` ne sert plus) — celui de l'avant-trou si ``tapped``,
+        sinon le jeu de passage selon ``fit`` (etroit, normal, large). La
+        tête suit la norme, sauf si ``cut_diameter`` est donné.
+        ``thread_depth`` : profondeur du filetage d'un trou borgne (celle
+        du trou par défaut).
         """
         from engine.kernel import (
             KernelError,
@@ -3219,6 +3334,8 @@ class SolidsMixin:
                 "fraisage".format(cut))
         if float(diameter) <= 0:
             raise KernelError("le diamètre doit être positif")
+        if not size and (tapped or fit or thread_depth is not None):
+            raise KernelError("perçage : choisissez une taille")
         if points:
             if face is None:
                 raise KernelError("perçage : la face des positions manque")
@@ -3235,7 +3352,23 @@ class SolidsMixin:
         else:
             hole.DepthType = "Dimension"
             hole.Depth = float(depth)
-        hole.HoleCutType = cut_type
+        if not size:
+            hole.HoleCutType = cut_type
+        else:
+            try:
+                self._set_hole_standard(hole, {
+                    "std": "taraude" if tapped else "passage",
+                    "size": size, "fit": fit or "normal", "cut": cut,
+                    "headCustom": bool(cut_diameter)})
+                self._check_thread_depth(hole, thread_depth)
+                self._set_thread_depth(hole, thread_depth)
+            except KernelError:
+                doc.removeObject(hole.Name)
+                if points:
+                    doc.removeObject(profile.Name)
+                raise
+            if not cut_diameter:
+                cut_type = "None"  # la tête a déjà les cotes de la norme
         if cut_type != "None" and cut_diameter:
             hole.HoleCutDiameter = float(cut_diameter)
         if cut_type == "Counterbore" and cut_depth:
@@ -3245,7 +3378,10 @@ class SolidsMixin:
                 hole.HoleCutCountersinkAngle = float(cut_angle)
             except AttributeError:
                 pass  # renommée selon les versions ; l'angle par défaut sert
-        hole.Label = label_for_type("PartDesign::Hole", self.lang)
+        if size:
+            self._name_hole(hole)
+        else:
+            hole.Label = label_for_type("PartDesign::Hole", self.lang)
         try:
             self._recompute()
             self._cut_others(body, hole, bodies)

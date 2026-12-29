@@ -26,7 +26,8 @@
 // Rows: { type: "number", key, label, value, unit?, min?, step?, showIf?,
 //         lazy? — la valeur ne part qu'à la validation du champ (Entrée,
 //         sortie), pas à chaque frappe }
-//       { type: "select", key, options: [[value, label]…], value, label?,
+//       { type: "select", key, options: [[value, label, disabled?]…], value,
+//         label?,
 //         clears? — clé d'une zone que ce choix vide (un plan d'origine
 //         choisi remplace la face) }
 //       { type: "check",  key, label, value }
@@ -864,9 +865,10 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       if (row.unit) rowEl.append(el("span", "punit", row.unit));
     } else if (row.type === "select") {
       const select = document.createElement("select");
-      for (const [value, label] of row.options) {
+      for (const [value, label, disabled] of row.options) {
         const option = document.createElement("option");
         option.value = value;
+        option.disabled = !!disabled;
         option.textContent = t(label);
         select.append(option);
       }
@@ -1110,6 +1112,13 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     accepts: (kind) => active !== null
       && (selectionRows(kind).length > 0
           || (kind === "point3d" && findPointsRow() !== null)),
+    /** Le clic désigne un sommet : une zone de sommet est visible, et la
+     *  zone active n'attend pas autre chose (une face, un corps). */
+    wantsVertex: () => {
+      if (!active || !selectionRows("vertex").length) return false;
+      const focused = shownZones().find((row) => row.key === active.focus);
+      return !focused || (focused.accepts ?? ["face"]).includes("vertex");
+    },
     /** Une zone de plusieurs arêtes (`edgeSet`) prend les clics : le
      *  clic simple ajoute ou retire l'arête. */
     collectsEdges: () => active !== null

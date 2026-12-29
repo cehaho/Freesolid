@@ -4,6 +4,11 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+from engine.holestandard import (
+    KEYS as HOLE_STANDARD_KEYS, head_of, is_driven, standard_of, tapped_blind,
+)
+
+
 class EquationsMixin:
     # -- paramètres et équations ------------------------------------------
 
@@ -153,6 +158,10 @@ class EquationsMixin:
         # de la pièce à son rang, posée avec les conditions de fin.
         arrival = (values.pop("face", None)
                    if obj.TypeId in self._EXTRUDE_KINDS else None)
+        # Le sommet ou le corps où elle s'arrête, et d'où elle part.
+        ends = ({key: values.pop(key) for key in self._EXTRUDE_END_KEYS
+                 if key in values}
+                if obj.TypeId in self._EXTRUDE_KINDS else {})
         # Deux directions d'une révolution : l'angle de la seconde, ou
         # 0 / None pour revenir à une direction. Posé avant les cotes.
         two_way = ("angle2" in values and obj.TypeId in (
@@ -173,6 +182,15 @@ class EquationsMixin:
         # son esquisse se réécrit, avant les cotes.
         positions = (values.pop("positions", None)
                      if obj.TypeId == "PartDesign::Hole" else None)
+        # Sa norme : taille, taraudage, ajustement, tête normalisée. Dès
+        # qu'une taille le pilote, le type de tête passe aussi par elle.
+        norm = {}
+        if obj.TypeId == "PartDesign::Hole":
+            norm = {key: values.pop(key) for key in HOLE_STANDARD_KEYS
+                    if key in values}
+            if "cut" in values and (norm or (is_driven(obj)
+                                             and standard_of(obj))):
+                norm["cut"] = values.pop("cut")
         # Ce qu'une répétition re-choisit : ses fonctions, sa direction,
         # son sens, son plan, sa deuxième direction.
         pattern = ({key: values.pop(key) for key in self._PATTERN_PICKS
@@ -221,6 +239,16 @@ class EquationsMixin:
                 raise KernelError(_explain(exc))
         if positions is not None:
             self._set_hole_positions(obj, positions)
+        named = bool(norm) and self._hole_label_is_auto(obj)
+        if norm:
+            try:
+                self._set_hole_standard(obj, norm, previous)
+            except KernelError:
+                self._restore_props(obj, previous)
+                raise
+            if is_driven(obj) and "Diameter" in values:
+                self._restore_props(obj, previous)
+                raise KernelError("perçage : la taille donne le diamètre")
         if pattern:
             try:
                 self._set_pattern_picks(obj, pattern, values, previous)
@@ -299,10 +327,12 @@ class EquationsMixin:
             editable = editable + ("Reversed",)
         if obj.TypeId == "PartDesign::Hole":
             editable = editable + ("HoleCutType", "DepthType",
-                                   "HoleCutCountersinkAngle")
+                                   "HoleCutCountersinkAngle",
+                                   "ThreadDepth")
             # Le type d'abord : FreeCAD y remet les cotes de tête à ses
-            # valeurs, celles demandées passent après.
-            first = ("HoleCutType", "DepthType")
+            # valeurs, celles demandées passent après ; la profondeur du
+            # trou avant celle du filetage, qu'elle borne.
+            first = ("HoleCutType", "DepthType", "Depth")
             values = {**{p: values[p] for p in first if p in values},
                       **{p: v for p, v in values.items() if p not in first}}
         if obj.TypeId in self._EXTRUDE_KINDS:
@@ -310,14 +340,16 @@ class EquationsMixin:
             editable = editable + ("Length2", "FreeSolidThinReversed")
             options = {prop: values[prop] for prop in values
                        if prop in self._EXTRUDE_OPTIONS}
-            if options or arrival is not None:
+            if options or arrival is not None or ends:
                 values = {prop: value for prop, value in values.items()
                           if prop not in options}
                 try:
                     self._set_extrude_options(obj, options, previous,
-                                              exprs_before, face=arrival)
+                                              exprs_before, face=arrival,
+                                              ends=ends)
                 except KernelError:
                     self._restore_props(obj, previous)
+                    self._drop_unused_arrivals(obj)
                     raise
         if "FreeSolidBodyPattern" in obj.PropertiesList:
             # Réseau de corps : ses cotes sont des propriétés de l'hôte.
@@ -487,6 +519,10 @@ class EquationsMixin:
                     "épaisseur de paroi : valeur numérique attendue")
             previous.append((prop, exprs_before.get(prop),
                              getattr(obj, prop, None)))
+            if prop == "ThreadDepth":
+                previous.append(("ThreadDepthType", None,
+                                 obj.ThreadDepthType))
+                obj.ThreadDepthType = "Dimension"
             if isinstance(value, str):
                 number = parse_user_number(value)
                 if number is not None:
@@ -514,6 +550,21 @@ class EquationsMixin:
                 self._restore_props(obj, previous)
                 raise KernelError(_explain(exc))
         try:
+            if "ThreadDepth" in values:
+                asked_depth = values["ThreadDepth"]
+                if isinstance(asked_depth, str):
+                    asked_depth = parse_user_number(asked_depth)
+                self._check_thread_depth(obj, asked_depth)
+            if (obj.TypeId == "PartDesign::Hole" and "DepthType" in values
+                    and str(obj.DepthType) == "ThroughAll"
+                    and getattr(obj, "Threaded", False)):
+                # Devenu traversant : fileté sur toute sa longueur.
+                previous.append(("ThreadDepthType", None,
+                                 obj.ThreadDepthType))
+                self._set_thread_depth(obj)
+            if named:
+                previous.append(("Label", None, obj.Label))
+                self._name_hole(obj)
             self._sync_thin(obj)
             self._recompute()
             if merge is not None:
@@ -529,8 +580,12 @@ class EquationsMixin:
             if ((draft_neutral or (draft and draft_reversed is not None))
                     and self._draft_without_effect(obj)):
                 raise KernelError(self._DRAFT_NO_EFFECT)
+            if obj.TypeId in self._EXTRUDE_KINDS:
+                self._check_body_arrival(obj)
         except KernelError as exc:
             self._restore_props(obj, previous)
+            if obj.TypeId in self._EXTRUDE_KINDS:
+                self._drop_unused_arrivals(obj)
             try:
                 self._sync_thin(obj)
                 self._recompute()
@@ -541,6 +596,9 @@ class EquationsMixin:
             raise KernelError(
                 "{} — la pièce n'a pas été modifiée".format(exc))
         self._drop_unused_axis_tools()
+        if (obj.TypeId in self._EXTRUDE_KINDS
+                and self._drop_unused_arrivals(obj)):
+            self._recompute()
         return self.get_tree()
 
     def _settle_shell(self, obj):
@@ -657,15 +715,18 @@ class EquationsMixin:
             return self._EDITABLE_PROPS + ("Length2", "Occurrences2")
         if getattr(obj, "TypeId", "") == "PartDesign::Hole":
             # Perçage : les cotes que son type et sa condition de fin
-            # prennent.
-            cut = str(getattr(obj, "HoleCutType", ""))
+            # prennent ; le diamètre et la tête d'une norme ne se saisissent
+            # pas.
+            cut, custom = head_of(obj) or ("", False)
             blind = str(getattr(obj, "DepthType", "")) == "Dimension"
-            return (("Diameter",) + (("Depth",) if blind else ())
-                    + (("HoleCutDiameter",) if cut not in ("", "None")
+            return ((() if is_driven(obj) else ("Diameter",))
+                    + (("Depth",) if blind else ())
+                    + (("ThreadDepth",) if tapped_blind(obj) else ())
+                    + (("HoleCutDiameter",) if custom else ())
+                    + (("HoleCutDepth",) if custom and cut == "lamage"
                        else ())
-                    + (("HoleCutDepth",) if cut == "Counterbore" else ())
-                    + (("HoleCutCountersinkAngle",) if cut == "Countersink"
-                       else ()))
+                    + (("HoleCutCountersinkAngle",)
+                       if custom and cut == "fraisage" else ()))
         if getattr(obj, "TypeId", "") in ("PartDesign::Revolution",
                                           "PartDesign::Groove"):
             # Révolution : l'angle de la seconde direction quand elle existe

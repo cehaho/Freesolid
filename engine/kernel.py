@@ -58,10 +58,13 @@ from engine.sketchlayers import SketchLayersMixin
 from engine.docprops import DocPropsMixin
 from engine.vertexchamfer import VertexChamferMixin
 from engine.rib import RibMixin
+from engine.pickrepair import PickRepairMixin
 from engine.sketchpattern import SketchPatternMixin
 from engine.selectchain import SelectChainMixin
 from engine.materials import MaterialsMixin
 from engine.refgeom import REFERENCE_TYPES, RefGeomMixin
+from engine.refplanes import RefPlaneMixin
+from engine.extrudeends import ExtrudeEndsMixin
 from engine.clipboard import ClipboardMixin
 from engine.templates import TemplatesMixin
 from engine.treeorg import TreeOrgMixin
@@ -70,6 +73,7 @@ from engine.configs import ConfigsMixin
 from engine.splineedit import SplineEditMixin
 from engine.sketch3d import Sketch3dMixin
 from engine.solids import SolidsMixin
+from engine.holestandard import HoleStandardMixin
 from engine.bodyfuse import BodyFuseMixin
 from engine.bodyscope import BodyScopeMixin
 from engine.bodypattern import BodyPatternMixin
@@ -326,7 +330,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -484,18 +488,22 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
         self._sync_revolution_axes()
         self._sync_bar_booleans()
         doc.recompute()
+        self._repair_all_picks()
         self._frozen_failures = {}
         # Formes figées (suppression de face), copies d'un réseau de
         # corps, outils des corps concernés : ils suivent les fonctions
         # d'avant, une passe par niveau d'imbrication.
         for _ in range(8):
             changed = self._refresh_edge_axes()
+            changed = self._refresh_tangent_points() or changed
+            changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
             changed = self._refresh_removals() or changed
             changed = self._refresh_repetitions() or changed
             if not changed:
                 break
             doc.recompute()
+            self._repair_all_picks()
         if not self._assembly:
             self._report_progress("Reconstruction de l'arbre")
             self._plugins.run_after_recompute(self)
@@ -508,6 +516,7 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
         if broken:
             raise KernelError(" ; ".join(
                 self._broken_message(obj) for obj in broken))
+        self._note_picks()
 
     def _drop_failed_feature(self, body, doc, feature, previous_tip):
         """Retire une fonction refusée et rend la pointe au solide d'avant.
@@ -902,6 +911,11 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, BodyFuseMixin, BodyScopeM
             "freecadcmd": sys.executable or "",
             "freesolid": freesolid_version(),
             "platform": sys.platform,
+            # Ce que cette version de FreeCAD ne sait pas faire, l'interface
+            # le grise : le départ d'une extrusion et le plan à mi-distance
+            # datent de la 26.3.
+            "extrude_start": int(App.Version()[0]) >= 26,
+            "plane_middle": int(App.Version()[0]) >= 26,
             # L'esquisse ouverte, s'il y en a une : la page rechargée y
             # retourne au lieu de la laisser ouverte sans le montrer.
             "sketch": (self._sketch_session or {}).get("sketch", ""),
@@ -1432,6 +1446,10 @@ def _dispatch(kernel, op, params):
         # ne s'enregistre ni ne s'annule sur la vue au rang d'une fonction.
         kernel._end_rank_view()
     doc = kernel._doc if _transactional(kernel, op) else None
+    if doc is not None or op == "preview":
+        # Ce que prend chaque habillage, avant que l'opération ne change
+        # la pièce (un noyau de test peut ne pas le savoir).
+        getattr(kernel, "_note_picks", lambda: None)()
     if doc is not None:
         # Pendant une esquisse, la transaction porte le numéro de sa
         # session : Ctrl+Z dans l'esquisse ne défait que ses pas.

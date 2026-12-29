@@ -20,12 +20,23 @@ _TYPES = {
     "pad": {
         "borgne": "Length", "suivant": "UpToFirst", "dernier": "UpToLast",
         "travers": "UpToLast", "face": "UpToFace",
+        "sommet": "UpToFace", "corps": "UpToShape",
     },
     "pocket": {
         "borgne": "Length", "suivant": "UpToFirst", "dernier": "ThroughAll",
         "travers": "ThroughAll", "face": "UpToFace",
+        "sommet": "UpToFace", "corps": "UpToShape",
     },
 }
+
+#: Arrivées portées par un objet caché (``_arrival_helper``) : le plan qui
+#: passe par un sommet, le liant d'un autre corps. Première direction
+#: seulement.
+ARRIVALS = ("sommet", "corps")
+
+#: Départ client -> ``StartType`` (FreeCAD 26.3 et après).
+START_TYPES = {"esquisse": "Profile plane", "distance": "Offset",
+               "face": "Reference"}
 
 
 class ExtrudeError(ValueError):
@@ -36,7 +47,7 @@ def _side(kind, cond, length, face, offset, taper, suffix):
     """Propriétés d'un côté (``suffix`` = "" ou "2")."""
     cond = cond or "borgne"
     types = _TYPES[kind]
-    if cond not in types:
+    if cond not in types or (suffix and cond in ARRIVALS):
         raise ExtrudeError("condition de fin inconnue : {}".format(cond))
     props = {"Type" + suffix: types[cond]}
     if cond == "borgne":
@@ -54,6 +65,33 @@ def _side(kind, cond, length, face, offset, taper, suffix):
         # resserre) ; FreeCAD compte l'inverse.
         props["TaperAngle" + suffix] = -float(taper)
     return props
+
+
+def start_settings(start="esquisse", offset=0.0, face=None):
+    """Départ d'une extrusion : ``{StartType, StartOffset}``, et
+    ``StartReference`` (numéro de face à résoudre) quand elle part d'une
+    face. La distance se compte dans le sens de l'extrusion ; négative,
+    elle recule derrière l'esquisse."""
+    start = start or "esquisse"
+    if start not in START_TYPES:
+        raise ExtrudeError("départ inconnu : {}".format(start))
+    props = {"StartType": START_TYPES[start],
+             "StartOffset": float(offset or 0) if start == "distance"
+             else 0.0}
+    if start == "face":
+        if face is None:
+            raise ExtrudeError("départ : cliquez la face de départ")
+        props["StartReference"] = int(face)
+    return props
+
+
+def start_state(props):
+    """``(départ, distance)`` d'après ``StartType`` et ``StartOffset`` ;
+    absents (FreeCAD 1.1) : depuis l'esquisse."""
+    names = {value: key for key, value in START_TYPES.items()}
+    start = names.get(props.get("StartType"), "esquisse")
+    return start, (float(props.get("StartOffset") or 0.0)
+                   if start == "distance" else 0.0)
 
 
 def extrude_settings(kind, cond="borgne", length=None, face=None,
@@ -87,15 +125,20 @@ def extrude_settings(kind, cond="borgne", length=None, face=None,
 
 def extrude_state(kind, props):
     """Conditions d'une extrusion qui existe, dans les mots de la
-    création : ``{cond, midplane, reversed, taper, offset, cond2,
+    création (``props["Arrival"]`` : ``sommet`` ou ``corps`` quand un
+    objet caché porte l'arrivée) : ``{cond, midplane, reversed, taper, offset, cond2,
     taper2}`` (``cond2`` : None sur un seul côté). ``props`` : ses
     propriétés ``SideType``, ``Type``, ``Type2``, ``Reversed``,
     ``TaperAngle``, ``TaperAngle2``, ``Offset``. None quand le panneau
     ne sait pas la montrer (``UpToShape``, plan milieu non borgne…)."""
     names = {value: cond for cond, value in _TYPES[kind].items()
-             if cond != ("dernier" if kind == "pocket" else "travers")}
+             if cond != ("dernier" if kind == "pocket" else "travers")
+             and cond not in ARRIVALS}
     side = props.get("SideType", "One side")
     cond = names.get(props.get("Type"))
+    arrival = props.get("Arrival")
+    if arrival and _TYPES[kind].get(arrival) == props.get("Type"):
+        cond = arrival
     if cond is None:
         return None
     state = {"cond": cond, "midplane": side == "Symmetric",
@@ -130,6 +173,8 @@ def extrude_options(kind, cond="borgne", midplane=False, reversed=False,
     for value in (cond, cond2):
         if value is not None and value not in types:
             raise ExtrudeError("condition de fin inconnue : {}".format(value))
+    if cond2 in ARRIVALS:
+        raise ExtrudeError("condition de fin inconnue : {}".format(cond2))
     props = {"SideType": ("Symmetric" if midplane
                           else "Two sides" if cond2 else "One side"),
              "Type": types[cond],
@@ -137,6 +182,8 @@ def extrude_options(kind, cond="borgne", midplane=False, reversed=False,
              "TaperAngle": -float(taper or 0.0)}
     if cond == "face":
         props["Offset"] = float(offset or 0.0)
+    elif cond in ARRIVALS:
+        props["Offset"] = 0.0
     if cond2:
         props["Type2"] = types[cond2]
         props["TaperAngle2"] = -float(taper2 or 0.0)
@@ -160,9 +207,13 @@ def offset_factor(kind, facing):
     return -1.0 if along else 1.0
 
 
-def check_new_body(cond="borgne", cond2=None):
+def check_new_body(cond="borgne", cond2=None, start=None):
     """Extrusion qui ouvre un nouveau corps : rien n'arrête un « jusqu'à »
-    (pas de solide avant elle), seules les profondeurs borgnes valent."""
+    (pas de solide avant elle), seules les profondeurs borgnes valent ; ni
+    face d'où partir."""
+    if start == "face":
+        raise ExtrudeError(
+            "nouveau corps : départ depuis l'esquisse ou à une distance")
     if (cond or "borgne") != "borgne" or cond2 not in (None, "borgne"):
         raise ExtrudeError("nouveau corps : profondeur borgne ou plan milieu")
 

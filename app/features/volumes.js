@@ -62,7 +62,7 @@ function vec(normal) {
 
 export function holeSamePosition(a, b, values) {
   if (a.face !== b.face) return false;
-  const radius = Math.max((num(values?.diameter) || 0) / 2, 0.5);
+  const radius = Math.max((holeDiameter(values) || 0) / 2, 0.5);
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= radius;
 }
 
@@ -462,13 +462,88 @@ function revolved({ button, op, icon, title, merge = false }) {
 
 const EXTRUDE_CONDITIONS = {
   pad: [["borgne", "Borgne"], ["suivant", "Jusqu'au suivant"],
-        ["dernier", "Jusqu'au dernier"], ["face", "Jusqu'à la face"],
+        ["dernier", "Jusqu'au dernier"], ["sommet", "Jusqu'au sommet"],
+        ["face", "Jusqu'à la face"], ["corps", "Jusqu'au corps"],
         ["milieu", "Plan milieu"]],
   // Borgne d'abord, comme dans les modeleurs courants.
   pocket: [["borgne", "Borgne"], ["travers", "À travers tout"],
-           ["suivant", "Jusqu'au suivant"], ["face", "Jusqu'à la face"],
+           ["suivant", "Jusqu'au suivant"], ["sommet", "Jusqu'au sommet"],
+           ["face", "Jusqu'à la face"], ["corps", "Jusqu'au corps"],
            ["milieu", "Plan milieu"]],
 };
+
+// Ces arrivées et le plan milieu ne valent que pour la direction 1.
+const FIRST_SIDE_ONLY = ["sommet", "face", "corps", "milieu"];
+
+/** Groupe « Départ ». `able` : cette version de FreeCAD sait partir
+ *  d'ailleurs que de l'esquisse, sinon ces choix sont grisés. */
+function startGroup(edit, able) {
+  const face = edit?.startFace;
+  return {
+    label: "Départ",
+    rows: [
+      { type: "select", key: "start", value: edit?.start ?? "esquisse",
+        options: [["esquisse", "Plan de l'esquisse"],
+          ["distance", able ? "À une distance de l'esquisse"
+            : "À une distance de l'esquisse (FreeCAD 26.3)", !able],
+          // Premier volume de son corps : pas de face d'où partir.
+          ...(edit?.alone ? [] : [["face", able ? "Depuis une face"
+            : "Depuis une face (FreeCAD 26.3)", !able]])] },
+      { type: "number", key: "startOffset", label: "Distance",
+        value: edit?.startOffset || 5, unit: "mm",
+        showIf: (v) => v.start === "distance" },
+      { type: "selection", key: "startFace", accepts: ["face"],
+        label: "Face de départ",
+        hint: "Cliquez une face parallèle à l'esquisse",
+        ...(Number.isInteger(face)
+          ? { value: { kind: "face", face } } : {}),
+        showIf: (v) => v.start === "face" },
+    ],
+  };
+}
+
+/** Départ pour le moteur : `{}` depuis l'esquisse, null s'il manque la
+ *  distance ou la face. */
+function startParams(v) {
+  if (v.start === "distance") {
+    const offset = num(v.startOffset);
+    return offset === null ? null : { start: "distance", start_offset: offset };
+  }
+  if (v.start === "face") {
+    const face = v.startFace?.face;
+    return Number.isInteger(face) ? { start: "face", start_face: face } : null;
+  }
+  return {};
+}
+
+/** Le sommet ou le corps d'arrivée pour le moteur, null s'il manque. */
+function arrivalParams(v) {
+  if (v.cond === "sommet") {
+    const at = v.vertex;
+    return at?.kind === "vertex" ? { vertex: [at.x, at.y, at.z] } : null;
+  }
+  if (v.cond === "corps") {
+    return v.toBody?.name ? { to_body: v.toBody.name } : null;
+  }
+  return {};
+}
+
+/** Ce qui manque au départ ou à l'arrivée, sinon null. */
+function endsProblem(v) {
+  if (startParams(v) === null) {
+    return v.start === "face" ? "Départ : cliquez la face de départ"
+      : "Départ : distance invalide";
+  }
+  if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
+    return "Jusqu'à la face : cliquez la face d'arrivée";
+  }
+  if (arrivalParams(v) === null) {
+    return v.cond === "sommet"
+      ? "Jusqu'au sommet : cliquez le sommet d'arrivée"
+      : "Jusqu'au corps : cliquez le corps d'arrivée";
+  }
+  return null;
+}
 
 const usesLength = (cond) => cond === "borgne" || cond === "milieu";
 
@@ -481,8 +556,11 @@ const signedOffset = (v) => {
 /** Groupes du panneau extrusion / enlèvement. `edit` : les valeurs de la
  *  fonction qu'on réédite (`extrudeEditInitial`). La face d'arrivée se
  *  re-choisit sur la pièce à son rang ; la paroi mince revient entière :
- *  elle s'active, se retire, change de type ou d'extrémités. */
-export function extrudeGroups(kind, edit = null) {
+ *  elle s'active, se retire, change de type ou d'extrémités. `start` :
+ *  FreeCAD sait partir d'ailleurs que de l'esquisse ; `body` : le corps de
+ *  la fonction, qui ne peut pas l'arrêter. */
+export function extrudeGroups(kind, edit = null, { start = true,
+  body = null } = {}) {
   // Extrémités fermées : la cavité veut des profondeurs borgnes.
   const caps = (edit?.thin?.caps ?? 0) > 0;
   // Premier volume de son corps : aucun « jusqu'à » n'a où s'arrêter.
@@ -490,13 +568,15 @@ export function extrudeGroups(kind, edit = null) {
   const conditions = EXTRUDE_CONDITIONS[kind].filter(([c]) => !edit
     || !blind || c === "borgne" || c === "milieu");
   const second = EXTRUDE_CONDITIONS[kind].filter(([c]) =>
-    c !== "face" && c !== "milieu" && (!blind || c === "borgne"));
+    !FIRST_SIDE_ONLY.includes(c) && (!blind || c === "borgne"));
   const depth = (key, value, showIf) => (edit
     ? measureRow(key, "Profondeur", value, "mm", showIf)
     : { type: "number", key, label: "Profondeur", value, unit: "mm",
         min: 0.01, showIf });
   const tapered = !caps;
+  const vertex = edit?.vertex;
   return [
+    startGroup(edit, start),
     {
       label: "Direction 1",
       rows: [
@@ -508,6 +588,18 @@ export function extrudeGroups(kind, edit = null) {
           ...(Number.isInteger(edit?.face)
             ? { value: { kind: "face", face: edit.face } } : {}),
           showIf: (v) => v.cond === "face" },
+        { type: "selection", key: "vertex", accepts: ["vertex"],
+          label: "Sommet d'arrivée",
+          hint: "Cliquez près d'un coin de la pièce",
+          ...(vertex ? { value: { kind: "vertex", x: vertex[0],
+            y: vertex[1], z: vertex[2] } } : {}),
+          showIf: (v) => v.cond === "sommet" },
+        { type: "selection", key: "toBody", accepts: ["body"],
+          label: "Corps d'arrivée", hint: "Cliquez un autre corps",
+          allows: (pick) => pick.name !== body,
+          ...(edit?.toBody
+            ? { value: { kind: "body", ...edit.toBody } } : {}),
+          showIf: (v) => v.cond === "corps" },
         { type: "number", key: "offset", label: "Décalage",
           value: Math.abs(edit?.offset ?? 0), unit: "mm", min: 0,
           showIf: (v) => v.cond === "face" },
@@ -592,6 +684,11 @@ export function extrudeEditInitial(feature) {
     cond: state.midplane ? "milieu" : state.cond,
     alone: !!state.alone,
     face: Number.isInteger(state.face) ? state.face : null,
+    vertex: state.vertex ?? null,
+    toBody: state.to_body ?? null,
+    start: state.start ?? "esquisse",
+    startOffset: state.start_offset ?? 0,
+    startFace: state.start_face ?? null,
     length: value("length", 10),
     offset: state.offset,
     reversed: state.reversed,
@@ -641,6 +738,24 @@ export function extrudeEditValues(v, feature) {
     if (face !== state.face) values.face = face;
     const offset = signedOffset(v);
     if (!near(offset, state.offset)) values.offset = offset;
+  }
+  if (endsProblem(v)) return null;
+  const ends = arrivalParams(v);
+  if (ends.vertex && !(state.vertex
+      && ends.vertex.every((c, i) => near(c, state.vertex[i])))) {
+    values.vertex = ends.vertex;
+  }
+  if (ends.to_body && ends.to_body !== state.to_body?.name) {
+    values.to_body = ends.to_body;
+  }
+  const start = { start: "esquisse", ...startParams(v) };
+  const was = state.start ?? "esquisse";
+  if (start.start !== was) Object.assign(values, start);
+  else if (was === "distance"
+           && !near(start.start_offset, state.start_offset)) {
+    values.start_offset = start.start_offset;
+  } else if (was === "face" && start.start_face !== state.start_face) {
+    values.start_face = start.start_face;
   }
   const bounds = { min: 0, max: Infinity };
   const measure = (key, fallback, always = false) => {
@@ -844,6 +959,8 @@ export function extrudeBuild(op, v) {
     params.face = v.face.face;
     params.offset = signedOffset(v);
   }
+  if (endsProblem(v)) return null;
+  Object.assign(params, arrivalParams(v), startParams(v));
   const taper = Math.abs(num(v.taper) ?? 0);
   if (taper) params.taper = v.taperOut ? -taper : taper;
   if (v.dir2 && !midplane) {
@@ -866,18 +983,50 @@ export function extrudeBuild(op, v) {
 
 /** Cotes d'un perçage à l'ouverture du panneau : celles de la création. */
 const HOLE_DEFAULTS = { diameter: 6, depth: 15, cutDiameter: 11, cutDepth: 3,
-                        cutAngle: 90 };
+                        cutAngle: 90, threadDepth: 12 };
+
+/** Tailles normalisées (filetage métrique à pas gros). Leurs cotes sont
+ *  dans le moteur : le panneau n'envoie que la taille. */
+export const HOLE_SIZES = [
+  "M1.6", "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14",
+  "M16", "M18", "M20", "M22", "M24", "M27", "M30", "M33", "M36",
+];
+
+/** Une norme donne-t-elle le diamètre du perçage ? */
+const normed = (v) => v?.std === "passage" || v?.std === "taraude";
+/** La tête a-t-elle des cotes saisies ? */
+const ownHead = (v) => v.cut !== "none" && (!normed(v) || !!v.headCustom);
+/** Le filetage a-t-il sa propre profondeur ? */
+const ownThread = (v) => v.std === "taraude" && v.cond === "borgne";
+
+/** Diamètre saisi, ou diamètre nominal d'une taille (« M6 » : 6). */
+function holeDiameter(v) {
+  return normed(v) ? Number(String(v.size ?? "").slice(1)) || null
+    : num(v?.diameter);
+}
+
+/** Pourquoi le panneau refuse les cotes d'un perçage. */
+export function holeProblem(v) {
+  const thread = num(v.threadDepth);
+  return ownThread(v) && thread > num(v.depth)
+    ? "Le filetage dépasse la profondeur du trou"
+    : "Valeurs du perçage invalides";
+}
 
 /** Type et condition de fin d'un perçage, à la création comme à la
  *  réédition (`edit` : `holeEditInitial`). */
 export function holeGroups(edit = null) {
-  const v0 = edit ?? { cut: "none", cond: "travers", ...HOLE_DEFAULTS };
+  const v0 = edit ?? { cut: "none", cond: "travers", std: "libre", size: "M6",
+                       fit: "normal", headCustom: false, ...HOLE_DEFAULTS };
   const measure = (key, label, unit, min, showIf) => {
     const row = edit ? measureRow(key, label, v0[key], unit)
       : { type: "number", key, label, value: v0[key], unit, min };
     if (showIf) row.showIf = showIf;
     return row;
   };
+  // Une taille que la liste n'a pas (fichier d'ailleurs) reste choisie.
+  const sizes = HOLE_SIZES.includes(v0.size) ? HOLE_SIZES
+    : [v0.size, ...HOLE_SIZES];
   return [
     {
       label: "Type de perçage",
@@ -885,12 +1034,25 @@ export function holeGroups(edit = null) {
         { type: "select", key: "cut", value: v0.cut,
           options: [["none", "Perçage"], ["lamage", "Lamage"],
                     ["fraisage", "Fraisage"]] },
-        measure("diameter", "Diamètre", "mm", 0.01),
-        measure("cutDiameter", "Ø de tête", "mm", 0.01,
-                (v) => v.cut !== "none"),
+        { type: "select", key: "std", label: "Spécification", value: v0.std,
+          options: [["libre", "Diamètre libre"],
+                    ["passage", "Jeu de passage"],
+                    ["taraude", "Trou taraudé"]] },
+        { type: "select", key: "size", label: "Taille", value: v0.size,
+          options: sizes.map((size) => [size, size]), showIf: normed },
+        { type: "select", key: "fit", label: "Ajustement", value: v0.fit,
+          options: [["etroit", "Étroit"], ["normal", "Normal"],
+                    ["large", "Large"]],
+          showIf: (v) => v.std === "passage" },
+        measure("diameter", "Diamètre", "mm", 0.01, (v) => !normed(v)),
+        { type: "check", key: "headCustom",
+          label: "Cotes de tête personnalisées", value: v0.headCustom,
+          showIf: (v) => normed(v) && v.cut !== "none" },
+        measure("cutDiameter", "Ø de tête", "mm", 0.01, ownHead),
         measure("cutDepth", "Prof. lamage", "mm", 0.01,
-                (v) => v.cut === "lamage"),
-        measure("cutAngle", "Angle", "°", 1, (v) => v.cut === "fraisage"),
+                (v) => v.cut === "lamage" && ownHead(v)),
+        measure("cutAngle", "Angle", "°", 1,
+                (v) => v.cut === "fraisage" && ownHead(v)),
       ],
     },
     {
@@ -901,17 +1063,60 @@ export function holeGroups(edit = null) {
                     ["borgne", "Borgne"]] },
         measure("depth", "Profondeur", "mm", 0.01,
                 (v) => v.cond === "borgne"),
+        measure("threadDepth", "Prof. filetage", "mm", 0.01, ownThread),
       ],
     },
   ];
 }
 
-/** Valeurs du panneau pour un perçage qu'on réédite : son type et sa
- *  condition (`feature.hole`), ses cotes (expressions comprises) ; une
- *  cote que son type ne prend pas reprend celle de la création. */
+/** Paramètres `add_hole` du type, de la norme et de la fin ; null si une
+ *  cote visible est invalide. */
+export function holeParams(v) {
+  const diameter = holeDiameter(v);
+  if (!(diameter > 0)) return null;
+  const params = { diameter, cut: v.cut };
+  if (normed(v)) {
+    params.size = v.size;
+    params.tapped = v.std === "taraude";
+    if (!params.tapped) params.fit = v.fit;
+  }
+  if (v.cond === "borgne") {
+    const depth = num(v.depth);
+    if (!(depth > 0)) return null;
+    params.depth = depth;
+    if (ownThread(v)) {
+      const thread = num(v.threadDepth);
+      if (!(thread > 0) || thread > depth) return null;
+      params.thread_depth = thread;
+    }
+  } else {
+    params.through = true;
+  }
+  if (ownHead(v)) {
+    const cutDiameter = num(v.cutDiameter);
+    if (!(cutDiameter > diameter)) return null; // le lamage englobe le trou
+    params.cut_diameter = cutDiameter;
+    if (v.cut === "lamage") {
+      const cutDepth = num(v.cutDepth);
+      if (!(cutDepth > 0)) return null;
+      params.cut_depth = cutDepth;
+    } else {
+      const cutAngle = num(v.cutAngle);
+      if (cutAngle > 0) params.cut_angle = cutAngle;
+    }
+  }
+  return params;
+}
+
+/** Valeurs du panneau pour un perçage qu'on réédite : son type, sa norme
+ *  et sa condition (`feature.hole`), ses cotes (expressions comprises) ;
+ *  une cote que son type ne prend pas reprend celle de la création. */
 export function holeEditInitial(feature) {
   const hole = feature.hole;
-  const initial = { cut: hole.cut, cond: hole.cond };
+  const initial = { cut: hole.cut, cond: hole.cond,
+                    std: hole.std ?? "libre", size: hole.size ?? "M6",
+                    fit: hole.fit ?? "normal",
+                    headCustom: normed(hole) && !!hole.headCustom };
   for (const [key, fallback] of Object.entries(HOLE_DEFAULTS)) {
     const found = (feature.params ?? []).find((p) => p.key === key);
     initial[key] = found?.expr ?? found?.value ?? hole[key] ?? fallback;
@@ -922,7 +1127,9 @@ export function holeEditInitial(feature) {
 /**
  * Valeurs `set_params` d'un perçage réédité : `{}` si rien n'a changé,
  * null si une cote visible est invalide. FreeCAD remet les cotes de tête
- * à ses valeurs quand le type change : elles repartent alors toutes.
+ * à ses valeurs quand le type change : elles repartent alors toutes. Une
+ * cote qui apparaît (la norme la donnait, ou le type ne la prenait pas)
+ * part aussi.
  */
 export function holeEditValues(v, feature) {
   const hole = feature.hole;
@@ -931,6 +1138,18 @@ export function holeEditValues(v, feature) {
   const retyped = v.cut !== hole.cut;
   if (retyped) values.cut = v.cut;
   if (v.cond !== hole.cond) values.cond = v.cond;
+  const respec = v.std !== initial.std;
+  if (respec) values.std = v.std;
+  if (normed(v)) {
+    if (respec || v.size !== initial.size) values.size = v.size;
+    if (v.std === "passage" && (respec || v.fit !== initial.fit)) {
+      values.fit = v.fit;
+    }
+    if (v.cut !== "none" && (respec || retyped
+                             || !!v.headCustom !== initial.headCustom)) {
+      values.headCustom = !!v.headCustom;
+    }
+  }
   const measure = (key, always = false) => {
     const stored = storedMeasure(feature.params, key, initial[key]);
     const read = readMeasure(v[key], stored, { min: 0, max: Infinity });
@@ -939,19 +1158,29 @@ export function holeEditValues(v, feature) {
     }
     return read;
   };
-  const diameter = measure("diameter");
+  const diameter = normed(v) ? holeDiameter(v) : measure("diameter", respec);
   if (diameter == null) return null;
-  if (v.cond === "borgne"
-      && measure("depth", hole.cond !== "borgne") == null) return null;
-  if (v.cut !== "none") {
-    const head = measure("cutDiameter", retyped);
+  if (v.cond === "borgne") {
+    const depth = measure("depth", hole.cond !== "borgne");
+    if (depth == null) return null;
+    if (ownThread(v)) {
+      const thread = measure("threadDepth", !ownThread(initial));
+      if (thread == null) return null;
+      if (typeof thread === "number" && typeof depth === "number"
+          && thread > depth) return null;
+    }
+  }
+  if (ownHead(v)) {
+    const fresh = retyped || respec || !ownHead(initial);
+    const head = measure("cutDiameter", fresh);
     if (head == null) return null;
     // Le lamage englobe le trou — vérifié quand l'un des deux change.
-    const resized = "cutDiameter" in values || "diameter" in values;
+    const resized = "cutDiameter" in values || "diameter" in values
+      || "size" in values;
     if (resized && typeof head === "number" && typeof diameter === "number"
         && !(head > diameter)) return null;
     const extra = v.cut === "lamage" ? "cutDepth" : "cutAngle";
-    if (measure(extra, retyped) == null) return null;
+    if (measure(extra, fresh) == null) return null;
   }
   return values;
 }
@@ -960,9 +1189,8 @@ export function holeEditValues(v, feature) {
 export function extrudeEditProblem(v, feature, tree) {
   const merge = extrudeMergeProblem(v, feature, tree);
   if (merge) return merge;
-  if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
-    return "Jusqu'à la face : cliquez la face d'arrivée";
-  }
+  const missing = endsProblem(v);
+  if (missing) return missing;
   const bad = (key) => key in v && readMeasure(
     v[key], storedMeasure(feature.params, key, 1),
     { min: 0, max: Infinity }) == null;
@@ -1029,11 +1257,21 @@ const newBodyDepth = (v) => v.cond === "milieu" || (v.cond === "borgne"
 
 export function mergeProblem(v, bodies) {
   if (v.merge === false) {
-    return newBodyDepth(v) ? null
-      : "Nouveau corps : profondeur borgne ou plan milieu";
+    if (!newBodyDepth(v)) {
+      return "Nouveau corps : profondeur borgne ou plan milieu";
+    }
+    return v.start === "face"
+      ? "Nouveau corps : départ depuis l'esquisse ou à une distance" : null;
   }
   if (touching(v, bodies)) return null;
   const { target } = mergeTargets(v, bodies);
+  if (["sommet", "corps"].includes(v.cond) && target
+      && target !== activeBodyName(bodies)) {
+    return "Jusqu'au sommet ou au corps : fusionnez avec le corps actif";
+  }
+  if (v.start === "face" && target && target !== activeBodyName(bodies)) {
+    return "Départ depuis une face : fusionnez avec le corps actif";
+  }
   if (v.cond === "face" && target && target !== activeBodyName(bodies)) {
     return "Jusqu'à la face : fusionnez avec le corps actif";
   }
@@ -1151,12 +1389,15 @@ export function bodyChoiceValues(v, feature, tree) {
  *  borgnes. Elle en sort décochée, ou quand son corps quitte la zone. */
 export function extrudeMergeProblem(v, feature, tree) {
   if (feature?.type_key !== "pad" || feature.merged !== true
-      || newBodyDepth(v)) {
+      || (newBodyDepth(v) && v.start !== "face")) {
     return null;
   }
   const leaves = v.merge === false || (scopesOwn(feature) && !!v.bodies?.items
     && !zoneNames(v.bodies).includes(ownBody(feature, tree)));
-  return leaves ? "Nouveau corps : profondeur borgne ou plan milieu" : null;
+  if (!leaves) return null;
+  return newBodyDepth(v)
+    ? "Nouveau corps : départ depuis l'esquisse ou à une distance"
+    : "Nouveau corps : profondeur borgne ou plan milieu";
 }
 
 // ---------- corps concernés d'un enlèvement ----------
@@ -1206,12 +1447,16 @@ const addedMergeParams = (v, ctx) => (added(v)
   : cutParams(v, ctx?.lastTree?.bodies));
 
 export function extrudeInvalid(v) {
-  if (v.cond === "face" && v.face?.face == null) {
-    return "Jusqu'à la face : cliquez la face d'arrivée";
-  }
+  const missing = endsProblem(v);
+  if (missing) return missing;
   if (thinParams(v, "add_pad") === null) return "Épaisseur de paroi invalide";
   return "Profondeur invalide";
 }
+
+/** Options de `extrudeGroups` à la création. */
+const extrudeAbilities = (ctx) => ({
+  start: ctx?.engineInfo?.extrude_start !== false,
+  body: activeBodyName(ctx?.lastTree?.bodies) ?? null });
 
 export const VOLUMES = [
   withSketchProfile({
@@ -1219,7 +1464,7 @@ export const VOLUMES = [
     op: "add_pad",
     icon: "nodes_extrude",
     title: "Extrusion",
-    groups: (ctx) => [...extrudeGroups("pad"),
+    groups: (ctx) => [...extrudeGroups("pad", null, extrudeAbilities(ctx)),
                       ...mergeGroups(ctx?.lastTree?.bodies)],
     build: (v, ctx) => {
       const bodies = ctx?.lastTree?.bodies;
@@ -1237,7 +1482,7 @@ export const VOLUMES = [
     op: "add_pocket",
     icon: "pocket",
     title: "Enlèvement extrudé",
-    groups: (ctx) => [...extrudeGroups("pocket"),
+    groups: (ctx) => [...extrudeGroups("pocket", null, extrudeAbilities(ctx)),
                       ...cutGroups(ctx?.lastTree?.bodies)],
     build: (v, ctx) => {
       const built = extrudeBuild("add_pocket", v);
@@ -1276,42 +1521,21 @@ export const VOLUMES = [
     note: "Sans position cliquée, la dernière esquisse sert (un cercle " +
           "par perçage). Le diamètre saisi remplace celui des cercles.",
     build: (v, ctx) => {
-      const diameter = num(v.diameter);
-      if (!(diameter > 0)) return null;
-      const params = { diameter, cut: v.cut,
-                       ...cutParams(v, ctx?.lastTree?.bodies) };
+      const hole = holeParams(v);
+      if (!hole) return null;
+      const params = { ...hole, ...cutParams(v, ctx?.lastTree?.bodies) };
       const positions = holePositions(v.pos);
       if (positions?.error) return null;
       // Ni position cliquée ni esquisse libre : on attend les clics, sans
       // aperçu en erreur.
       if (!positions && !hasFreeSketch(ctx?.lastTree)) return null;
       if (positions) Object.assign(params, positions);
-      if (v.cond === "borgne") {
-        const depth = num(v.depth);
-        if (!(depth > 0)) return null;
-        params.depth = depth;
-      } else {
-        params.through = true;
-      }
-      if (v.cut !== "none") {
-        const cutDiameter = num(v.cutDiameter);
-        if (!(cutDiameter > diameter)) return null; // le lamage englobe le trou
-        params.cut_diameter = cutDiameter;
-        if (v.cut === "lamage") {
-          const cutDepth = num(v.cutDepth);
-          if (!(cutDepth > 0)) return null;
-          params.cut_depth = cutDepth;
-        } else {
-          const cutAngle = num(v.cutAngle);
-          if (cutAngle > 0) params.cut_angle = cutAngle;
-        }
-      }
       return { op: "add_hole", params };
     },
     invalid: (v, ctx) => (holePositions(v.pos)?.error
       ?? (!holePositions(v.pos) && !hasFreeSketch(ctx?.lastTree)
         ? "Cliquez les centres des trous sur une face"
-        : "Valeurs du perçage invalides")),
+        : holeProblem(v))),
     refresh: "part",
   },
   {

@@ -9,6 +9,10 @@ import {
   shellEditValues,
 } from "../../app/features.js";
 
+/** La ligne `key` d'un panneau. */
+const row = (groups, key) => groups.flatMap((g) => g.rows)
+  .find((r) => r.key === key);
+
 describe("extrudeBuild", () => {
   it("borgne : profondeur positive", () => {
     assert.deepEqual(extrudeBuild("add_pad", { cond: "borgne", length: "-12" }),
@@ -74,6 +78,50 @@ describe("extrudeBuild", () => {
       .some((r) => r.key === "thinCaps"));
   });
 
+  it("jusqu'au sommet, jusqu'au corps : il faut le choix", () => {
+    const vertex = { kind: "vertex", x: 1, y: 2, z: 3 };
+    assert.deepEqual(extrudeBuild("add_pad", { cond: "sommet", vertex }).params,
+      { reversed: false, cond: "sommet", vertex: [1, 2, 3] });
+    assert.deepEqual(extrudeBuild("add_pocket", { cond: "corps",
+      toBody: { kind: "body", name: "Body001", label: "Socle" } }).params,
+    { reversed: false, cond: "corps", to_body: "Body001" });
+    for (const cond of ["sommet", "corps"]) {
+      assert.equal(extrudeBuild("add_pad", { cond }), null);
+      assert.match(extrudeInvalid({ cond }), new RegExp(`cliquez le ${cond}`));
+      // Direction 1 seulement.
+      assert.ok(!row(extrudeGroups("pad"), "cond2").options
+        .some(([c]) => c === cond));
+    }
+    const { allows } = row(extrudeGroups("pad", null, { body: "Body" }),
+      "toBody");
+    assert.equal(allows({ name: "Body" }), false);
+    assert.equal(allows({ name: "Body001" }), true);
+  });
+
+  it("départ : depuis l'esquisse, à une distance, depuis une face", () => {
+    const base = { cond: "borgne", length: 10 };
+    assert.equal(extrudeBuild("add_pad", { ...base, start: "esquisse" })
+      .params.start, undefined);
+    const away = extrudeBuild("add_pad",
+      { ...base, start: "distance", startOffset: "-2,5" }).params;
+    assert.deepEqual([away.start, away.start_offset], ["distance", -2.5]);
+    assert.equal(extrudeBuild("add_pad",
+      { ...base, start: "distance", startOffset: "" }), null);
+    const from = { ...base, start: "face", startFace: { face: 0 } };
+    assert.equal(extrudeBuild("add_pad", from).params.start_face, 0);
+    assert.equal(extrudeInvalid({ ...from, startFace: null }),
+      "Départ : cliquez la face de départ");
+    // Un nouveau corps n'a pas de face d'où partir.
+    assert.match(mergeProblem({ ...from, merge: false }, []), /^Nouveau corps/);
+  });
+
+  it("départ grisé quand FreeCAD ne sait pas le faire", () => {
+    const disabled = (start) => row(extrudeGroups("pad", null, { start }),
+      "start").options.map(([, , off]) => !!off);
+    assert.deepEqual(disabled(false), [false, true, true]);
+    assert.deepEqual(disabled(true), [false, false, false]);
+  });
+
   it("à travers tout : pas de profondeur", () => {
     assert.deepEqual(extrudeBuild("add_pocket", { cond: "travers" }).params,
       { reversed: false, cond: "travers" });
@@ -102,8 +150,9 @@ describe("extrudeBuild", () => {
   });
 
   it("l'enlèvement et le bossage commencent par « borgne »", () => {
-    assert.equal(extrudeGroups("pocket")[0].rows[0].value, "borgne");
-    assert.equal(extrudeGroups("pad")[0].rows[0].value, "borgne");
+    for (const kind of ["pad", "pocket"]) {
+      assert.equal(row(extrudeGroups(kind), "cond").value, "borgne");
+    }
   });
 });
 
@@ -222,6 +271,27 @@ describe("réédition de l'extrusion", () => {
     assert.ok(!conds(feature({ alone: true })).includes("face"));
   });
 
+  it("rouvre son départ, son sommet, son corps, et les change", () => {
+    const up = feature({ cond: "sommet", vertex: [1, 2, 3],
+      start: "distance", start_offset: 4 });
+    const roof = feature({ cond: "corps",
+      to_body: { name: "Body001", label: "Toit" },
+      start: "face", start_face: 0 });
+    assert.deepEqual(extrudeEditValues(opened(up), up), {});
+    assert.deepEqual(extrudeEditValues(opened(roof), roof), {});
+    assert.deepEqual(extrudeEditValues({ ...opened(up), startOffset: "6",
+      vertex: { kind: "vertex", x: 1, y: 2, z: 9 } }, up),
+    { vertex: [1, 2, 9], start_offset: 6 });
+    assert.deepEqual(extrudeEditValues({ ...opened(up), start: "esquisse" },
+      up), { start: "esquisse" });
+    assert.deepEqual(extrudeEditValues({ ...opened(roof),
+      toBody: { name: "Body002" }, startFace: { face: 5 } }, roof),
+    { to_body: "Body002", start_face: 5 });
+    const f = feature();
+    assert.equal(extrudeEditProblem({ ...opened(f), cond: "corps" }, f),
+      "Jusqu'au corps : cliquez le corps d'arrivée");
+  });
+
   it("paroi mince : épaisseurs et côté, extrémités fermées borgnes", () => {
     const thin = { type: "un", thickness: 2, thickness2: 0, reversed: false,
                    caps: 0 };
@@ -236,7 +306,7 @@ describe("réédition de l'extrusion", () => {
     const groups = extrudeGroups("pad", extrudeEditInitial(capped));
     const keys = groups.flatMap((g) => g.rows.map((r) => r.key));
     assert.ok(!keys.includes("taper") && keys.includes("thinCapT"));
-    assert.deepEqual(groups[0].rows[0].options.map(([c]) => c),
+    assert.deepEqual(row(groups, "cond").options.map(([c]) => c),
       ["borgne", "milieu"]);
   });
 });
@@ -477,7 +547,11 @@ describe("fusionner ou non", () => {
 
   it("le premier volume d'un corps se réédite en borgne seulement", () => {
     const f = feature({ alone: true });
-    const [direction1, direction2] = extrudeGroups("pad", extrudeEditInitial(f));
+    const [start, direction1, direction2] =
+      extrudeGroups("pad", extrudeEditInitial(f));
+    // Pas de face d'où partir non plus.
+    assert.deepEqual(start.rows[0].options.map(([c]) => c),
+                     ["esquisse", "distance"]);
     assert.deepEqual(direction1.rows[0].options.map(([c]) => c),
                      ["borgne", "milieu"]);
     assert.deepEqual(direction2.rows[1].options.map(([c]) => c), ["borgne"]);

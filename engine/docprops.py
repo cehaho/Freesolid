@@ -391,10 +391,14 @@ class DocPropsMixin:
             targets.append(obj)
         if not targets:
             raise KernelError("choisissez une fonction")
-        if suppressed:
-            self._disable(doc, targets)
-        else:
-            self._enable(doc, targets)
+        self._picks_exact = True
+        try:
+            if suppressed:
+                self._disable(doc, targets)
+            else:
+                self._enable(doc, targets)
+        finally:
+            self._picks_exact = False
         return self._current_tree()
 
     def _broken_names(self, doc):
