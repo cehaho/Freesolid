@@ -157,7 +157,9 @@ class DirectEditMixin:
         if abs(abs(dot) - 1) > 1e-6:
             return {"drag": None}
         center = target.CenterOfMass
-        offset = (center - sketch.Placement.Base).dot(axis)
+        origin = sketch.Placement.Base
+        origin = origin + self._start_shift(obj, origin, axis)
+        offset = (center - origin).dot(axis)
         length = float(obj.Length.Value)
         midplane = _symmetric(obj)
         expected = length / 2 if midplane else length
@@ -204,8 +206,12 @@ class DirectEditMixin:
             return {"drag": None}
         frame = self.sketch_frame(sketch.Name)
         length = float(obj.Length.Value)
+        Vector = self._app().Vector
+        center = Vector(*frame["center"])
+        center = center + self._start_shift(obj, center,
+                                            Vector(*frame["normal"]))
         point, direction, factor = extrude_arrow(
-            frame["center"], frame["normal"], length,
+            [center.x, center.y, center.z], frame["normal"], length,
             pocket=obj.TypeId == "PartDesign::Pocket",
             reversed=bool(getattr(obj, "Reversed", False)),
             symmetric=_symmetric(obj))

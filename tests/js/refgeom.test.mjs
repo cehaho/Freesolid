@@ -5,6 +5,7 @@ import {
   datumPlaneBuild,
   datumPlaneEditValues,
   datumPlaneGroups,
+  datumPlaneProblem,
   datumPlaneSpecValues,
   referenceBuild,
   referenceEditValues,
@@ -49,9 +50,12 @@ describe("géométrie de référence", () => {
       angle: "30" }),
     { op: "add_datum_plane", params: { offset: 0, angle: 30, base: "YZ" } });
     const [support, position] = datumPlaneGroups({ base: "XZ", offset: 4 });
-    assert.deepEqual(support.rows.map((r) => [r.key, r.value ?? null]),
-      [["sel", null], ["base", "XZ"]]);
-    assert.deepEqual(position.rows.map((r) => [r.key, r.value]),
+    // Seules les lignes de la définition choisie se montrent.
+    const shown = (rows) => rows.filter(
+      (r) => !r.showIf || r.showIf({ mode: "offset" }));
+    assert.deepEqual(shown(support.rows).map((r) => [r.key, r.value ?? null]),
+      [["mode", "offset"], ["sel", null], ["base", "XZ"]]);
+    assert.deepEqual(shown(position.rows).map((r) => [r.key, r.value]),
       [["offset", 4], ["angle", 0]]);
   });
 
@@ -89,6 +93,56 @@ describe("géométrie de référence", () => {
     assert.deepEqual(datumPlaneEditValues(
       { sel: null, base: "XZ", offset: 0, angle: "45" }, onBase), { angle: 45 });
     assert.equal(datumPlaneEditValues({ ...same, angle: "x" }, onFace), null);
+  });
+
+  // Chaque définition : ce que l'arbre en dit, ses paramètres.
+  const PLANES = [
+    { mode: "points", vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 5]] },
+    { mode: "edge", edge: 0, face: 3, angle: 30 },
+    { mode: "edge", edge: 4, base: "XY", angle: 45 },
+    { mode: "normal", edge: 2, at: 25 },
+    { mode: "normal", curve: "Sketch", at: 100 },
+    { mode: "tangent", cylinder: 1, base: "XZ", angle: 90, flip: true },
+    { mode: "middle", faces: [0, 5] },
+  ];
+  const openedPlane = (spec) => Object.fromEntries(
+    datumPlaneGroups(datumPlaneSpecValues(spec)).flatMap((g) => g.rows)
+      .map((r) => [r.key, r.value]));
+
+  it("construit et rouvre chaque définition de plan", () => {
+    for (const params of PLANES) {
+      const spec = { kind: "plane", ...params };
+      const v = openedPlane(spec);
+      assert.deepEqual(datumPlaneBuild(v), { op: "add_datum_plane", params });
+      assert.deepEqual(datumPlaneEditValues(v, spec), {});
+      // Sans la pièce à son rang : seulement les cotes du panneau.
+      assert.deepEqual(datumPlaneEditValues({}, spec), {});
+      // Un plan décalé qui change de définition envoie tout.
+      const plain = { kind: "plane", base: "XY", offset: 20, angle: 0 };
+      assert.deepEqual(datumPlaneEditValues(v, plain), params);
+      assert.deepEqual(datumPlaneEditValues(openedPlane(plain), spec),
+        { mode: "offset", base: "XY", offset: 20, angle: 0 });
+    }
+    const [spec] = [{ kind: "plane", ...PLANES[1] }];
+    assert.deepEqual(datumPlaneEditValues(
+      { ...openedPlane(spec), sel: null, base: "YZ", edgeAngle: "12,5" }, spec),
+    { base: "YZ", angle: 12.5 });
+  });
+
+  it("dit ce qui manque à un plan, et grise la mi-distance", () => {
+    for (const mode of ["points", "edge", "normal", "tangent", "middle"]) {
+      const v = { ...openedPlane({}), mode };
+      assert.equal(datumPlaneBuild(v), null);
+      assert.match(datumPlaneProblem(v), /^Cliquez/);
+    }
+    const v = openedPlane({ kind: "plane", ...PLANES[3] });
+    assert.match(datumPlaneProblem({ ...v, at: "120" }), /100 %/);
+    const face = { kind: "face", face: 2 };
+    assert.equal(datumPlaneProblem({ mode: "middle", face1: face, face2: face }),
+      "Cliquez deux faces différentes");
+    const last = (middle) => datumPlaneGroups({ middle })[0].rows[0].options.at(-1);
+    assert.equal(last(false)[2], true);
+    assert.equal(last(true)[2], undefined);
   });
 
   it("rouvre un axe, un point, un repère sur ce qui les porte", () => {

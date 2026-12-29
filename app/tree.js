@@ -54,6 +54,7 @@ import {
   REFERENCE_ICONS,
   datumPlaneEditValues,
   datumPlaneGroups,
+  datumPlaneProblem,
   datumPlaneSpecValues,
   referenceEditValues,
   referenceGroups,
@@ -2527,6 +2528,9 @@ export function installTree(ctx) {
     const kind = feature.type_key === "pocket" ? "pocket" : "pad";
     const initial = extrudeEditInitial(feature);
     const tree = ctx.lastTree;
+    const abilities = {
+      start: ctx.engineInfo?.extrude_start !== false,
+      body: feature.body ?? tree?.bodies?.find((b) => b.active)?.name ?? null };
     const toFace = extrudeGroups(kind, initial).flatMap((g) => g.rows)
       .find((row) => row.key === "cond").options.some(([c]) => c === "face");
     const atRank = toFace
@@ -2536,7 +2540,8 @@ export function installTree(ctx) {
     // La flèche du moteur vaut pour le sens d'avant : elle s'efface tant
     // que le sens ou la condition change.
     const depth = ctx.editDepthHandle?.(feature);
-    const sameWay = (values) => !["cond", "midplane", "reversed", "cond2"]
+    const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
+      "start", "start_offset", "start_face"]
       .some((key) => key in values);
     const build = (v) => (extrudeMergeProblem(v, feature, tree) ? null
       : withBodyChoices(extrudeEditValues(v, feature), v, feature, tree));
@@ -2557,7 +2562,7 @@ export function installTree(ctx) {
       title: feature.label,
       groups: [{ label: "Profil", rows: [{ type: "note",
                  text: t("Profil : {p}", { p: sketch?.label ?? "—" }) }] },
-               ...extrudeGroups(kind, initial),
+               ...extrudeGroups(kind, initial, abilities),
                ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
       onChange: (v, how) => {
         const values = preview(v, how);
@@ -3032,7 +3037,9 @@ export function installTree(ctx) {
   function editReference(feature) {
     const spec = feature.reference;
     if (spec.kind === "plane") {
-      const [support, position] = datumPlaneGroups(datumPlaneSpecValues(spec));
+      const [support, position] = datumPlaneGroups({
+        ...datumPlaneSpecValues(spec),
+        middle: ctx.engineInfo?.plane_middle !== false });
       return editAtRank(feature, {
         icon: REFERENCE_ICONS.plane,
         zone: {
@@ -3041,11 +3048,13 @@ export function installTree(ctx) {
           changed: () => ({}),
           missing: "Valeurs invalides",
           select: () => (Number.isInteger(spec.face)
-            ? ctx.selectFaceId?.(spec.face) : null),
+            ? ctx.selectFaceId?.(spec.face)
+            : Number.isInteger(spec.edge)
+              ? ctx.selectEdgeIds?.([spec.edge]) : null),
         },
         groups: [position],
         values: (v) => datumPlaneEditValues(v, spec),
-        problem: () => "Valeurs invalides",
+        problem: (v) => datumPlaneProblem(v) ?? "Valeurs invalides",
       });
     }
     const [group] = referenceGroups(spec.kind, referenceSpecValues(spec));

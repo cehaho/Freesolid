@@ -462,13 +462,88 @@ function revolved({ button, op, icon, title, merge = false }) {
 
 const EXTRUDE_CONDITIONS = {
   pad: [["borgne", "Borgne"], ["suivant", "Jusqu'au suivant"],
-        ["dernier", "Jusqu'au dernier"], ["face", "Jusqu'à la face"],
+        ["dernier", "Jusqu'au dernier"], ["sommet", "Jusqu'au sommet"],
+        ["face", "Jusqu'à la face"], ["corps", "Jusqu'au corps"],
         ["milieu", "Plan milieu"]],
   // Borgne d'abord, comme dans les modeleurs courants.
   pocket: [["borgne", "Borgne"], ["travers", "À travers tout"],
-           ["suivant", "Jusqu'au suivant"], ["face", "Jusqu'à la face"],
+           ["suivant", "Jusqu'au suivant"], ["sommet", "Jusqu'au sommet"],
+           ["face", "Jusqu'à la face"], ["corps", "Jusqu'au corps"],
            ["milieu", "Plan milieu"]],
 };
+
+// Ces arrivées et le plan milieu ne valent que pour la direction 1.
+const FIRST_SIDE_ONLY = ["sommet", "face", "corps", "milieu"];
+
+/** Groupe « Départ ». `able` : cette version de FreeCAD sait partir
+ *  d'ailleurs que de l'esquisse, sinon ces choix sont grisés. */
+function startGroup(edit, able) {
+  const face = edit?.startFace;
+  return {
+    label: "Départ",
+    rows: [
+      { type: "select", key: "start", value: edit?.start ?? "esquisse",
+        options: [["esquisse", "Plan de l'esquisse"],
+          ["distance", able ? "À une distance de l'esquisse"
+            : "À une distance de l'esquisse (FreeCAD 26.3)", !able],
+          // Premier volume de son corps : pas de face d'où partir.
+          ...(edit?.alone ? [] : [["face", able ? "Depuis une face"
+            : "Depuis une face (FreeCAD 26.3)", !able]])] },
+      { type: "number", key: "startOffset", label: "Distance",
+        value: edit?.startOffset || 5, unit: "mm",
+        showIf: (v) => v.start === "distance" },
+      { type: "selection", key: "startFace", accepts: ["face"],
+        label: "Face de départ",
+        hint: "Cliquez une face parallèle à l'esquisse",
+        ...(Number.isInteger(face)
+          ? { value: { kind: "face", face } } : {}),
+        showIf: (v) => v.start === "face" },
+    ],
+  };
+}
+
+/** Départ pour le moteur : `{}` depuis l'esquisse, null s'il manque la
+ *  distance ou la face. */
+function startParams(v) {
+  if (v.start === "distance") {
+    const offset = num(v.startOffset);
+    return offset === null ? null : { start: "distance", start_offset: offset };
+  }
+  if (v.start === "face") {
+    const face = v.startFace?.face;
+    return Number.isInteger(face) ? { start: "face", start_face: face } : null;
+  }
+  return {};
+}
+
+/** Le sommet ou le corps d'arrivée pour le moteur, null s'il manque. */
+function arrivalParams(v) {
+  if (v.cond === "sommet") {
+    const at = v.vertex;
+    return at?.kind === "vertex" ? { vertex: [at.x, at.y, at.z] } : null;
+  }
+  if (v.cond === "corps") {
+    return v.toBody?.name ? { to_body: v.toBody.name } : null;
+  }
+  return {};
+}
+
+/** Ce qui manque au départ ou à l'arrivée, sinon null. */
+function endsProblem(v) {
+  if (startParams(v) === null) {
+    return v.start === "face" ? "Départ : cliquez la face de départ"
+      : "Départ : distance invalide";
+  }
+  if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
+    return "Jusqu'à la face : cliquez la face d'arrivée";
+  }
+  if (arrivalParams(v) === null) {
+    return v.cond === "sommet"
+      ? "Jusqu'au sommet : cliquez le sommet d'arrivée"
+      : "Jusqu'au corps : cliquez le corps d'arrivée";
+  }
+  return null;
+}
 
 const usesLength = (cond) => cond === "borgne" || cond === "milieu";
 
@@ -481,8 +556,11 @@ const signedOffset = (v) => {
 /** Groupes du panneau extrusion / enlèvement. `edit` : les valeurs de la
  *  fonction qu'on réédite (`extrudeEditInitial`). La face d'arrivée se
  *  re-choisit sur la pièce à son rang ; la paroi mince revient entière :
- *  elle s'active, se retire, change de type ou d'extrémités. */
-export function extrudeGroups(kind, edit = null) {
+ *  elle s'active, se retire, change de type ou d'extrémités. `start` :
+ *  FreeCAD sait partir d'ailleurs que de l'esquisse ; `body` : le corps de
+ *  la fonction, qui ne peut pas l'arrêter. */
+export function extrudeGroups(kind, edit = null, { start = true,
+  body = null } = {}) {
   // Extrémités fermées : la cavité veut des profondeurs borgnes.
   const caps = (edit?.thin?.caps ?? 0) > 0;
   // Premier volume de son corps : aucun « jusqu'à » n'a où s'arrêter.
@@ -490,13 +568,15 @@ export function extrudeGroups(kind, edit = null) {
   const conditions = EXTRUDE_CONDITIONS[kind].filter(([c]) => !edit
     || !blind || c === "borgne" || c === "milieu");
   const second = EXTRUDE_CONDITIONS[kind].filter(([c]) =>
-    c !== "face" && c !== "milieu" && (!blind || c === "borgne"));
+    !FIRST_SIDE_ONLY.includes(c) && (!blind || c === "borgne"));
   const depth = (key, value, showIf) => (edit
     ? measureRow(key, "Profondeur", value, "mm", showIf)
     : { type: "number", key, label: "Profondeur", value, unit: "mm",
         min: 0.01, showIf });
   const tapered = !caps;
+  const vertex = edit?.vertex;
   return [
+    startGroup(edit, start),
     {
       label: "Direction 1",
       rows: [
@@ -508,6 +588,18 @@ export function extrudeGroups(kind, edit = null) {
           ...(Number.isInteger(edit?.face)
             ? { value: { kind: "face", face: edit.face } } : {}),
           showIf: (v) => v.cond === "face" },
+        { type: "selection", key: "vertex", accepts: ["vertex"],
+          label: "Sommet d'arrivée",
+          hint: "Cliquez près d'un coin de la pièce",
+          ...(vertex ? { value: { kind: "vertex", x: vertex[0],
+            y: vertex[1], z: vertex[2] } } : {}),
+          showIf: (v) => v.cond === "sommet" },
+        { type: "selection", key: "toBody", accepts: ["body"],
+          label: "Corps d'arrivée", hint: "Cliquez un autre corps",
+          allows: (pick) => pick.name !== body,
+          ...(edit?.toBody
+            ? { value: { kind: "body", ...edit.toBody } } : {}),
+          showIf: (v) => v.cond === "corps" },
         { type: "number", key: "offset", label: "Décalage",
           value: Math.abs(edit?.offset ?? 0), unit: "mm", min: 0,
           showIf: (v) => v.cond === "face" },
@@ -592,6 +684,11 @@ export function extrudeEditInitial(feature) {
     cond: state.midplane ? "milieu" : state.cond,
     alone: !!state.alone,
     face: Number.isInteger(state.face) ? state.face : null,
+    vertex: state.vertex ?? null,
+    toBody: state.to_body ?? null,
+    start: state.start ?? "esquisse",
+    startOffset: state.start_offset ?? 0,
+    startFace: state.start_face ?? null,
     length: value("length", 10),
     offset: state.offset,
     reversed: state.reversed,
@@ -641,6 +738,24 @@ export function extrudeEditValues(v, feature) {
     if (face !== state.face) values.face = face;
     const offset = signedOffset(v);
     if (!near(offset, state.offset)) values.offset = offset;
+  }
+  if (endsProblem(v)) return null;
+  const ends = arrivalParams(v);
+  if (ends.vertex && !(state.vertex
+      && ends.vertex.every((c, i) => near(c, state.vertex[i])))) {
+    values.vertex = ends.vertex;
+  }
+  if (ends.to_body && ends.to_body !== state.to_body?.name) {
+    values.to_body = ends.to_body;
+  }
+  const start = { start: "esquisse", ...startParams(v) };
+  const was = state.start ?? "esquisse";
+  if (start.start !== was) Object.assign(values, start);
+  else if (was === "distance"
+           && !near(start.start_offset, state.start_offset)) {
+    values.start_offset = start.start_offset;
+  } else if (was === "face" && start.start_face !== state.start_face) {
+    values.start_face = start.start_face;
   }
   const bounds = { min: 0, max: Infinity };
   const measure = (key, fallback, always = false) => {
@@ -791,6 +906,8 @@ export function extrudeBuild(op, v) {
     params.face = v.face.face;
     params.offset = signedOffset(v);
   }
+  if (endsProblem(v)) return null;
+  Object.assign(params, arrivalParams(v), startParams(v));
   const taper = Math.abs(num(v.taper) ?? 0);
   if (taper) params.taper = v.taperOut ? -taper : taper;
   if (v.dir2 && !midplane) {
@@ -907,9 +1024,8 @@ export function holeEditValues(v, feature) {
 export function extrudeEditProblem(v, feature, tree) {
   const merge = extrudeMergeProblem(v, feature, tree);
   if (merge) return merge;
-  if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
-    return "Jusqu'à la face : cliquez la face d'arrivée";
-  }
+  const missing = endsProblem(v);
+  if (missing) return missing;
   const bad = (key) => key in v && readMeasure(
     v[key], storedMeasure(feature.params, key, 1),
     { min: 0, max: Infinity }) == null;
@@ -976,11 +1092,21 @@ const newBodyDepth = (v) => v.cond === "milieu" || (v.cond === "borgne"
 
 export function mergeProblem(v, bodies) {
   if (v.merge === false) {
-    return newBodyDepth(v) ? null
-      : "Nouveau corps : profondeur borgne ou plan milieu";
+    if (!newBodyDepth(v)) {
+      return "Nouveau corps : profondeur borgne ou plan milieu";
+    }
+    return v.start === "face"
+      ? "Nouveau corps : départ depuis l'esquisse ou à une distance" : null;
   }
   if (touching(v, bodies)) return null;
   const { target } = mergeTargets(v, bodies);
+  if (["sommet", "corps"].includes(v.cond) && target
+      && target !== activeBodyName(bodies)) {
+    return "Jusqu'au sommet ou au corps : fusionnez avec le corps actif";
+  }
+  if (v.start === "face" && target && target !== activeBodyName(bodies)) {
+    return "Départ depuis une face : fusionnez avec le corps actif";
+  }
   if (v.cond === "face" && target && target !== activeBodyName(bodies)) {
     return "Jusqu'à la face : fusionnez avec le corps actif";
   }
@@ -1098,12 +1224,15 @@ export function bodyChoiceValues(v, feature, tree) {
  *  borgnes. Elle en sort décochée, ou quand son corps quitte la zone. */
 export function extrudeMergeProblem(v, feature, tree) {
   if (feature?.type_key !== "pad" || feature.merged !== true
-      || newBodyDepth(v)) {
+      || (newBodyDepth(v) && v.start !== "face")) {
     return null;
   }
   const leaves = v.merge === false || (scopesOwn(feature) && !!v.bodies?.items
     && !zoneNames(v.bodies).includes(ownBody(feature, tree)));
-  return leaves ? "Nouveau corps : profondeur borgne ou plan milieu" : null;
+  if (!leaves) return null;
+  return newBodyDepth(v)
+    ? "Nouveau corps : départ depuis l'esquisse ou à une distance"
+    : "Nouveau corps : profondeur borgne ou plan milieu";
 }
 
 // ---------- corps concernés d'un enlèvement ----------
@@ -1153,12 +1282,16 @@ const addedMergeParams = (v, ctx) => (added(v)
   : cutParams(v, ctx?.lastTree?.bodies));
 
 export function extrudeInvalid(v) {
-  if (v.cond === "face" && v.face?.face == null) {
-    return "Jusqu'à la face : cliquez la face d'arrivée";
-  }
+  const missing = endsProblem(v);
+  if (missing) return missing;
   if (thinParams(v, "add_pad") === null) return "Épaisseur de paroi invalide";
   return "Profondeur invalide";
 }
+
+/** Options de `extrudeGroups` à la création. */
+const extrudeAbilities = (ctx) => ({
+  start: ctx?.engineInfo?.extrude_start !== false,
+  body: activeBodyName(ctx?.lastTree?.bodies) ?? null });
 
 export const VOLUMES = [
   withSketchProfile({
@@ -1166,7 +1299,7 @@ export const VOLUMES = [
     op: "add_pad",
     icon: "nodes_extrude",
     title: "Extrusion",
-    groups: (ctx) => [...extrudeGroups("pad"),
+    groups: (ctx) => [...extrudeGroups("pad", null, extrudeAbilities(ctx)),
                       ...mergeGroups(ctx?.lastTree?.bodies)],
     build: (v, ctx) => {
       const bodies = ctx?.lastTree?.bodies;
@@ -1184,7 +1317,7 @@ export const VOLUMES = [
     op: "add_pocket",
     icon: "pocket",
     title: "Enlèvement extrudé",
-    groups: (ctx) => [...extrudeGroups("pocket"),
+    groups: (ctx) => [...extrudeGroups("pocket", null, extrudeAbilities(ctx)),
                       ...cutGroups(ctx?.lastTree?.bodies)],
     build: (v, ctx) => {
       const built = extrudeBuild("add_pocket", v);

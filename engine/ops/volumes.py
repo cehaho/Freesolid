@@ -1,13 +1,14 @@
 """Corps et fonctions volumiques : extrusions, révolutions, lissage,
 balayage, hélice, perçage, texte, Combiner.
 
-Méthodes : solids.py, text.py, sketchshare.py, directedit.py, rib.py.
+Méthodes : solids.py, text.py, sketchshare.py, directedit.py, rib.py,
+extrudeends.py.
 """
 
 from engine.ops._base import Op, Req
 
 #: Conditions de fin d'extrusion communes au bossage et à l'enlèvement.
-_EXTRUDE_OPTIONAL = {"cond": str, "face": int, "offset": float, "taper": float, "midplane": bool, "reversed": bool, "cond2": str, "length2": float, "face2": int, "offset2": float, "taper2": float, "sketch": str, "thin": dict}
+_EXTRUDE_OPTIONAL = {"cond": str, "face": int, "offset": float, "taper": float, "midplane": bool, "reversed": bool, "cond2": str, "length2": float, "face2": int, "offset2": float, "taper2": float, "sketch": str, "thin": dict, "vertex": list, "to_body": str, "start": str, "start_offset": float, "start_face": int}
 
 
 # Le rejeu ne fond ni ne creuse aucun autre corps (``bodies=[]``) : il

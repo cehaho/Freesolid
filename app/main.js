@@ -44,6 +44,7 @@ import { countTreeErrors, undoStepLabel } from "./history.js";
 import {
   datumPlaneBuild,
   datumPlaneGroups,
+  datumPlaneProblem,
   installRefGeometry,
   referenceObject,
 } from "./refgeom.js";
@@ -2442,13 +2443,20 @@ document.getElementById("btn-datum").addEventListener("click", () =>
   featureCommand(() => panel.open({
     icon: "PartDesign_Plane",
     title: t("Plan de référence"),
-    groups: datumPlaneGroups({ face: currentSelection(["face"]) }),
+    groups: datumPlaneGroups({ face: currentSelection(["face"]),
+      middle: ctx.engineInfo?.plane_middle !== false }),
+    hint: (v) => (datumPlaneBuild(v) ? null : datumPlaneProblem(v)),
     // Aperçu : le plan se dessine là où il se posera.
     onChange: (v) => schedulePreview(datumPlaneBuild(v)),
     onPreview: (on, v) => schedulePreview(on ? datumPlaneBuild(v) : null),
     onApply: (v) => {
       clearGhost();
-      refresh(call("add_datum_plane", datumPlaneBuild(v).params));
+      const built = datumPlaneBuild(v);
+      if (!built) {
+        say(t(datumPlaneProblem(v)), true);
+        return;
+      }
+      refresh(call(built.op, built.params));
     },
   })));
 
