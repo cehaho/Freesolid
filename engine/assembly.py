@@ -369,8 +369,32 @@ class AssemblyMixin:
             pass  # rien à résoudre ou sur-contraint : l'état reste lisible
         return self.assembly_tree()
 
-    #: nos noms -> l'énumération JointType du module natif. Les quatre
-    #: derniers sont les contraintes mécaniques (vues dans le spike).
+    _MATE_LABELS = {
+        "coincidente": "Coïncidente", "tangente": "Tangente",
+        "concentrique": "Concentrique", "parallele": "Parallèle",
+        "perpendiculaire": "Perpendiculaire", "angle": "Angle",
+        "verrouillage": "Verrouillage", "fixe": "Fixe", "fixed": "Fixe",
+        "pivot": "Pivot", "cylindrique": "Cylindrique",
+        "glissiere": "Glissière", "rotule": "Rotule",
+        "distance": "Distance", "engrenages": "Engrenages",
+        "cremaillere": "Crémaillère", "vis": "Vis", "courroie": "Courroie",
+    }
+
+    #: Liaison native -> notre nom, pour un fichier sans ``FreeSolidMate``.
+    _NATIVE_MATES = {
+        "Fixed": "verrouillage", "Cylindrical": "concentrique",
+        "Parallel": "parallele", "Perpendicular": "perpendiculaire",
+        "Angle": "angle", "Revolute": "pivot", "Slider": "glissiere",
+        "Ball": "rotule", "Distance": "distance", "Gears": "engrenages",
+        "RackPinion": "cremaillere", "Screw": "vis", "Belt": "courroie",
+    }
+
+    #: Limites de mouvement : (paramètre, propriété, sa case).
+    _JOINT_LIMITS = (
+        ("angle_min", "AngleMin", "EnableAngleMin"),
+        ("angle_max", "AngleMax", "EnableAngleMax"),
+        ("length_min", "LengthMin", "EnableLengthMin"),
+        ("length_max", "LengthMax", "EnableLengthMax"))
 
     def add_joint(self, component1, component2, type="fixe",
                   sub1=None, sub2=None, distance=None, distance2=None,
@@ -387,138 +411,279 @@ class AssemblyMixin:
         )
         import JointObject
         doc = self._require_assembly()
-        asm = self._assembly_object()
         if str(type).lower() == "auto":
             # Contrainte rapide (Alt+glisser une face sur une autre) : deux
             # cylindres se centrent, le reste se plaque.
             type = self._auto_joint_type(doc, component1, sub1,
                                          component2, sub2)
-        target = self._JOINT_TYPES.get(str(type).lower())
-        if target is None:
-            raise KernelError(
-                "contrainte inconnue « {} » — attendu : {}".format(
-                    type, ", ".join(sorted(set(self._JOINT_TYPES)
-                                           - {"fixed"}))))
-        links = {}
-        for name in (component1, component2):
-            obj = doc.getObject(str(name))
-            if obj is None or obj.TypeId != "App::Link":
-                raise KernelError("composant inconnu : {}".format(name))
-            links[name] = obj
-        if str(component1) == str(component2):
-            raise KernelError("choisissez deux composants différents")
-
-        # Le solveur garde la première pièce et amène la seconde : celle
-        # qui tient déjà au bâti passe devant, quel que soit l'ordre des
-        # clics. Les contraintes mécaniques gardent le leur (rayon 1, 2).
-        clicked = (component1, component2)
-        if (target not in ("Gears", "RackPinion", "Screw", "Belt")
-                and self._connected(asm, links[component2])
-                and not self._connected(asm, links[component1])):
-            component1, component2 = component2, component1
-            sub1, sub2 = sub2, sub1
+        kind = self._joint_kind(type)
+        ends = self._joint_ends(component1, sub1, component2, sub2)
+        label = self._joint_label(kind, ends)
         held = self._grounded_placements(doc)
 
         joint = doc.addObject("App::FeaturePython", "Joint")
         self._joint_group().addObject(joint)
         try:
-            JointObject.Joint(joint, 0)
-        except Exception as exc:  # noqa: BLE001
+            try:
+                JointObject.Joint(joint, 0)
+            except Exception as exc:  # noqa: BLE001
+                raise KernelError(_explain(exc))
+            self._set_joint_type(joint, kind)
+            self._set_joint_ends(joint, kind, ends)
+            self._set_joint_values(
+                joint, kind, distance=distance, distance2=distance2,
+                angle=angle, flip=flip,
+                limits=(angle_min, angle_max, length_min, length_max))
+            joint.Label = label
+            self._settle_joint(held)
+        except KernelError:
             doc.removeObject(joint.Name)
-            raise KernelError(_explain(exc))
+            doc.recompute()
+            raise
+        return self.assembly_tree()
+
+    def _require_joint(self, joint):
+        from engine.kernel import KernelError
+        obj = self._require_assembly().getObject(str(joint))
+        if obj is None or not hasattr(obj, "JointType"):
+            raise KernelError("contrainte introuvable : {}".format(joint))
+        return obj
+
+    def joint_params(self, joint):
+        """Lecture : ce qu'une contrainte a pris, pour la rééditer.
+
+        ``sub1``/``sub2`` valent None si l'élément ne se relit pas (pièce
+        introuvable)."""
+        obj = self._require_joint(joint)
+        kind = self._mate_of(obj)
+        (link1, sub1), (link2, sub2) = self._read_joint_ends(obj)
+
+        def number(prop):
+            return float(getattr(obj, prop, 0.0))
+        result = {
+            "joint": obj.Name, "label": obj.Label, "type": "verrouillage" if self._JOINT_TYPES[kind] == "Fixed" else kind,
+            "component1": link1.Name if link1 else None, "sub1": sub1,
+            "component2": link2.Name if link2 else None, "sub2": sub2,
+            "distance": number("Distance"), "distance2": number("Distance2"),
+            "angle": number("Angle"),
+        }
+        for key, prop, enable in self._JOINT_LIMITS:
+            result[key] = (number(prop) if getattr(obj, enable, False)
+                           else None)
+        return result
+
+    def edit_joint(self, joint, component1, component2, type,
+                   sub1=None, sub2=None, distance=None, distance2=None,
+                   angle_min=None, angle_max=None,
+                   length_min=None, length_max=None, angle=None,
+                   flip=False):
+        """Modifie une contrainte posée : type, éléments, valeurs.
+
+        Elle garde son rang, son commentaire et le nom qu'on lui a donné ;
+        un nom automatique suit. ``flip`` retourne l'alignement actuel. Une
+        limite absente est levée."""
+        doc = self._require_assembly()
+        obj = self._require_joint(joint)
+        kind = self._joint_kind(type)
+        before = self._read_joint_ends(obj)
+        ends = self._joint_ends(component1, sub1, component2, sub2)
+        old_label = obj.Label
+        old_kind = self._mate_of(obj)
+        automatic = all(link for link, _sub in before) and old_label in (
+            self._joint_label(old_kind, before),
+            self._joint_label(old_kind, before[::-1]))
+        held = self._grounded_placements(doc)
+        moved = ends not in (before, before[::-1])
+        if kind != old_kind:
+            self._set_joint_type(obj, kind)
+        # Mêmes éléments : on n'y touche pas, la pièce garde sa place le
+        # long de ce que la contrainte laisse libre.
+        if moved or self._JOINT_TYPES[kind] != self._JOINT_TYPES[old_kind]:
+            self._set_joint_ends(obj, kind, ends)
+        self._set_joint_values(
+            obj, kind, distance=distance, distance2=distance2, angle=angle,
+            flip=flip, limits=(angle_min, angle_max, length_min, length_max),
+            clear=True)
+        # FreeCAD réécrit le nom quand le type change.
+        obj.Label = (self._joint_label(kind, ends)
+                     if automatic else old_label)
+        # Un refus : la transaction de l'op remet la contrainte d'avant.
+        self._settle_joint(held)
+        return self.assembly_tree()
+
+    def _joint_kind(self, type):
+        """Notre nom de contrainte, vérifié."""
+        from engine.kernel import KernelError
+        kind = str(type).lower()
+        if kind not in self._JOINT_TYPES:
+            raise KernelError(
+                "contrainte inconnue « {} » — attendu : {}".format(
+                    type, ", ".join(sorted(set(self._JOINT_TYPES)
+                                           - {"fixed"}))))
+        return kind
+
+    def _mate_of(self, joint):
+        """Notre nom de la contrainte : celui posé à la création, s'il va
+        encore avec la liaison native (modifiable dans FreeCAD)."""
+        native = str(joint.JointType)
+        kind = getattr(joint, "FreeSolidMate", "")
+        if self._JOINT_TYPES.get(kind) == native and not (
+                kind in self._ZERO_DISTANCE_MATES and joint.Distance != 0):
+            return kind
+        if native == "Distance" and float(joint.Distance) == 0.0:
+            return "coincidente"
+        return self._NATIVE_MATES.get(native, "distance")
+
+    def _joint_label(self, kind, ends):
+        return self._t("{} — {} / {}").format(
+            self._t(self._MATE_LABELS[kind]),
+            ends[0][0].Label, ends[1][0].Label)
+
+    def _joint_ends(self, component1, sub1, component2, sub2):
+        """``[(composant, sous-élément)] * 2``, vérifiés."""
+        from engine.kernel import KernelError
+        doc = self._require_assembly()
+        ends = []
+        for name, sub in ((component1, sub1), (component2, sub2)):
+            obj = doc.getObject(str(name))
+            if obj is None or obj.TypeId != "App::Link":
+                raise KernelError("composant inconnu : {}".format(name))
+            ends.append((obj, str(sub) if sub else ""))
+        if str(component1) == str(component2):
+            raise KernelError("choisissez deux composants différents")
+        return ends
+
+    @staticmethod
+    def _read_joint_ends(joint):
+        """Les deux éléments d'une contrainte posée ; (None, None) pour un
+        élément illisible."""
+        ends = []
+        for prop in ("Reference1", "Reference2"):
+            ref = getattr(joint, prop, None)
+            link, sub = None, None
+            if ref and ref[0] is not None:
+                path = str(ref[1][0]) if ref[1] else ""
+                link = ref[0]
+                parts = path.split(".")
+                if link.TypeId != "App::Link":
+                    # Forme ancrée à l'assemblage : « Component.Face3 ».
+                    link = link.Document.getObject(parts[0])
+                sub = parts[-1]
+            ends.append((link, sub))
+        return ends
+
+    def _held_apart(self, joint):
+        """Les deux pièces tiennent au bâti sans cette contrainte ?"""
+        asm = self._assembly_object()
+        joint.Suppressed = True
+        try:
+            return all(link is not None and self._connected(asm, link)
+                       for link, _sub in self._read_joint_ends(joint))
+        finally:
+            joint.Suppressed = False
+
+    def _set_joint_type(self, joint, kind):
+        from engine.kernel import KernelError
+        target = self._JOINT_TYPES[kind]
         allowed = list(joint.getEnumerationsOfProperty("JointType"))
         if target not in allowed:
-            doc.removeObject(joint.Name)
             raise KernelError(
                 "cette version ne propose pas « {} » — disponibles : "
                 "{}".format(target, ", ".join(allowed)))
-        joint.JointType = target
+        if str(joint.JointType) != target:
+            joint.JointType = target
+        # Coïncidente, tangente et distance sont la même liaison native :
+        # le nom choisi est gardé pour la réédition.
+        if not hasattr(joint, "FreeSolidMate"):
+            joint.addProperty("App::PropertyString", "FreeSolidMate",
+                              "FreeSolid", "", 4)  # 4 : cachée
+        joint.FreeSolidMate = kind
+
+    def _set_joint_ends(self, joint, kind, ends):
+        """Pose les deux éléments ; FreeCAD y amène la pièce libre."""
+        from engine.kernel import KernelError, _explain
+        asm = self._assembly_object()
+        # Le solveur garde la première pièce et amène la seconde : celle
+        # qui tient déjà au bâti passe devant, quel que soit l'ordre des
+        # clics. Les contraintes mécaniques gardent le leur (rayon 1, 2).
+        if self._JOINT_TYPES[kind] not in ("Gears", "RackPinion", "Screw",
+                                           "Belt"):
+            # Sans compter cette contrainte-ci, quand on la modifie.
+            joint.Suppressed = True
+            try:
+                swap = (self._connected(asm, ends[1][0])
+                        and not self._connected(asm, ends[0][0]))
+            finally:
+                joint.Suppressed = False
+            if swap:
+                ends = ends[::-1]
         # 1.1.3 : forme directe doublée via setJointConnectors. Un sub vide
         # se double aussi (["", ""]) — banc natif : Face2+Face2 → centre.
         # 1.0.2 lève AttributeError ('NoneType' … 'Placement') : repli.
-        refs = []
-        for name, sub in ((component1, sub1), (component2, sub2)):
-            sub_name = str(sub) if sub else ""
-            refs.append((links[name], [sub_name, sub_name]))
         try:
-            joint.Proxy.setJointConnectors(joint, refs)
+            joint.Proxy.setJointConnectors(
+                joint, [(link, [sub, sub]) for link, sub in ends])
+            return
         except Exception:  # noqa: BLE001 - 1.0.2 n'a pas l'API
-            # Références : la propriété attend LE couple
-            # (objet, [sous-éléments]) — « Expect input sequence of size 2 »
-            # si on l'emballe dans une liste (vu sur 1.1.3). Forme UI ancrée
-            # à l'assemblage d'abord, repli sur la forme directe.
-            for ref_prop, name, sub in (
-                    ("Reference1", component1, sub1),
-                    ("Reference2", component2, sub2)):
-                link = links[name]
-                sub_name = str(sub) if sub else ""
-                forms = [
-                    (asm, ["{}.{}".format(link.Name, sub_name)
-                           if sub_name else "{}.".format(link.Name)]),
-                    (link, [sub_name] if sub_name else [""]),
-                ]
-                assigned = False
-                last_error = None
-                for form in forms:
-                    try:
-                        setattr(joint, ref_prop, form)
-                        assigned = True
-                        break
-                    except Exception as exc:  # noqa: BLE001
-                        last_error = exc
-                if not assigned:
-                    doc.removeObject(joint.Name)
-                    raise KernelError(_explain(last_error))
-        if str(type).lower() in self._ZERO_DISTANCE_MATES:
+            pass
+        # Références : la propriété attend LE couple
+        # (objet, [sous-éléments]) — « Expect input sequence of size 2 »
+        # si on l'emballe dans une liste (vu sur 1.1.3). Forme UI ancrée
+        # à l'assemblage d'abord, repli sur la forme directe.
+        for ref_prop, (link, sub) in zip(("Reference1", "Reference2"), ends):
+            last_error = None
+            for form in ((asm, ["{}.{}".format(link.Name, sub)]),
+                         (link, [sub])):
+                try:
+                    setattr(joint, ref_prop, form)
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last_error = exc
+            else:
+                raise KernelError(_explain(last_error))
+
+    def _set_joint_values(self, joint, kind, distance=None, distance2=None,
+                          angle=None, flip=False, limits=(), clear=False):
+        """Valeurs de la contrainte. ``clear`` : une limite absente est
+        levée."""
+        from engine.kernel import KernelError, _explain
+        if kind in self._ZERO_DISTANCE_MATES:
             distance = 0.0
         if distance is not None and hasattr(joint, "Distance"):
             joint.Distance = float(distance)
         if angle is not None and hasattr(joint, "Angle"):
             joint.Angle = float(angle)
         if flip:
+            if clear and self._held_apart(joint):
+                raise KernelError(
+                    "alignement non retourné : d'autres contraintes "
+                    "tiennent déjà les deux pièces")
             # Aligné / opposé : retourne un des deux repères de liaison.
             try:
                 joint.Proxy.flipOnePart(joint)
             except Exception as exc:  # noqa: BLE001
-                doc.removeObject(joint.Name)
                 raise KernelError(_explain(exc))
         if distance2 is not None and hasattr(joint, "Distance2"):
             joint.Distance2 = float(distance2)
         # Limites de mouvement (contraintes avancées).
-        for value, prop, enable in (
-                (angle_min, "AngleMin", "EnableAngleMin"),
-                (angle_max, "AngleMax", "EnableAngleMax"),
-                (length_min, "LengthMin", "EnableLengthMin"),
-                (length_max, "LengthMax", "EnableLengthMax")):
-            if value is not None and hasattr(joint, prop):
+        for value, (_key, prop, enable) in zip(limits, self._JOINT_LIMITS):
+            if not hasattr(joint, prop):
+                continue
+            if value is not None:
                 setattr(joint, enable, True)
                 setattr(joint, prop, float(value))
-        mate_labels = {"coincidente": "Coïncidente", "tangente": "Tangente",
-                       "concentrique": "Concentrique",
-                       "parallele": "Parallèle",
-                       "perpendiculaire": "Perpendiculaire",
-                       "angle": "Angle", "verrouillage": "Verrouillage"}
-        labels = {"Fixed": "Fixe", "Revolute": "Pivot",
-                  "Cylindrical": "Cylindrique", "Slider": "Glissière",
-                  "Ball": "Rotule", "Distance": "Distance",
-                  "Gears": "Engrenages", "RackPinion": "Crémaillère",
-                  "Screw": "Vis", "Belt": "Courroie"}
-        joint.Label = self._t("{} — {} / {}").format(
-            self._t(mate_labels.get(str(type).lower(),
-                                    labels.get(target, target))),
-            links[clicked[0]].Label, links[clicked[1]].Label)
-        doc.recompute()
-        try:
-            self._solve_assembly()
-            if any(not link.Placement.isSame(placement, 1e-6)
-                   for link, placement in held):
-                raise KernelError(
-                    "contrainte refusée : elle déplacerait une pièce fixée")
-        except KernelError:
-            doc.removeObject(joint.Name)
-            doc.recompute()
-            raise
-        return self.assembly_tree()
+            elif clear and getattr(joint, enable, False):
+                setattr(joint, enable, False)
+
+    def _settle_joint(self, held):
+        """Résout, et refuse ce qui déplacerait une pièce fixée."""
+        from engine.kernel import KernelError
+        self._require_assembly().recompute()
+        self._solve_assembly()
+        if any(not link.Placement.isSame(placement, 1e-6)
+               for link, placement in held):
+            raise KernelError(
+                "contrainte refusée : elle déplacerait une pièce fixée")
 
     @staticmethod
     def _connected(asm, link):
@@ -629,7 +794,8 @@ class AssemblyMixin:
                                "type": "Fixé"})
             elif hasattr(obj, "JointType"):
                 joints.append({"name": obj.Name, "label": obj.Label,
-                               "type": str(obj.JointType)})
+                               "type": str(obj.JointType),
+                               "mate": self._mate_of(obj)})
         components = []
         for obj in doc.Objects:
             if obj.TypeId != "App::Link":

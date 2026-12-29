@@ -918,17 +918,18 @@ class TreeMixin:
         if was_active:
             self._body = self._body_of_newest()
 
-    @staticmethod
-    def _relink_chain(body, removed, base):
+    def _relink_chain(self, body, removed, base):
         """Rebranche sur ``base`` les fonctions qui partaient d'un objet
         supprimé. ``doc.removeObject`` leur laisse une base vide : une
-        fonction retirée au milieu de la chaîne emportait tout l'amont."""
+        fonction retirée au milieu de la chaîne emportait tout l'amont.
+        Un habillage y retrouve ses arêtes et ses faces."""
         for other in getattr(body, "Group", None) or ():
             if other in removed or not other.isDerivedFrom(
                     "PartDesign::Feature"):
                 continue
             if getattr(other, "BaseFeature", None) in removed:
                 other.BaseFeature = base
+                self._rebase_picks(other, base)
 
     def _body_has_solid(self, body):
         """Vrai si le corps porte un solide OCCT réel (état affiché)."""
