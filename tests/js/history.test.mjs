@@ -6,6 +6,8 @@ import {
   barStepTarget,
   chronologicalHistory,
   countTreeErrors,
+  countTreeWarnings,
+  newTreeProblem,
   sameBarTarget,
   splitHistoryAroundBar,
   undoStepLabel,
@@ -177,6 +179,28 @@ describe("countTreeErrors", () => {
       surfaces: [{ name: "Surf", error: true }],
     }), 3);
     assert.equal(countTreeErrors(null), 0);
+  });
+
+  it("un avertissement se compte à part", () => {
+    const tree = { features: [
+      { name: "Fillet", error: false, warning: true, problem: "une partie" },
+      { name: "Chamfer", error: true, problem: "tout" }] };
+    assert.equal(countTreeErrors(tree), 1);
+    assert.equal(countTreeWarnings(tree), 1);
+    assert.equal(countTreeWarnings(null), 0);
+  });
+});
+
+describe("newTreeProblem", () => {
+  const tree = (problem) => ({ features: [
+    { name: "Pad" }, { name: "Fillet", ...(problem ? { problem } : {}) }] });
+  it("dit ce que l'opération vient de casser, une fois", () => {
+    assert.equal(newTreeProblem(tree(), tree("arêtes disparues")),
+      "arêtes disparues");
+    assert.equal(newTreeProblem(tree("a"), tree("a")), null);
+    assert.equal(newTreeProblem(tree("a"), tree("b")), "b");
+    assert.equal(newTreeProblem(tree("a"), tree()), null);
+    assert.equal(newTreeProblem(null, tree("a")), "a");
   });
 });
 
