@@ -409,10 +409,20 @@ class EquationsMixin:
                 else:
                     self._restore_props(obj, previous)
                     raise KernelError("sens de révolution : booléen attendu")
-                previous.append((prop, exprs_before.get(prop),
-                                 getattr(obj, prop, None)))
                 try:
-                    setattr(obj, prop, flag)
+                    if prop == "Midplane":
+                        from engine.revolvesides import (
+                            SIDE_PROPS, set_midplane,
+                        )
+                        previous.extend(
+                            (side, exprs_before.get(side),
+                             getattr(obj, side, None))
+                            for side in SIDE_PROPS)
+                        set_midplane(obj, flag)
+                    else:
+                        previous.append((prop, exprs_before.get(prop),
+                                         getattr(obj, prop, None)))
+                        setattr(obj, prop, flag)
                 except Exception as exc:  # noqa: BLE001
                     self._restore_props(obj, previous)
                     raise KernelError(_explain(exc))
@@ -600,6 +610,9 @@ class EquationsMixin:
         d'une révolution ; ``values`` : les cotes rééditées en même temps
         (angle, plan milieu), vérifiées avec elle."""
         from engine.kernel import KernelError, _explain, parse_user_number
+        from engine.revolvesides import (
+            SIDE_PROPS, is_midplane, set_second_angle,
+        )
         if isinstance(angle2, str):
             angle2 = parse_user_number(angle2)
         if angle2 is not None and (isinstance(angle2, bool) or not isinstance(
@@ -609,18 +622,13 @@ class EquationsMixin:
         angle = values.get("Angle", self._prop_float(obj, "Angle"))
         if isinstance(angle, str):
             angle = parse_user_number(angle)
-        midplane = bool(values.get("Midplane",
-                                   getattr(obj, "Midplane", False)))
+        midplane = bool(values.get("Midplane", is_midplane(obj)))
         if second is not None:
             self._revolution_angles(angle, second, midplane)
-        for prop in ("Type", "Angle2"):
+        for prop in SIDE_PROPS:
             previous.append((prop, None, getattr(obj, prop, None)))
         try:
-            if second is None:
-                obj.Type = "Angle"
-            else:
-                obj.Type = "TwoAngles"
-                obj.Angle2 = second
+            set_second_angle(obj, second)
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
 
@@ -663,7 +671,8 @@ class EquationsMixin:
             # Révolution : l'angle de la seconde direction quand elle existe
             # (sa cote se change comme la première ; ``set_params`` la
             # reçoit sous ``angle2``).
-            two = str(getattr(obj, "Type", "")) == "TwoAngles"
+            from engine.revolvesides import has_second_angle
+            two = has_second_angle(obj)
             return self._EDITABLE_PROPS + (("Angle2",) if two else ())
         if getattr(obj, "TypeId", "") in self._EXTRUDE_KINDS:
             # Extrusion : la profondeur du côté 2 quand il existe.

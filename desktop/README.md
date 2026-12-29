@@ -158,6 +158,8 @@ Limites connues :
 - Sur macOS, les builds ne sont pas signés par Apple : au premier lancement,
   clic droit → Ouvrir. Une signature/notarisation Apple (secrets
   `APPLE_*` dans le workflow) lèvera cet avertissement.
-- Les noms d'archives FreeCAD (`FreeCAD_<v>-<OS>-<arch>-py311.<ext>`) sont
-  ceux de la série 1.1.x ; si FreeCAD change son nommage, adapter
+- Les noms d'archives FreeCAD connus sont ceux de la série 1.x
+  (`FreeCAD_<v>-<OS>-<arch>-py311.<ext>`) et ceux depuis la 26.3
+  (`FreeCAD_<v>-<OS>-<arch>.<ext>`, empreinte lue dans l'API de GitHub) ;
+  si FreeCAD change encore son nommage, adapter
   `freecad/src/assets.rs` (un test par plateforme).

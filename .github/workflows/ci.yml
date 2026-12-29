@@ -27,13 +27,21 @@ jobs:
         run: python -m pytest -q
 
   selftest:
-    name: Selftest headless (FreeCAD réel)
+    name: Selftest headless (FreeCAD réel${{ matrix.ancienne && format(', {0}', matrix.ancienne) }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Vide : la version de référence. Sinon une version plus ancienne
+        # encore prise en charge, par le repli explicite.
+        ancienne: ["", "1.1.3"]
+    env:
+      FREESOLID_ALLOW_FREECAD: ${{ matrix.ancienne }}
     steps:
       - uses: actions/checkout@v7
       - name: Version de référence
         id: platform
-        run: echo "freecad=$(python3 -c 'from engine.platform import FREECAD; print(FREECAD)')" >> "$GITHUB_OUTPUT"
+        run: echo "freecad=${FREESOLID_ALLOW_FREECAD:-$(python3 -c 'from engine.platform import FREECAD; print(FREECAD)')}" >> "$GITHUB_OUTPUT"
       - uses: mamba-org/setup-micromamba@v3
         with:
           environment-name: freecad
@@ -56,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: spike-element-map
+          name: spike-element-map${{ matrix.ancienne && format('-{0}', matrix.ancienne) }}
           path: spike-element-map.json
           if-no-files-found: ignore
       - name: Diagnostic d'échec

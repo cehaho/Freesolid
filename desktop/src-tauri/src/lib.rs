@@ -62,7 +62,7 @@ fn reference_version(p: &Paths) -> String {
     std::fs::read_to_string(&p.platform_py)
         .ok()
         .and_then(|t| freecad::reference_version(&t))
-        .unwrap_or_else(|| "1.1.3".to_string())
+        .unwrap_or_else(|| "26.3".to_string())
 }
 
 fn status_for(app: &AppHandle) -> Result<Status, String> {
@@ -71,7 +71,9 @@ fn status_for(app: &AppHandle) -> Result<Status, String> {
     let located = freecad::locate(&p.data_dir, &p.config, &reference);
     let version = located.as_ref().and_then(|l| l.version.clone());
     Ok(Status {
-        matches_reference: version.as_deref() == Some(reference.as_str()),
+        matches_reference: version
+            .as_deref()
+            .is_some_and(|v| freecad::same_version(v, &reference)),
         freecadcmd: located.as_ref().map(|l| l.path.clone()),
         source: located.as_ref().map(|l| l.source),
         version,

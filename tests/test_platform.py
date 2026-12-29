@@ -10,6 +10,7 @@ from engine.platform import (
     format_selftest_failure,
     freesolid_version,
     normalize_version,
+    same_version,
     version_status,
 )
 
@@ -47,8 +48,20 @@ def test_normalize_version_tuple_and_string():
     assert normalize_version(["1", "0", "0"]) == "1.0.0"
 
 
+def test_missing_number_counts_as_zero():
+    # Le tag et conda disent « 26.3 », FreeCAD s'annonce « 26.3.0 ».
+    assert same_version("26.3", "26.3.0")
+    assert same_version(("26", "3", "0"), "26.3")
+    assert not same_version("26.3", "26.3.1")
+    assert not same_version("1.1.3", "26.3")
+    assert not same_version("", "")
+    assert version_status("26.3.0", reference="26.3")["match"] is True
+    assert version_status("26.3.0", reference="1.1.3",
+                          allow="26.3")["override"] is True
+
+
 def test_same_version_matches():
-    status = version_status("1.1.3")
+    status = version_status(FREECAD)
     assert status["match"] is True
     assert status["override"] is False
     assert status["running"] == FREECAD

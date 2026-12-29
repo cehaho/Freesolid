@@ -48,6 +48,17 @@ pub fn reference_version(platform_py: &str) -> Option<String> {
     None
 }
 
+/// « 26.3 » (tag de la release) et « 26.3.0 » (ce que FreeCAD annonce) sont
+/// la même version : un numéro absent vaut 0.
+pub fn same_version(one: &str, other: &str) -> bool {
+    let key = |v: &str| {
+        let mut parts: Vec<String> = v.split('.').take(3).map(str::to_string).collect();
+        parts.resize(3, "0".to_string());
+        parts
+    };
+    key(one) == key(other)
+}
+
 /// Lance `freecadcmd --version` et renvoie la version, ou `None` si le
 /// binaire ne répond pas (absent, cassé, ou pas FreeCAD du tout).
 pub fn version_of(freecadcmd: &Path) -> Option<String> {
@@ -122,6 +133,14 @@ mod tests {
         let out = "Qt: ignoring\nFreeCAD 1.1.3\n";
         assert_eq!(parse_version(out), Some("1.1.3".into()));
         assert_eq!(parse_version("nothing here"), None);
+    }
+
+    #[test]
+    fn missing_number_counts_as_zero() {
+        assert!(same_version("26.3", "26.3.0"));
+        assert!(same_version("1.1.3", "1.1.3"));
+        assert!(!same_version("26.3", "26.3.1"));
+        assert!(!same_version("1.1.3", "26.3"));
     }
 
     #[test]

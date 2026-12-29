@@ -9,7 +9,7 @@ SolidWorks, sans en reprendre de code, d'icône, de nom ni de logo.
   l'utilisateur ; la disposition par défaut est un ruban horizontal en haut).
   Aucun fichier n'a été enregistré : les documents d'essai (pièce,
   assemblage, mise en plan) ont été fermés avec « Don't Save ».
-- **FreeSolid** : application de bureau installée (moteur FreeCAD 1.1.3),
+- **FreeSolid** : application de bureau installée (moteur FreeCAD 26.3),
   interface en anglais, comparée au code de `main` (v0.1.3).
 - **Méthode** : le même geste a été fait dans les deux logiciels (esquisse
   sur le plan de face → rectangle → cote → bossage extrudé → congé), puis

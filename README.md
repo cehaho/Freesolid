@@ -68,7 +68,7 @@ once), fetches FreeSolid and starts the server:
 
 ```bash
 cd ~
-curl -L -o FreeCAD.AppImage https://github.com/FreeCAD/FreeCAD/releases/download/1.1.3/FreeCAD_1.1.3-Linux-x86_64-py311.AppImage
+curl -L -o FreeCAD.AppImage https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Linux-x86_64.AppImage
 chmod +x FreeCAD.AppImage
 ./FreeCAD.AppImage --appimage-extract
 git clone https://github.com/Emilien-Etadam/Freesolid.git
@@ -93,8 +93,8 @@ When the terminal prints “FreeSolid engine ready”, open
 
 ### Windows, step by step
 
-1. Install FreeCAD 1.1.3 from
-   [its release page](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.3)
+1. Install FreeCAD 26.3 from
+   [its release page](https://github.com/FreeCAD/FreeCAD/releases/tag/26.3)
    (Windows installer `.exe`, default options).
 2. On the project's GitHub page: **Code → Download ZIP**, then right-click
    the ZIP → **Extract All** into your `Documents` folder.
@@ -102,7 +102,7 @@ When the terminal prints “FreeSolid engine ready”, open
 
    ```powershell
    cd $env:USERPROFILE\Documents\Freesolid-main
-   & "C:\Program Files\FreeCAD 1.1\bin\freecadcmd.exe" engine\server.py
+   & "C:\Program Files\FreeCAD 26.3\bin\freecadcmd.exe" engine\server.py
    ```
 
    (If FreeCAD is installed elsewhere, adjust the path — look for

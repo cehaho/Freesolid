@@ -2,7 +2,9 @@
 //! téléchargement de l'archive officielle, vérification SHA-256, extraction
 //! dans le dossier de données de FreeSolid. Aucun droit administrateur.
 
-use crate::assets::{asset_for_host, parse_sha256, Asset, AssetKind};
+use crate::assets::{
+    asset_for_host, digest_from_release, parse_sha256, Asset, AssetKind, Checksum,
+};
 use crate::locate::{find_freecadcmd_under, managed_dir};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -108,16 +110,17 @@ pub fn install(
 }
 
 fn fetch_sha256(http: &reqwest::blocking::Client, asset: &Asset) -> Result<String, InstallError> {
-    let resp = http.get(&asset.sha256_url).send()?;
+    let (Checksum::File(url) | Checksum::Api(url)) = &asset.checksum;
+    let resp = http.get(url).send()?;
     if !resp.status().is_success() {
-        return Err(InstallError::Http(
-            asset.sha256_url.clone(),
-            resp.status().as_u16(),
-        ));
+        return Err(InstallError::Http(url.clone(), resp.status().as_u16()));
     }
     let text = resp.text()?;
-    parse_sha256(&text)
-        .ok_or_else(|| InstallError::BadChecksumFile(text.chars().take(200).collect()))
+    match asset.checksum {
+        Checksum::File(_) => parse_sha256(&text),
+        Checksum::Api(_) => digest_from_release(&text, &asset.file_name),
+    }
+    .ok_or_else(|| InstallError::BadChecksumFile(text.chars().take(200).collect()))
 }
 
 /// Télécharge dans `<archive>.part` (reprise si un morceau existe), puis
