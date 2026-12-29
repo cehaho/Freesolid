@@ -240,4 +240,4 @@ enregistrement, bride passée de 12 à 16 mm, réouverture.
 | 70 | Répéter : en ligne seulement, pas autour d'un axe ; les copies n'ont pas de contrainte. | À discuter. |
 | 71 | Choisir une face pour une contrainte allume tout le composant ; les flèches de déplacement couvrent des faces ; les faces se comptent depuis 0. | À discuter. |
 | 72 | Glisser un composant contraint : il quitte son axe à l'écran, le solveur ne l'y ramène qu'au lâcher. | À discuter. |
-| 73 | Pas d'« Ouvrir la pièce » depuis un composant. | À discuter. |
+| 73 | Pas d'« Ouvrir la pièce » depuis un composant. | **Corrigé** : clic droit sur le composant, dans l'arbre ou dans la vue. L'assemblage attend de côté, modifications et annulations comprises ; « Revenir à l'assemblage » reprend la nouvelle forme et résout les contraintes (selftest p210, p211). |

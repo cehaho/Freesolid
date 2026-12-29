@@ -332,11 +332,16 @@ class FilesMixin:
         The exit door stays open by design: nothing this app produces is
         locked into it.
         """
+        from engine.kernel import KernelError
         doc = self._require_doc()
         path = str(path)
         if not path.endswith(".FCStd"):
             path += ".FCStd"
         path = self._user_path(path, (".FCStd",), must_exist=False)
+        if self._parked is not None and self._same_file(
+                path, self._parked.doc.FileName):
+            raise KernelError("ce fichier est celui de l'assemblage ouvert : "
+                              "choisissez un autre nom")
         if self._assembly:
             # Les liens partent du dossier où l'assemblage s'enregistre :
             # refaits avant d'écrire, pour n'écrire (et ne garder en

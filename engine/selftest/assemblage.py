@@ -387,3 +387,166 @@ def p178_modifier_contrainte(self, mark, report, etat):
     self._doc.getObject(lu["joint"]).removeProperty("FreeSolidMate")
     report["p178_fichier_ancien"] = self.joint_params(
         lu["joint"])["type"] == "concentrique"
+
+
+def _haut(self, composant):
+    """Nom de la face plane la plus haute d'un composant."""
+    import Part
+    faces = Part.getShape(self._doc.getObject(composant)).Faces
+    plans = [(face.CenterOfMass.z, i) for i, face in enumerate(faces)
+             if face.Surface.TypeId == "Part::GeomPlane"
+             and abs(face.normalAt(0, 0).z) > 0.99]
+    return "Face{}".format(max(plans)[1] + 1)
+
+
+def _deux_socles(self, dossier):
+    """Un socle fixé, un second posé dessus (dessus sur dessus, à 5 mm) ;
+    l'assemblage n'est pas enregistré."""
+    from engine.kernel import dispatch
+    self.new_assembly()
+    chemin = os.path.join(dossier, "socle.FCStd")
+    self.insert_component(chemin)
+    tree = self.insert_component(os.path.join(dossier, "plot.FCStd"))
+    bas, haut = [c["name"] for c in tree["components"]]
+    dispatch(self, "add_joint", {
+        "component1": bas, "component2": haut, "type": "distance",
+        "distance": 5, "sub1": _haut(self, bas), "sub2": _haut(self, haut)})
+    return bas, haut
+
+
+def _socle_et_plot(self):
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    _pieces_a_assembler(self, dossier)
+    self.new_part("Plot")
+    self.add_rect_sketch(10, 10)
+    self.add_pad(8)
+    self.save_part(os.path.join(dossier, "plot.FCStd"))
+    return dossier
+
+
+def _extrusion(tree):
+    return next(f["name"] for f in tree["features"]
+                if f["type_key"] == "pad")
+
+
+def p210_ouvrir_la_piece(self, mark, report, etat):
+    mark("p210: ouvrir la pièce d'un composant, revenir à l'assemblage")
+    from engine.kernel import dispatch
+    dossier = _socle_et_plot(self)
+    bas, haut = _deux_socles(self, dossier)
+
+    def altitude():
+        import Part
+        return Part.getShape(self._doc.getObject(haut)).BoundBox.ZMin
+
+    avant = altitude()
+    liaisons = len(self.assembly_tree()["joints"])
+    tree = dispatch(self, "open_component", {"component": bas})["result"]
+    etat_doc = self.document_status()
+    report["p210_piece_ouverte"] = (
+        tree["file"] == "socle" and tree["parent_assembly"] == {"file": None}
+        and not etat_doc["modified"] and etat_doc["assembly_modified"]
+        and str(etat_doc["path"]).endswith("socle.FCStd"))
+    # La pièce se modifie, s'annule et s'enregistre comme d'habitude.
+    pad = _extrusion(tree)
+    dispatch(self, "set_params", {"feature": pad, "values": {"length": 50}})
+    dispatch(self, "undo", {})
+    annule = abs(self._body.Shape.BoundBox.ZLength - 20) < 1e-6
+    dispatch(self, "set_params", {"feature": pad, "values": {"length": 30}})
+    refus = dispatch(self, "return_to_assembly", {})
+    report["p210_retour_refuse"] = (
+        annule and not refus["ok"] and not self._assembly)
+    dispatch(self, "save_part", {"path": self.document_status()["path"]})
+    tree = dispatch(self, "return_to_assembly", {})["result"]
+    # Le socle a 10 mm de plus : le plot, contraint à son dessus, monte.
+    report["p210_assemblage_suit"] = (
+        len(tree["components"]) == 2 and len(tree["joints"]) == liaisons
+        and tree["component"] == bas and not tree["broken"]
+        and not tree["missing"] and tree["problem"] is None
+        and abs(altitude() - avant - 10) < 1e-6)
+    # Rien n'est perdu de l'assemblage : ni son état, ni ses annulations.
+    etat_doc = self.document_status()
+    report["p210_assemblage_garde"] = (
+        etat_doc["modified"] and etat_doc["path"] is None
+        and os.path.exists(self._provisional)
+        and dispatch(self, "undo", {})["ok"]
+        and len(self.assembly_tree()["joints"]) == liaisons - 1
+        and dispatch(self, "redo", {})["ok"]
+        and len(self.assembly_tree()["joints"]) == liaisons
+        and abs(altitude() - avant - 10) < 1e-6)
+    # Enregistré, rien de changé : on revient sans rien à enregistrer.
+    chemin = os.path.join(dossier, "ensemble.FCStd")
+    dispatch(self, "save_part", {"path": chemin})
+    tree = dispatch(self, "open_component", {"component": haut})["result"]
+    nom = tree["parent_assembly"] == {"file": "ensemble"}
+    ecrase = dispatch(self, "save_part", {"path": chemin})
+    dispatch(self, "return_to_assembly", {})
+    report["p210_aller_retour_simple"] = (
+        nom and not ecrase["ok"] and not self.document_status()["modified"])
+    # Enregistrée sous un autre nom : le composant suit le nouveau fichier.
+    tree = dispatch(self, "open_component", {"component": haut})["result"]
+    dispatch(self, "set_params",
+             {"feature": _extrusion(tree), "values": {"length": 12}})
+    dispatch(self, "save_part",
+             {"path": os.path.join(dossier, "plot-long.FCStd")})
+    dispatch(self, "return_to_assembly", {})
+    suivi = self.document_status()["modified"]
+    dispatch(self, "save_part", {"path": chemin})
+    self.open_part(chemin)
+    cible = self._doc.getObject(haut).LinkedObject
+    report["p210_enregistree_sous"] = (
+        suivi and cible.Document.FileName.endswith("plot-long.FCStd")
+        and abs(cible.Shape.BoundBox.ZLength - 12) < 1e-6)
+
+
+def p211_retour_sans_garder(self, mark, report, etat):
+    mark("p211: revenir sans garder, face disparue, abandon")
+    from engine.kernel import dispatch
+    dossier = _socle_et_plot(self)
+    bas, haut = _deux_socles(self, dossier)
+    App = self._app()
+
+    def hauteur():
+        return self._doc.getObject(bas).LinkedObject.Shape.BoundBox.ZLength
+
+    tree = dispatch(self, "open_component", {"component": bas})["result"]
+    dispatch(self, "set_params",
+             {"feature": _extrusion(tree), "values": {"length": 44}})
+    tree = dispatch(self, "return_to_assembly", {"discard": True})["result"]
+    report["p211_sans_garder"] = (
+        abs(hauteur() - 20) < 1e-6 and not tree["broken"]
+        and not tree["missing"] and tree["problem"] is None
+        and dispatch(self, "undo", {})["ok"]
+        and dispatch(self, "redo", {})["ok"])
+    # Une pièce insérée dans la pièce ferme son fichier : le composant qui
+    # la vise est rebranché au retour.
+    dispatch(self, "open_component", {"component": bas})
+    insere = dispatch(self, "add_part",
+                      {"path": os.path.join(dossier, "plot.FCStd"), "z": 60})
+    tree = dispatch(self, "return_to_assembly", {"discard": True})["result"]
+    report["p211_composant_rebranche"] = (
+        insere["ok"] and not tree["missing"]
+        and len(self.tessellate_assembly()["components"]) == 2)
+    # La face que visait la contrainte disparaît : elle est nommée.
+    cylindre = _cylindre(self, bas)
+    dispatch(self, "add_joint", {
+        "component1": bas, "component2": haut, "type": "tangente",
+        "sub1": cylindre, "sub2": "Face1"})
+    # Le perçage est la dernière fonction ; sa face est la dernière.
+    tree = dispatch(self, "open_component", {"component": bas})["result"]
+    dispatch(self, "delete_feature", {"feature": next(
+        f["name"] for f in tree["features"] if f["type_key"] == "pocket")})
+    dispatch(self, "save_part", {"path": self.document_status()["path"]})
+    reponse = dispatch(self, "return_to_assembly", {})
+    report["p211_face_disparue"] = (
+        reponse["ok"] and bool(reponse["result"]["broken"]))
+    # Un autre document abandonne les deux, sans rien laisser ouvert.
+    dispatch(self, "open_component", {"component": bas})
+    provisoire = self._parked.provisional
+    ensemble = self._parked.doc.Name
+    self.new_part("Vide")
+    report["p211_abandon"] = (
+        self._parked is None and not os.path.exists(provisoire)
+        and ensemble not in App.listDocuments()
+        and not dispatch(self, "return_to_assembly", {})["ok"]
+        and "parent_assembly" not in self.get_tree())

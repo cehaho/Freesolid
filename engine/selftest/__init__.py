@@ -297,6 +297,8 @@ def _etapes():
         assemblage.p176_liens_repares,
         assemblage.p177_piece_fixee,
         assemblage.p178_modifier_contrainte,
+        assemblage.p210_ouvrir_la_piece,
+        assemblage.p211_retour_sans_garder,
         fonctions.p190_occurrences_sautees,
         fonctions.p191_options_du_balayage,
         plans.p185_plans_a_plusieurs_appuis,

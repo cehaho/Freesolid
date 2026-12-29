@@ -1583,6 +1583,9 @@ class TreeMixin:
                 "options": self.document_options(),
                 # Une répétition de fonctions sait sauter des occurrences.
                 "can_skip": self._can_skip()}
+        parent = self._parent_assembly()
+        if parent is not None:
+            tree["parent_assembly"] = parent
         self._plugins.contribute_tree(self, tree)
         return tree
 

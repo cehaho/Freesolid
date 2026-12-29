@@ -201,7 +201,7 @@ export function installAssembly(ctx) {
       item.appendChild(document.createTextNode(
         comp.label + (comp.grounded ? " " + t("(fixé)") : "")));
       item.title = t("Clic : sélectionner · double-clic : déplacer · " +
-        "clic droit : renommer, supprimer");
+        "clic droit : ouvrir la pièce, renommer, supprimer");
       item.addEventListener("click", () => selectComponent(comp.name));
       item.addEventListener("dblclick", () => {
         selectComponent(comp.name);
@@ -454,6 +454,25 @@ export function installAssembly(ctx) {
       component: turn.comp.name, x: moved.x, y: moved.y, z: moved.z,
       yaw: euler.z / deg, pitch: euler.y / deg, roll: euler.x / deg,
     }));
+  });
+
+  // Clic droit sans glisser sur un composant : son menu, celui de l'arbre.
+  let asmPress = null;
+  renderer.domElement.addEventListener("pointerdown", (event) => {
+    asmPress = ctx.assemblyState && event.button === 2 && !panel.active
+      ? { x: event.clientX, y: event.clientY } : null;
+  });
+  renderer.domElement.addEventListener("pointerup", (event) => {
+    const press = asmPress;
+    asmPress = null;
+    if (!press || event.button !== 2 || Math.hypot(
+      event.clientX - press.x, event.clientY - press.y) > 5) return;
+    const at = componentFaceAt(event);
+    const comp = at && ctx.assemblyState?.components.find(
+      (c) => c.name === at.component);
+    if (!comp) return;
+    selectComponent(comp.name);
+    openMenu(event, comp);
   });
 
   document.getElementById("btn-move").addEventListener("click", openMovePanel);

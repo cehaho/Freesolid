@@ -568,7 +568,7 @@ export function installViewport(ctx) {
     setReverseWheel, setZoomToCursor, setLayout, rebuildPlanes, rebuildOrigin,
     toggleOrigin, setOriginShown, updatePlaneVisibility,
     startPlanePick, cancelPlanePick, pickPlane,
-    rememberView, previousView, captureImage,
+    rememberView, previousView, captureImage, cameraState, applyCameraState,
     /** Centre de rotation posé au clic milieu, ou null. */
     rotationPivot: () => rotationPivot,
   };
