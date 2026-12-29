@@ -8382,3 +8382,114 @@ def p174_percage_faces_coplanaires(self, mark, report, etat):
     report["p174_percage_faces_coplanaires"] = (
         hole.Shape.isValid() and len(bores) == 2
         and linked == ["Coincident", "Coincident"])
+
+
+def p180_inserer_avant_un_habillage(self, mark, report, etat):
+    mark("p180: une fonction insérée ou supprimée avant un habillage")
+    from engine.kernel import dispatch
+
+    def upright(x, y):
+        """Les arêtes verticales en (x, y) de la pointe."""
+        return [i for i, e in enumerate(self._require_body().Tip.Shape.Edges)
+                if len(e.Vertexes) == 2 and all(
+                    abs(v.X - x) < 1e-3 and abs(v.Y - y) < 1e-3
+                    for v in e.Vertexes)]
+
+    def bloc(name):
+        self.new_part(name)
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, 0, 0, 100, 60)
+        self.sketch_finish(sketch)
+        self.add_pad(20)
+        return self._require_body().Tip.Name
+
+    def side_face():
+        return next(i for i, f in enumerate(
+            self._require_body().Tip.Shape.Faces)
+            if abs(f.CenterOfMass.x - 100) < 1e-6)
+
+    def hole(x=50, y=30, r=5):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_circle(sketch, x, y, r)
+        self.sketch_finish(sketch)
+        return dispatch(self, "add_pocket", {
+            "through": True, "reversed": True, "sketch": sketch})
+
+    def volume():
+        return self._require_body().Tip.Shape.Volume
+
+    trou = math.pi * 25 * 20
+    habillages = {
+        "conge": lambda: self.add_fillet(radius=5, edges=upright(100, 60)),
+        "chanfrein": lambda: self.add_chamfer(size=3, edges=upright(100, 60)),
+        "depouille": lambda: self.add_draft(angle=3, face=side_face()),
+    }
+    # Un trou loin d'eux, posé sous la barre : chacun garde son effet.
+    for name, dress in habillages.items():
+        pad = bloc("Insertion " + name)
+        dress()
+        before = volume()
+        self.set_tip(pad)
+        reply = hole()
+        self.tip_to_end()
+        report["p180_inserer_avant_" + name] = (
+            bool(reply.get("ok")) and abs(before - trou - volume()) < 1e-3
+            and not self.rebuild_errors()["errors"])
+    # Une coque : le trou y gagne ses parois.
+    pad = bloc("Insertion coque")
+    self.add_thickness(thickness=2, face=self._top_face_id())
+    self.set_tip(pad)
+    reply = hole()
+    self.tip_to_end()
+    radii = {round(f.Surface.Radius, 3)
+             for f in self._require_body().Tip.Shape.Faces
+             if f.Surface.TypeId == "Part::GeomCylinder"}
+    report["p180_inserer_avant_coque"] = (
+        bool(reply.get("ok")) and radii == {5.0, 7.0})
+    # La cote suit encore après la réparation, et Ctrl+Z rend tout.
+    pad = bloc("Insertion puis cote")
+    self.add_fillet(radius=5, edges=upright(100, 60))
+    fillet = self._require_body().Tip
+    before = volume()
+    self.set_tip(pad)
+    hole()
+    cut = next(o for o in self._require_body().Group
+               if o.TypeId == "PartDesign::Pocket")
+    self.tip_to_end()
+    self.set_params(pad, {"length": 30})
+    report["p180_la_cote_suit"] = (
+        fillet.isValid() and abs(volume() - 1.5 * (before - trou)) < 1e-3)
+    # Le trou supprimé, le congé reste.
+    self.set_params(pad, {"length": 20})
+    reply = dispatch(self, "delete_feature", {"feature": cut.Name})
+    report["p180_supprimer_avant_un_conge"] = (
+        bool(reply.get("ok")) and abs(volume() - before) < 1e-3)
+    dispatch(self, "undo", {})
+    report["p180_annuler"] = abs(volume() - (before - trou)) < 1e-3
+    # Une entaille qui coupe l'arête en deux : les deux morceaux sont
+    # arrondis.
+    pad = bloc("Insertion entaille")
+    self.add_fillet(radius=5, edges=upright(100, 60))
+    self.set_tip(pad)
+    sketch = self.sketch_start(plane="XZ")["sketch"]
+    self.sketch_add_rectangle(sketch, 80, 8, 110, 12)
+    self.sketch_finish(sketch)
+    reply = dispatch(self, "add_pocket", {
+        "through": True, "reversed": True, "sketch": sketch})
+    if not reply.get("ok") or volume() > 120000 - 1:
+        reply = dispatch(self, "add_pocket", {
+            "through": True, "sketch": sketch})
+    self.tip_to_end()
+    rounds = [f for f in self._require_body().Tip.Shape.Faces
+              if f.Surface.TypeId == "Part::GeomCylinder"]
+    report["p180_arete_coupee_en_deux"] = (
+        bool(reply.get("ok")) and len(rounds) == 2)
+    # L'arête vraiment emportée : toujours refusé, la pièce intacte.
+    pad = bloc("Insertion refusée")
+    self.add_fillet(radius=5, edges=upright(100, 60))
+    before = volume()
+    self.set_tip(pad)
+    reply = hole(100, 60, 15)
+    self.tip_to_end()
+    report["p180_arete_disparue_refusee"] = (
+        not reply.get("ok") and abs(volume() - before) < 1e-3)
