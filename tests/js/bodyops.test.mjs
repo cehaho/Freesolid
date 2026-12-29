@@ -28,8 +28,9 @@ describe("corps entiers : création", () => {
   it("la zone part du corps actif et refuse un corps vide", () => {
     const entry = entryOf("add_move_bodies");
     const groups = entry.groups({ lastTree: tree });
-    assert.equal(entry.guard({ lastTree: tree }), null);
-    assert.ok(entry.guard({ lastTree: { bodies: [] } }));
+    // Sur une pièce vide, le panneau s'ouvre et dit de choisir un corps.
+    assert.equal(entry.invalid(values(entry.groups({ lastTree: null }))),
+                 "Choisissez au moins un corps");
     const [zone] = groups[0].rows;
     assert.deepEqual(zone.value.items.map((i) => i.name), ["Body"]);
     assert.equal(zone.allows({ name: "Body001" }), true);

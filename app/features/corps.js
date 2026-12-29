@@ -218,15 +218,10 @@ export function bodyOpEditZone(treeOf, state) {
     name, label: bodies.find((body) => body.name === name)?.label ?? name })));
 }
 
-const hasBody = (ctx) => (ctx.lastTree?.bodies ?? []).some(
-  (body) => body.has_solid === true);
-
 function entry(kind, { button, op, title, label, note }) {
   return {
     button, op, title, note,
     icon: BODY_OP_ICONS[kind],
-    guard: (ctx) => (hasBody(ctx) ? null
-      : "La pièce n'a pas encore de corps"),
     groups: (ctx) => [
       { label, rows: [bodyOpZoneRow(() => ctx.lastTree,
         (ctx.lastTree?.bodies ?? []).filter((b) => b.active && b.has_solid))] },
