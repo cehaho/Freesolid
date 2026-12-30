@@ -62,6 +62,7 @@ def _etapes():
         mise_en_plan,
         noeuds,
         plans,
+        revolution,
         surfaces,
     )
     return (
@@ -330,6 +331,8 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        revolution.p310_revolution_jusqu_a_la_face,
+        revolution.p311_revolution_a_paroi_mince,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

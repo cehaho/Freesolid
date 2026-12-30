@@ -45,6 +45,13 @@ _TRANSLATIONS: tuple[tuple[str, str], ...] = (
      "{} : Le contour de l'esquisse n'est pas fermé. Le profil doit "
      "former une boucle fermée pour produire un solide. Fermez le "
      "contour ou supprimez les segments en trop."),
+    ("revolve axis intersects the sketch",
+     "{} : L'axe de révolution traverse le profil. Écartez le profil de "
+     "l'axe ou, pour une paroi mince, changez le côté de l'épaisseur."),
+    ("could not revolve the sketch",
+     "{} : Le modeleur n'a pas pu tourner ce profil. Jusqu'à une face, le "
+     "profil doit la rencontrer en tournant : inversez la direction ou "
+     "choisissez une autre face."),
 )
 
 # TypeId → gabarit. Premier {} = libellé, second {} = texte brut.

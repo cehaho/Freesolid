@@ -37,6 +37,7 @@ from engine.protocol import dangling_deps, visible_dep_subs, visible_deps  # noq
 from engine.scriptnode import evaluate as evaluate_graph  # noqa: E402
 from engine.i18n import label as _label_in       # noqa: E402
 from engine.i18n import translate as _translate  # noqa: E402
+from engine.revolvesides import stops_at_face     # noqa: E402
 from engine.vocab import label_for_type          # noqa: E402
 
 
@@ -521,6 +522,7 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         for _ in range(8):
             changed = self._refresh_loft_sense(turned)
             changed = self._refresh_edge_axes() or changed
+            changed = self._refresh_circle_offsets() or changed
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
@@ -537,6 +539,7 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
             self._report_progress("Reconstruction de l'arbre")
             self._plugins.run_after_recompute(self)
             doc.recompute()
+            self._check_face_stops()
         broken = [o for o in doc.Objects
                   if ("Invalid" in (o.State or ()) or self._frozen_failed(o))
                   and not self._is_internal_tool(o)
@@ -584,6 +587,10 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         frozen = getattr(self, "_frozen_failures", {}).get(obj.Name)
         if frozen is not None and self._is_multi_fillet(obj):
             return self._fillet_message(obj, frozen)
+        if frozen is not None and stops_at_face(obj):
+            return ("{} : En tournant, une partie du profil ne rencontre "
+                    "pas la face d'arrivée. Choisissez une face plus grande "
+                    "ou réduisez le profil.".format(obj.Label))
         if frozen is not None:
             return "{} : sa forme ne se recalcule plus ({})".format(
                 obj.Label, frozen)
