@@ -40,7 +40,7 @@ Tenir la grille à jour : une fonction ajoutée ou corrigée met sa ligne à jou
 | Chanfrein | oui | type, taille, taille 2, angle, sens ; arêtes ou face, re-choisies sur la pièce à son rang | — | oui | oui | oui |
 | Chanfrein de sommet | oui | le panneau de la création : sommet, distances | — | oui | oui (une ligne ; une fonction posée sous la barre avant lui entre dans sa forme) | oui |
 | Nervure | oui | épaisseur, direction (parallèle ou normale à l'esquisse), côté de la matière ; l'esquisse se réédite à part et la nervure la suit | — | oui | oui (une ligne, son esquisse rangée sous elle ; une fonction posée sous la barre avant elle entre dans sa forme) | oui (épaisseur, esquisse rééditée) |
-| Coque | oui | épaisseur, « vers l'extérieur » ; faces à ouvrir, re-choisies sur la pièce à son rang | — | oui | oui | oui (sens, refus d'une coque trop épaisse, faces) |
+| Coque | oui | épaisseur, « vers l'extérieur », épaisseurs par face (p340 à p342) ; faces à ouvrir, re-choisies sur la pièce à son rang | — | oui | oui | oui (sens, refus d'une coque trop épaisse, faces) |
 | Dépouille | oui | angle, plan neutre (face de la pièce ou plan d'origine), sens ; faces, re-choisies sur la pièce à son rang | — | oui | oui | oui (faces, plan neutre, face neutre, sens) |
 | Combiner | non, voulu | le panneau de la création, au rang (les corps outils y reparaissent) : opération, corps outils (l'un venu d'un module : l'opération seule) | — | non, voulu | oui | oui (opération, corps outils, refus) |
 | Supprimer des corps | non, voulu | complète : corps, solides ou surfaces choisis (une zone : clic ou cadre dans la vue, clic dans le dossier, croix pour retirer), ôter ou garder | rien | non, voulu | oui (drapeau) | oui |
