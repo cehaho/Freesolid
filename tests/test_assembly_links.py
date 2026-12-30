@@ -42,6 +42,16 @@ def test_link_candidates_temporaire_puis_a_cote(tmp_path):
         os.path.join(folder, "palier.FCStd")]
 
 
+def test_link_candidates_dossier_courant(tmp_path):
+    base = os.path.realpath(tmp_path)
+    places = link_candidates("pieces/a.FCStd", os.path.join(base, "asm"),
+                             os.path.join(base, "tmp"), base)
+    assert places == [
+        os.path.join(base, "tmp", "pieces", "a.FCStd"),
+        os.path.join(base, "pieces", "a.FCStd"),
+        os.path.join(base, "asm", "a.FCStd")]
+
+
 def test_link_candidates_antislash(tmp_path):
     places = link_candidates("..\\x\\palier.FCStd", str(tmp_path), str(tmp_path))
     assert places[-1] == os.path.join(str(tmp_path), "palier.FCStd")

@@ -35,13 +35,14 @@ def stored_links(path):
     return links
 
 
-def link_candidates(file, folder, temp):
+def link_candidates(file, folder, temp, current=None):
     """Où chercher la pièce d'un lien cassé, dans l'ordre : le chemin
-    enregistré pris du dossier temporaire, puis son nom à côté de
+    enregistré pris du dossier temporaire, puis du dossier ``current``
+    (fichiers d'avant ``_relink_from``), puis son nom à côté de
     l'assemblage."""
     file = file.replace("\\", "/")
-    places = [os.path.normpath(os.path.join(base, file))
-              for base in (temp, os.path.realpath(temp))]
+    bases = [temp, os.path.realpath(temp)] + ([current] if current else [])
+    places = [os.path.normpath(os.path.join(base, file)) for base in bases]
     places.append(os.path.join(folder, file.rsplit("/", 1)[-1]))
     return list(dict.fromkeys(places))
 
@@ -299,6 +300,24 @@ class AssemblyMixin:
             obj.LinkedObject = None
             obj.LinkedObject = target
 
+    def _relink_from(self, doc, path):
+        """``_relink`` pour un fichier peut-être pas encore écrit.
+
+        FreeCAD prend le dossier du document par ``canonicalFilePath`` :
+        vide tant que le fichier n'existe pas, le chemin partait alors du
+        dossier courant du processus. Un fichier vide tient sa place le
+        temps de poser les liens."""
+        import os
+        placeholder = not os.path.exists(path)
+        if placeholder:
+            with open(path, "xb"):
+                pass
+        try:
+            self._relink(doc)
+        finally:
+            if placeholder:
+                os.remove(path)
+
     def _repair_links(self, doc, path):
         """Retrouve les pièces d'un assemblage dont les liens sont cassés.
 
@@ -326,7 +345,8 @@ class AssemblyMixin:
                 continue
             target = None
             for candidate in link_candidates(
-                    file, os.path.dirname(path), tempfile.gettempdir()):
+                    file, os.path.dirname(path), tempfile.gettempdir(),
+                    os.getcwd()):
                 try:
                     candidate = self._user_path(
                         candidate, (".FCStd",), must_exist=True)
