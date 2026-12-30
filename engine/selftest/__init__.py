@@ -311,6 +311,7 @@ def _etapes():
         assemblage.p152_piece_reenregistree_relue,
         plans.p215_barre_entre_deux_corps,
         assemblage.p216_corps_insere,
+        plans.p240_esquisse_sur_face_courbe,
         document.p155_feuille_de_mise_en_plan,
         corps.p196_deplacer_un_corps,
         corps.p197_copier_des_corps,
