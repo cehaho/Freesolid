@@ -1809,5 +1809,17 @@
  "Cliquez un sommet ou un point de référence": "Click a vertex or a reference point",
  "Cliquez une face plane, ou un plan dans la vue ou l'arbre": "Click a planar face, or a plane in the view or the tree",
  "Cliquez une face cylindrique ou conique": "Click a cylindrical or conical face",
- "Cliquez une face": "Click a face"
+ "Cliquez une face": "Click a face",
+ "Répétition de remplissage — couvrir une face plane de copies, en quinconce, en carré ou en cercles": "Fill pattern — cover a planar face with copies, staggered, square or in rings",
+ "Répétition de remplissage": "Fill pattern",
+ "Face à remplir": "Face to fill",
+ "Cliquez la face plane à remplir": "Click the planar face to fill",
+ "Trame": "Layout",
+ "En quinconce": "Staggered",
+ "En carré": "Square",
+ "En cercles": "Rings",
+ "Pas entre les centres": "Center-to-center spacing",
+ "Marge au bord": "Margin to the edge",
+ "Direction de la trame": "Layout direction",
+ "L'original garde sa place dans la trame. Seules les copies qui tiennent en entier sur la face sont faites.": "The original keeps its place in the layout. Only copies that fit entirely on the face are made."
 }

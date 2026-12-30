@@ -991,6 +991,19 @@
  "une face ouverte n'a pas d'épaisseur": "an open face has no thickness",
  "coque : le modeleur ne sait pas donner ces épaisseurs à cette pièce — essayez une épaisseur plus faible, ou faites les congés après la coque": "shell: the modeler cannot give this part these thicknesses — try a smaller one, or make the fillets after the shell",
  "coque incomplète — la forme est absente": "incomplete shell — its shape is missing",
- "Une face qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses faces.": "A face it used is gone. Edit the feature to pick its faces again.",
- "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved"
+ "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved",
+ "Répétition de remplissage": "Fill pattern",
+ "toutes les copies sont sautées — gardez-en au moins une": "every copy is skipped — keep at least one",
+ "la fonction à répéter ne touche pas cette face — choisissez la face où elle est posée": "the feature to repeat does not touch this face — pick the face it sits on",
+ "la fonction à répéter couvre déjà toute la face": "the feature to repeat already covers the whole face",
+ "la face à remplir n'existe plus — choisissez-la à nouveau": "the face to fill no longer exists — pick it again",
+ "choisissez une face plane à remplir": "pick a planar face to fill",
+ "l'arête de la direction n'existe plus — choisissez-la à nouveau": "the direction edge no longer exists — pick it again",
+ "la direction est perpendiculaire à la face — choisissez-en une autre": "the direction is perpendicular to the face — pick another one",
+ "les copies se touchent — augmentez le pas": "the copies touch each other — increase the spacing",
+ "plus de {} copies — augmentez le pas": "more than {} copies — increase the spacing",
+ "aucune copie ne tient sur la face — diminuez le pas ou la marge": "no copy fits on the face — reduce the spacing or the margin",
+ "trame inconnue « {} » — attendu : {}": "unknown layout “{}” — expected: {}",
+ "le pas doit être positif": "the spacing must be positive",
+ "la marge ne peut pas être négative": "the margin cannot be negative"
 }

@@ -36,6 +36,8 @@ import {
   tableOffsetsValues, patternSourcesValues,
   curvePatternGroups, curvePatternPicks, curvePatternProblem,
   curvePatternValues, patternCurvePick, patternCurveRow,
+  drivenSkipGroup, drivenSkipValues, fillFaceGroup, fillPatternGroups,
+  fillPatternPicks, fillPatternProblem, fillPatternValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
@@ -1757,6 +1759,7 @@ export function installTree(ctx) {
           : feature.table_pattern ? "table_pattern"
           : feature.curve_pattern ? "curve_pattern"
           : feature.body_mirror ? "mirror"
+          : feature.fill_pattern ? "fill_pattern"
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
@@ -3216,8 +3219,8 @@ export function installTree(ctx) {
         changed: (v) => patternFeaturesValues(v.features, driven),
         missing: "Cliquez les fonctions dans l'arbre",
       },
-      groups: [],
-      values: () => ({}),
+      groups: [drivenSkipGroup(driven)],
+      values: (v) => drivenSkipValues(v, driven),
       problem: () => "Cliquez les fonctions dans l'arbre",
     });
   }
@@ -3235,8 +3238,11 @@ export function installTree(ctx) {
         changed: (v) => patternFeaturesValues(v.features, table),
         missing: "Cliquez les fonctions dans l'arbre",
       },
-      groups: [tableOffsetsGroup(table.offsets)],
-      values: (v) => tableOffsetsValues(v, table.offsets),
+      groups: [tableOffsetsGroup(table.offsets), drivenSkipGroup(table)],
+      values: (v) => {
+        const offsets = tableOffsetsValues(v, table.offsets);
+        return offsets && { ...offsets, ...drivenSkipValues(v, table) };
+      },
       problem: () => "Ajoutez au moins une copie",
     });
   }
@@ -3258,8 +3264,11 @@ export function installTree(ctx) {
         select: () => path?.edges && ctx.selectEdgeIds?.(path.edges),
       },
       groups: [{ label: "Courbe", rows: [patternCurveRow(path)] },
-               ...curvePatternGroups(state)],
-      values: (v) => curvePatternValues(v, state),
+               ...curvePatternGroups(state), drivenSkipGroup(state)],
+      values: (v) => {
+        const values = curvePatternValues(v, state);
+        return values && { ...values, ...drivenSkipValues(v, state) };
+      },
       problem: () => "Valeurs invalides",
     });
   }
@@ -3278,6 +3287,26 @@ export function installTree(ctx) {
       groups: [],
       values: () => ({}),
       problem: () => "Cliquez une face plane ou un plan de référence",
+    });
+  }
+
+  /** Répétition de remplissage : ses fonctions, sa face et sa trame. */
+  function editFillPattern(feature) {
+    const state = feature.fill_pattern;
+    return editAtRank(feature, {
+      icon: "fill_pattern",
+      zone: {
+        label: "Fonctions à répéter",
+        row: { type: "selection", key: "features", accepts: ["feature"],
+               multiple: true, hint: "Cliquez les fonctions dans l'arbre",
+               value: patternFeaturesPick(state, ctx.lastTree) },
+        changed: (v) => fillPatternPicks(v, state),
+        missing: "Cliquez les fonctions dans l'arbre",
+      },
+      groups: [fillFaceGroup(state.face), ...fillPatternGroups(state),
+               drivenSkipGroup(state, true)],
+      values: (v) => fillPatternValues(v, state),
+      problem: fillPatternProblem,
     });
   }
 
@@ -3517,6 +3546,7 @@ export function installTree(ctx) {
     table_pattern: editTablePattern,
     curve_pattern: editCurvePattern,
     body_mirror: editBodyMirror,
+    fill_pattern: editFillPattern,
     reference: (feature) => editReference(feature),
     text: editText,
     surface_cut: (feature) => editSurfaceCut(feature),

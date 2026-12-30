@@ -64,7 +64,7 @@ def p330_repetition_le_long_d_une_courbe(self, mark, report, etat):
     report["p330_ligne_d_arbre"] = (
         item.get("curve_pattern") == {
             "count": 5, "spacing": None, "reversed": False,
-            "align": "follow", "features": [hole.Name],
+            "align": "follow", "features": [hole.Name], "skip": [],
             "curve": {"name": path, "label": self._get_sketch(path).Label,
                       "sketch": True}}
         and "sketch_pattern" not in item and "table_pattern" not in item

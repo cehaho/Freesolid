@@ -9,14 +9,19 @@ répétition circulaire). L'original ne se saute pas.
   d'un réseau circulaire). Avant, il n'a rien d'équivalent : refusé.
 - Répétition de corps : la copie n'est pas faite (``skip`` de la spec de
   ``engine/bodypattern.py``), sur toutes les versions.
+- Répétition par esquisse, table, courbe ou remplissage : la copie n'est pas
+  faite, sur toutes les versions. Le rang est celui du point ou de la ligne
+  de la table, à partir de 1 ; ceux d'un remplissage peuvent être négatifs
+  (``engine/fillpattern.py``).
 
 Les fonctions du module sont pures ; les imports FreeCAD restent dans les
 méthodes.
 """
 
 
-def parse_skip(skip):
-    """Rangs demandés, sans doublon et triés : ``[(i, j)]``."""
+def parse_skip(skip, signed=False):
+    """Rangs demandés, sans doublon et triés : ``[(i, j)]`` ; ``signed`` :
+    ils peuvent être négatifs."""
     from engine.kernel import KernelError
     if not isinstance(skip, (list, tuple)):
         raise KernelError("occurrences à sauter : liste de rangs attendue")
@@ -24,7 +29,8 @@ def parse_skip(skip):
     for entry in skip:
         entry = [entry] if type(entry) is int else entry
         if (not isinstance(entry, (list, tuple)) or len(entry) not in (1, 2)
-                or any(type(n) is not int or n < 0 for n in entry)):
+                or any(type(n) is not int or (n < 0 and not signed)
+                       for n in entry)):
             raise KernelError("occurrences à sauter : liste de rangs attendue")
         rank = (entry[0], entry[1] if len(entry) == 2 else 0)
         if rank == (0, 0):
@@ -117,6 +123,8 @@ class SkipInstancesMixin:
         try:
             if "FreeSolidBodyPattern" in pattern.PropertiesList:
                 return self._body_instance_points(pattern)
+            if getattr(pattern, "FreeSolidSpatspec", ""):
+                return self._driven_instance_points(pattern)
             if (pattern.TypeId == "PartDesign::Mirrored"
                     or not self._can_skip()):
                 return []
@@ -139,6 +147,17 @@ class SkipInstancesMixin:
         if shape is not None and not shape.isNull():
             return shape.BoundBox.Center
         return feature.Placement.multVec(feature.AddSubShape.BoundBox.Center)
+
+    def _driven_instance_points(self, pattern):
+        """Celles d'une répétition par esquisse, table, courbe ou
+        remplissage."""
+        frozen = self._sketch_pattern_frozen(pattern)
+        center, items = self._sketch_pattern_occurrences(
+            pattern.FreeSolidSpatspec, self._frozen_chain_base(frozen).Shape)
+        outer = pattern.getParentGeoFeatureGroup().getGlobalPlacement()
+        return [{"at": list(rank),
+                 "point": list(outer.multVec(move.multVec(center)))}
+                for rank, move in items]
 
     def _body_instance_points(self, host):
         spec = self._body_pattern_spec(host) or {}

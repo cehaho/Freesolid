@@ -123,6 +123,23 @@ function skipParams(v, ctx) {
   return skip.length ? { skip } : {};
 }
 
+/** Occurrences à sauter d'une répétition par esquisse, table, courbe ou
+ *  remplissage (toutes versions de FreeCAD) → `{ skip }`, `{}` sans. */
+function drivenSkipParams(v) {
+  const skip = skippedRanks(v);
+  return skip.length ? { skip } : {};
+}
+
+/** Les sauts re-choisis : `{}` si ce sont les mêmes. */
+export function drivenSkipValues(v, state) {
+  const skip = skippedRanks(v);
+  return String(skip) === String(state?.skip ?? []) ? {} : { skip };
+}
+
+/** La zone des sauts d'une répétition rééditée ; `two` : deux rangs. */
+export const drivenSkipGroup = (state, two = false) =>
+  skipGroup({ skip: state?.skip, two });
+
 const newSkipGroup = (ctx) => skipGroup({
   showIf: (v) => canSkip(v, ctx?.lastTree) });
 
@@ -319,7 +336,8 @@ export function patternDirectionParams(v) {
 /** Répétition pilotée par esquisse : les fonctions choisies (vide : la
  *  dernière) ; l'esquisse de points est le profil. */
 export function sketchPatternBuild(v) {
-  return { op: "add_sketch_pattern", params: patternFeaturesParams(v) };
+  return { op: "add_sketch_pattern",
+           params: { ...patternFeaturesParams(v), ...drivenSkipParams(v) } };
 }
 
 /** Répétition pilotée par table : un décalage [x, y, z] par copie,
@@ -328,7 +346,8 @@ export function tablePatternBuild(v) {
   const offsets = (v.offsets ?? []).map((row) => row.slice(0, 3));
   return offsets.length
     ? { op: "add_table_pattern",
-        params: { offsets, ...patternFeaturesParams(v) } }
+        params: { offsets, ...patternFeaturesParams(v),
+                  ...drivenSkipParams(v) } }
     : null;
 }
 
@@ -415,7 +434,7 @@ export function curvePatternBuild(v) {
   const { spacing, ...rest } = options;
   return { op: "add_curve_pattern", params: {
     ...curve, ...rest, ...(spacing ? { spacing } : {}),
-    ...patternFeaturesParams(v) } };
+    ...patternFeaturesParams(v), ...drivenSkipParams(v) } };
 }
 
 /** Ce qui manque à une répétition le long d'une courbe. */
@@ -452,6 +471,111 @@ export function curvePatternValues(v, state) {
   if (!options) return null;
   return Object.fromEntries(Object.entries(options).filter(
     ([key, value]) => value !== (state?.[key] ?? null)));
+}
+
+// ---------- répétition de remplissage ----------
+
+const FILL_FACE_HINT = "Cliquez la face plane à remplir";
+const FILL_DIRECTION_HINT = "Cliquez une arête droite ou un axe de référence";
+
+/** La face à remplir ; `face` : son numéro, choisi d'avance. */
+export function fillFaceGroup(face = null) {
+  return { label: "Face à remplir",
+           rows: [{ type: "selection", key: "face", accepts: ["face"],
+                    hint: FILL_FACE_HINT,
+                    value: Number.isInteger(face) && face >= 0
+                      ? { kind: "face", face } : null }] };
+}
+
+/** Trame, pas, marge et direction ; `state` : ceux d'un remplissage
+ *  réédité (`fill_pattern` de l'arbre), `pick` : l'axe de référence choisi
+ *  avant la commande. */
+export function fillPatternGroups(state = null, pick = null) {
+  // Sans axe ni arête, le moteur prend X (Y sur une face perpendiculaire).
+  const auto = state ? !state.axis && !Number.isInteger(state.edge) : !pick;
+  // Une arête qui n'est plus sur la pièce : zone vide, à cliquer.
+  const lost = state?.edge < 0;
+  const rows = (state ? directionEditRows(lost ? {} : state)
+    : patternDirectionRows("X", { pick }))
+    .filter((row) => row.key !== "reversed")
+    .map((row) => {
+      if (row.key === "dirKind") {
+        return { ...row, value: auto ? "auto" : row.value,
+                 options: [["auto", "Automatique"], ...row.options] };
+      }
+      return row.key === "axis"
+        ? { ...row, showIf: (v) => v.dirKind === "axis" } : row;
+    });
+  return [
+    { label: "Trame", rows: [
+      { type: "select", key: "layout", value: state?.layout ?? "hex",
+        options: [["hex", "En quinconce"], ["square", "En carré"],
+                  ["rings", "En cercles"]] },
+      { type: "number", key: "spacing", label: "Pas entre les centres",
+        value: state?.spacing ?? 10, unit: "mm", min: 0.01 },
+      { type: "number", key: "margin", label: "Marge au bord",
+        value: state?.margin ?? 2, unit: "mm", min: 0 },
+    ] },
+    { label: "Direction de la trame", rows },
+  ];
+}
+
+/** La direction du panneau : `{}` automatique, `{ axis }`, `{ edge }`, ou
+ *  null à cliquer. */
+function fillDirection(v) {
+  if (!v.dirKind || v.dirKind === "auto") return {};
+  if (v.dirKind === "axis") return { axis: v.axis || "X" };
+  const { axis, edge } = edgeParams(v.edge) ?? {};
+  if (axis) return { axis };
+  return Number.isInteger(edge) ? { edge } : null;
+}
+
+/** Trame, pas et marge ; null si l'un d'eux est invalide. */
+function fillOptions(v) {
+  const spacing = num(v.spacing);
+  const margin = num(v.margin);
+  if (!(spacing > 0) || !(margin >= 0)) return null;
+  return { layout: v.layout || "hex", spacing, margin };
+}
+
+export function fillPatternBuild(v) {
+  const face = v.face?.face;
+  const options = fillOptions(v);
+  const direction = fillDirection(v);
+  if (!Number.isInteger(face) || !options || !direction) return null;
+  return { op: "add_fill_pattern", params: {
+    face, ...options, ...direction, ...patternFeaturesParams(v),
+    ...drivenSkipParams(v) } };
+}
+
+/** Ce qui manque à un remplissage. */
+export function fillPatternProblem(v) {
+  if (!Number.isInteger(v.face?.face)) {
+    return { text: FILL_FACE_HINT, tone: "guide" };
+  }
+  return fillDirection(v) ? "Valeurs invalides"
+    : { text: FILL_DIRECTION_HINT, tone: "guide" };
+}
+
+/** Les fonctions re-choisies ; null si la zone est vide. */
+export const fillPatternPicks = (v, state) =>
+  patternFeaturesValues(v.features, state);
+
+/** La face, la direction et les réglages changés ; null s'il en manque. */
+export function fillPatternValues(v, state) {
+  const face = v.face?.face;
+  const options = fillOptions(v);
+  const direction = fillDirection(v);
+  if (!Number.isInteger(face) || !options || !direction) return null;
+  const values = Object.fromEntries(
+    Object.entries({ face, ...options }).filter(
+      ([key, value]) => value !== state?.[key]));
+  if ((direction.axis ?? null) !== (state?.axis ?? null)
+      || (direction.edge ?? null) !== (state?.edge ?? null)) {
+    Object.assign(values, direction.edge != null
+      ? direction : { axis: direction.axis ?? null });
+  }
+  return { ...values, ...drivenSkipValues(v, state) };
 }
 
 export const REPETITIONS = [
@@ -507,7 +631,7 @@ export const REPETITIONS = [
     op: "add_sketch_pattern",
     icon: "sketch_pattern",
     title: "Répétition pilotée par esquisse",
-    groups: (ctx) => [patternFeaturesGroup(ctx)],
+    groups: (ctx) => [patternFeaturesGroup(ctx), skipGroup()],
     note: "Le profil est une esquisse de points : une copie sur chaque " +
           "point, dans le plan de l'esquisse.",
     build: (v) => sketchPatternBuild(v),
@@ -520,7 +644,7 @@ export const REPETITIONS = [
     icon: "table_pattern",
     title: "Répétition pilotée par table",
     groups: (ctx) => [patternFeaturesGroup(ctx),
-                      tableOffsetsGroup([[20, 0, 0]])],
+                      tableOffsetsGroup([[20, 0, 0]]), skipGroup()],
     note: "Chaque ligne place une copie : X, Y, Z depuis l'original, " +
           "dans les axes de la pièce (mm).",
     build: (v) => tablePatternBuild(v),
@@ -539,12 +663,29 @@ export const REPETITIONS = [
         rows: [patternCurveRow(ctx?.selection?.(["edges", "surface"])
           ?? (sketch?.name ? { kind: "sketch", name: sketch.name,
                                label: sketch.label ?? sketch.name } : null))],
-      }, ...curvePatternGroups()];
+      }, ...curvePatternGroups(), skipGroup()];
     },
     note: "L'original compte pour la première occurrence. Les copies " +
           "gardent son écart à la courbe.",
     build: (v) => curvePatternBuild(v),
     invalid: (v) => curvePatternProblem(v),
+    refresh: "part",
+  },
+  {
+    button: "btn-fill-pattern",
+    op: "add_fill_pattern",
+    icon: "fill_pattern",
+    title: "Répétition de remplissage",
+    groups: (ctx) => [
+      patternFeaturesGroup(ctx),
+      fillFaceGroup(ctx?.selection?.(["face"])?.face),
+      ...fillPatternGroups(null, ctx?.selection?.(["refaxis"]) ?? null),
+      skipGroup({ two: true }),
+    ],
+    note: "L'original garde sa place dans la trame. Seules les copies qui " +
+          "tiennent en entier sur la face sont faites.",
+    build: (v) => fillPatternBuild(v),
+    invalid: (v) => fillPatternProblem(v),
     refresh: "part",
   },
   {

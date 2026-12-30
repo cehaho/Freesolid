@@ -182,7 +182,7 @@ describe("l'organisation transposée", () => {
     assert.deepEqual(sequence(groupe("features", "Transformations")),
       ["btn-linpattern", "btn-polpattern", "btn-mirror",
         "btn-sketch-pattern", "btn-table-pattern", "btn-curve-pattern",
-        "btn-repeat-variable"]);
+        "btn-fill-pattern", "btn-repeat-variable"]);
     assert.deepEqual(sequence(groupe("features", "Corps")),
       ["btn-move-bodies", "btn-scale-bodies", "btn-split-bodies",
         "btn-insert-part"]);

@@ -8108,7 +8108,8 @@ def p166_repetition_pilotee_par_esquisse(self, mark, report, etat):
         out.get("ok") is True
         and abs(before - float(body.Shape.Volume) - 2 * one) < 1e-3
         and item.get("sketch_pattern") == {"sketch": points,
-                                           "features": [hole.Name]}
+                                           "features": [hole.Name],
+                                           "skip": []}
         and points not in [s.Name for s in self._free_sketches()])
     # Un point ajouté à l'esquisse : une copie de plus.
     sketch = self._get_sketch(points)
@@ -8189,7 +8190,7 @@ def p167_repetition_pilotee_par_table(self, mark, report, etat):
         and abs(before - float(body.Shape.Volume) - 2 * one) < 1e-3
         and item.get("table_pattern") == {
             "offsets": [[15.0, 0.0, 0.0], [0.0, 0.0, 0.0], [30.0, 8.0, 0.0]],
-            "features": [hole.Name]}
+            "features": [hole.Name], "skip": []}
         and "sketch_pattern" not in item)
     edit = call("set_params", feature=owner.Name,
                 values={"offsets": [[15, 0, 0], [30, 8, 0], [40, -8, 0]]})

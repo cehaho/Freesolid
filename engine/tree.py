@@ -1491,6 +1491,10 @@ class TreeMixin:
             if curve is not None:
                 # Répétition le long d'une courbe : les mots de la création.
                 item["curve_pattern"] = curve
+            fill = self._fill_pattern_state(obj)
+            if fill is not None:
+                # Répétition de remplissage : les mots de la création.
+                item["fill_pattern"] = fill
             table = self._table_pattern_state(obj)
             if table is not None:
                 # Répétition pilotée par table : décalages et fonctions.
