@@ -866,6 +866,7 @@ class TreeMixin:
         handled = self._repetition_delete(obj)
         if handled is not None:
             return handled
+        self._release_repeated(obj)
         leftovers = self._scope_before_delete(obj)
         label = obj.Label
         if obj.TypeId == "PartDesign::Body":

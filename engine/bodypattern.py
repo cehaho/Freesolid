@@ -1050,6 +1050,55 @@ class BodyPatternMixin:
             rows.append(item)
         return rows
 
+    def _repeating(self, obj):
+        """``[(répétition, fonctions restantes)]`` : les répétitions de
+        fonctions qui reprennent ``obj`` (ou son esquisse de points), et ce
+        qu'il leur resterait sans lui — vide si elles en vivent."""
+        from engine.sketchpattern import parse_spec
+        found = []
+        for other in self._require_doc().Objects:
+            props = getattr(other, "PropertiesList", ())
+            if "FreeSolidSpatspec" in props and other.FreeSolidSpatspec:
+                sketch, names = parse_spec(other.FreeSolidSpatspec)
+                keep = [name for name in names if name != obj.Name]
+                if obj.Name == sketch:
+                    found.append((other, []))
+                elif len(keep) < len(names):
+                    found.append((other, keep))
+            elif "FreeSolidRepeatJson" in props:
+                try:
+                    names = json.loads(
+                        other.FreeSolidRepeatJson or "{}").get("features")
+                except (AttributeError, ValueError):
+                    continue
+                if obj.Name in (names or ()):
+                    found.append((other, []))  # rejouées ensemble
+            elif self._is_feature_pattern(other):
+                # Une répétition se répète par des étapes cachées, chacune
+                # liée à elle (``FreeSolidRepeats``).
+                sources = [getattr(o, "FreeSolidRepeats", o)
+                           for o in other.Originals or ()]
+                keep = [o.Name for o in sources
+                        if o is not None and o is not obj]
+                if obj in sources:
+                    found.append((other, keep))
+        return found
+
+    def _release_repeated(self, obj):
+        """Avant de supprimer ``obj`` : refusé si une répétition n'a que
+        lui à répéter, FreeCAD garderait ses copies figées sans le dire.
+        Sinon elle continue avec ses autres fonctions."""
+        from engine.kernel import KernelError
+        repeating = self._repeating(obj)
+        for other, keep in repeating:
+            if not keep:
+                raise KernelError(
+                    "« {} » sert à « {} » — supprimez d'abord cette "
+                    "répétition".format(obj.Label, other.Label))
+        for other, keep in repeating:
+            if getattr(other, "FreeSolidSpatspec", ""):
+                self._set_sketch_pattern_params(other, {"features": keep})
+
     def _repetition_delete(self, obj):
         """Suppressions propres aux répétitions : l'arbre, ou None quand la
         suppression ordinaire suit (après ``_scope_before_delete``)."""
