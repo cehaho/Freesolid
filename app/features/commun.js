@@ -127,3 +127,35 @@ export function zoneNames(value) {
   return [...new Set((value?.items ?? []).map((item) => item.name)
     .filter(Boolean))];
 }
+
+// ---------- arête droite qui donne une direction ou un axe ----------
+// Celle du corps actif se dit par son numéro ; celle d'un autre corps,
+// par son numéro et ce corps (`edge_body`, `edge_label`).
+
+/** L'arête d'une fonction rééditée, dans sa zone ; null sans arête. */
+export function edgePick(state) {
+  if (!Number.isInteger(state?.edge)) return null;
+  return state.edge_body
+    ? { kind: "otheredge", edges: [state.edge], name: state.edge_body,
+        label: state.edge_label ?? state.edge_body }
+    : { kind: "edges", edges: [state.edge] };
+}
+
+/** La zone → paramètres du moteur ; null si elle est vide. */
+export function edgeParams(pick) {
+  const edge = pick?.edges?.[0];
+  if (!Number.isInteger(edge)) return null;
+  return { edge, ...(pick.name ? { edge_body: pick.name } : {}) };
+}
+
+/** Le même numéro sur un autre corps est une autre arête. */
+export const sameEdge = (a, b) => a?.edge === b?.edge
+  && (a?.edge_body ?? null) === (b?.edge_body ?? null);
+
+/** Les réglages, le corps de l'arête sous son nom dans `tree` (la pièce
+ *  au rang de la fonction). */
+export function edgeAtRank(state, tree) {
+  const body = state?.edge_body
+    && (tree?.bodies ?? []).find((item) => item.name === state.edge_body);
+  return body ? { ...state, edge_label: body.label } : state;
+}

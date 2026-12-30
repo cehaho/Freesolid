@@ -20,6 +20,7 @@ export {
   availableSketches,
   bodyZoneRow,
   dressup,
+  edgeAtRank, edgePick,
   hasSelection,
   NO_SKETCH_AVAILABLE,
   resolveProfileSketch,

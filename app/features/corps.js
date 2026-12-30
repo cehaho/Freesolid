@@ -7,7 +7,9 @@
 
 import { FILE_STATES } from "../insertedparts.js";
 import { num } from "../num.js";
-import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
+import {
+  bodyZoneRow, bodyZoneValue, edgeParams, edgePick, sameEdge, zoneNames,
+} from "./commun.js";
 
 /** Ligne de l'arbre et panneau, par genre (`body_op`). */
 export const BODY_OP_ICONS = {
@@ -49,10 +51,7 @@ function moveGroups(state) {
       // L'arête peut être celle d'un autre corps : l'axe d'une charnière.
       { type: "selection", key: "edge", accepts: ["edges", "otheredge"],
         hint: "Cliquez une arête droite",
-        value: !onEdge ? null : state.edge_body
-          ? { kind: "otheredge", edges: [state.edge], name: state.edge_body,
-              label: state.edge_label ?? state.edge_body }
-          : { kind: "edges", edges: [state.edge] },
+        value: edgePick(state),
         reveal: { key: "dirKind", value: "edge" },
         showIf: (v) => rotate(v) && v.dirKind === "edge" },
       { type: "number", key: "angle", label: "Angle",
@@ -81,8 +80,7 @@ export function moveParams(v) {
     if (v.dirKind === "edge") {
       const edge = v.edge?.edges?.[0];
       if (!Number.isInteger(edge)) return null;
-      return { ...spin, edge,
-               ...(v.edge.name ? { edge_body: v.edge.name } : {}) };
+      return { ...spin, ...edgeParams(v.edge) };
     }
     return { ...spin, axis: v.axis || "Z", about: v.about || "centroid" };
   }
@@ -214,7 +212,7 @@ export function bodyOpEditValues(kind, v, state) {
     ? Math.abs(a - b) < 1e-9 : a === b);
   // Le même numéro sur un autre corps est une autre arête.
   const moved = kind === "move" && params.edge !== undefined
-    && (params.edge_body ?? null) !== (state.edge_body ?? null);
+    && !sameEdge(params, state);
   const unchanged = !moved
     && Object.keys(params).every((k) => same(params[k], state[k]))
     && !(kind === "scale" && params.factor !== undefined && state.fx != null);

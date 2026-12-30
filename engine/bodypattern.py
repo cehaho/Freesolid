@@ -173,14 +173,16 @@ class BodyPatternMixin:
                          axis=None, edge=None, spacing=False, reversed=False,
                          length2=None, count2=None, axis2=None, edge2=None,
                          reversed2=False, angle=360.0, plane="YZ",
-                         skip=None):
+                         skip=None, edge_body=None):
         """Répète des corps entiers : chaque occurrence devient un corps.
 
         ``kind`` : ``linear`` (``length``, ``count``, ``spacing`` comme
         ``add_linear_pattern``, deuxième direction comprise), ``polar``
         (``count``, ``angle`` total) ou ``mirror`` (``plane``). Direction :
         axe d'origine ou arête droite du corps actif, comme pour une
-        répétition de fonctions. ``bodies`` : noms des corps à répéter.
+        répétition de fonctions, ou d'un autre corps (``edge_body``) ; une
+        arête circulaire donne son axe à un réseau ``polar``. ``bodies`` :
+        noms des corps à répéter.
         ``skip`` : occurrences à sauter (``engine/skipinstances.py``).
         """
         from engine.kernel import KernelError
@@ -204,9 +206,11 @@ class BodyPatternMixin:
                 raise KernelError("au moins 2 occurrences")
             if not float(angle or 0):
                 raise KernelError("réseau : angle invalide")
-            base, direction = self._global_line(axis or "Z", edge, reversed)
+            base, direction = self._pattern_line(axis or "Z", edge, reversed,
+                                                 edge_body, circular=True)
             spec.update(base=base, dir=direction,
-                        **_direction_words("", axis or "Z", edge, reversed))
+                        **_direction_words("", axis or "Z", edge, reversed),
+                        **self._edge_owner(edge, edge_body))
             numbers = {"Occurrences": occurrences, "Angle": float(angle)}
         else:
             occurrences = int(count or 0)
@@ -214,9 +218,11 @@ class BodyPatternMixin:
                 raise KernelError("au moins 2 occurrences")
             if length is None or float(length) <= 0:
                 raise KernelError("réseau : distance invalide")
-            _, direction = self._global_line(axis or "X", edge, reversed)
+            _, direction = self._pattern_line(axis or "X", edge, reversed,
+                                              edge_body)
             spec.update(dir=direction, spacing=bool(spacing),
-                        **_direction_words("", axis or "X", edge, reversed))
+                        **_direction_words("", axis or "X", edge, reversed),
+                        **self._edge_owner(edge, edge_body))
             numbers = {"Length": float(length), "Occurrences": occurrences}
             if count2 is not None and int(count2) > 1:
                 if length2 is None or float(length2) <= 0:
@@ -295,6 +301,40 @@ class BodyPatternMixin:
             direction = direction * -1
         return list(base), list(direction)
 
+    def _pattern_line(self, axis, edge, reversed, edge_body, circular=False):
+        """``_global_line``, l'arête pouvant être celle d'un autre corps
+        (``edge_body``) ou, avec ``circular``, circulaire : son axe."""
+        if edge is None:
+            return self._global_line(axis, None, reversed)
+        base, direction = self._body_line_at(
+            None, None, edge, self._edge_body(edge_body), circular)
+        return base, [-c for c in direction] if reversed else direction
+
+    def _edge_body(self, name):
+        """Le corps d'une arête choisie : ``name``, sinon le corps actif."""
+        from engine.kernel import KernelError
+        if not name:
+            return self._require_body()
+        body = self._require_doc().getObject(str(name))
+        if body is None or body.TypeId != "PartDesign::Body":
+            raise KernelError("corps inconnu : {}".format(name))
+        return body
+
+    def _edge_owner(self, edge, edge_body):
+        """Le corps de l'arête, toujours nommé : le numéro ne vaut que sur
+        lui, et le corps actif change."""
+        return {"edge_body": None if edge is None
+                else self._edge_body(edge_body).Name}
+
+    def _edge_owner_state(self, name):
+        """``edge_body`` et ``edge_label`` d'une réédition ; None et rien
+        pour une arête du corps actif, que son seul numéro désigne."""
+        owner = self._require_doc().getObject(name) if name else None
+        if owner is None or owner is self._require_body():
+            return {"edge_body": None}
+        return {"edge_body": owner.Name,
+                "edge_label": self._body_title(owner)}
+
     def _global_plane(self, plane):
         from engine.kernel import KernelError
         role = self._PLANE_ROLES.get(str(plane).upper())
@@ -356,7 +396,8 @@ class BodyPatternMixin:
     #: Ce qu'une répétition de corps re-choisit (``set_params``) : ses
     #: corps (``sources`` : ``bodies`` y désigne les corps concernés), sa
     #: direction, son sens, son plan, son mode, sa deuxième direction.
-    _BODY_PATTERN_PICKS = ("sources", "axis", "edge", "reversed", "plane",
+    _BODY_PATTERN_PICKS = ("sources", "axis", "edge", "edge_body",
+                           "reversed", "plane",
                            "mode", "dir2", "axis2", "edge2", "reversed2",
                            "skip")
 
@@ -374,6 +415,8 @@ class BodyPatternMixin:
             state["plane"] = spec.get("plane")
             return state
         state.update(self._body_direction_state(spec, "", kind == "polar"))
+        if state["edge"] is not None:
+            state.update(self._edge_owner_state(spec.get("edge_body")))
         first = int(_number(host, "Occurrences", 2))
         second = int(_number(host, "Occurrences2", 1))
         state["skip"] = [[i, j] for i, j in body_skip_ranks(
@@ -418,11 +461,12 @@ class BodyPatternMixin:
                     "reversed": direction.dot(axis) < 0}
         return {"axis": None, "edge": None, "reversed": False}
 
-    def _body_line_at(self, host, axis, edge, body=None):
+    def _body_line_at(self, host, axis, edge, body=None, circular=False):
         """(point, direction) d'une direction re-choisie, dans le repère
         de la pièce : un axe d'origine de ``body`` (par défaut le corps
         actif), ou une arête droite de ce corps tel qu'il est au rang de la
-        répétition ; sans ``host``, tel qu'il est."""
+        répétition ; sans ``host``, tel qu'il est. ``circular`` : l'axe
+        d'une arête circulaire convient aussi."""
         from engine.kernel import KernelError
         body = body or self._require_body()
         if edge is not None:
@@ -434,7 +478,7 @@ class BodyPatternMixin:
             obj, sub = tip, "Edge{}".format(edge + 1)
         else:
             obj, sub = self._origin_axis(axis, body), ""
-        base, direction = self._link_line(obj, sub)
+        base, direction = self._link_line(obj, sub, circular)
         outer = body.getGlobalPlacement()
         return (list(outer.multVec(base)),
                 list(outer.Rotation.multVec(direction)))
@@ -478,8 +522,8 @@ class BodyPatternMixin:
             spec["skip"] = [entry for entry in spec.get("skip") or ()
                             if entry.rpartition("#")[0] in names]
         if kind == "mirror":
-            refuse(("axis", "edge", "reversed", "mode", "dir2", "axis2",
-                    "edge2", "reversed2", "skip"))
+            refuse(("axis", "edge", "edge_body", "reversed", "mode", "dir2",
+                    "axis2", "edge2", "reversed2", "skip"))
             if "plane" in picks:
                 base, normal = self._global_plane(picks["plane"])
                 spec.update(base=base, normal=normal,
@@ -514,9 +558,14 @@ class BodyPatternMixin:
         before = bool(state.get(reversed_key))
         flipped = flag(reversed_key) if reversed_key in picks else before
         if axis_key in picks or edge_key in picks:
+            edge = picks.get(edge_key)
+            other = picks.get("edge_body") if not suffix else None
             base, direction = self._body_line_at(
-                host, picks.get(axis_key) or ("Y" if suffix else "X"),
-                picks.get(edge_key))
+                host, picks.get(axis_key) or ("Y" if suffix else "X"), edge,
+                None if edge is None else self._edge_body(other),
+                not suffix and spec.get("kind") == "polar")
+            if not suffix:
+                spec.update(self._edge_owner(edge, other))
             if flipped:
                 direction = [-c for c in direction]
             spec["dir" + suffix] = direction
