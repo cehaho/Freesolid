@@ -348,7 +348,7 @@ class FilesMixin:
             # sauvegarde) qu'une fois.
             before = doc.FileName
             doc.FileName = path
-            self._relink(doc)
+            self._relink_from(doc, path)
             try:
                 doc.saveAs(path)
             except Exception:
