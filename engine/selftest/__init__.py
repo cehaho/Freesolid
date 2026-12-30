@@ -65,6 +65,7 @@ def _etapes():
         mise_en_plan,
         noeuds,
         plans,
+        repetitions,
         revolution,
         surfaces,
     )
@@ -334,6 +335,9 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        repetitions.p300_repeter_une_repetition,
+        repetitions.p301_repetition_de_bossages_et_trous,
+        repetitions.p302_repetitions_pilotees,
         balayage.p320_balayage_profil_rond,
         balayage.p321_torsion_du_balayage,
         conges.p245_conge_prolonge_sur_un_bord_lisse,

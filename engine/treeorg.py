@@ -103,6 +103,12 @@ class TreeOrgMixin:
                 continue
         return found
 
+    def _shown_links(self, obj):
+        """``_links_of`` comme l'arbre les montre : une répétition répétée
+        à la place de ses étapes cachées."""
+        return [o for o in map(self._repeat_source, self._links_of(obj))
+                if o is not None]
+
     def feature_relations(self, feature):
         """Parents et enfants d'une fonction, dans l'ordre du document."""
         from engine.kernel import KernelError
@@ -118,11 +124,11 @@ class TreeOrgMixin:
             return {"name": other.Name, "label": other.Label,
                     "kind": label_for_type(other.TypeId, self.lang)}
 
-        parents = {o.Name: o for o in self._links_of(obj)
+        parents = {o.Name: o for o in self._shown_links(obj)
                    if o.Name in known and o is not obj}
-        children = {o.Name: o for o in obj.InList
+        children = {o.Name: o for o in map(self._thin_owner, obj.InList)
                     if o.Name in known and o is not obj
-                    and obj in self._links_of(o)}
+                    and obj in self._shown_links(o)}
         by_order = lambda objs: sorted(objs, key=lambda o: order.get(o.Name, 0))  # noqa: E731
         return {"parents": [entry(o) for o in by_order(parents.values())],
                 "children": [entry(o) for o in by_order(children.values())]}

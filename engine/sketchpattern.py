@@ -93,7 +93,6 @@ class SketchPatternMixin:
 
     def _sketch_pattern_tools(self, names):
         """[(outil, ajout ?)] des fonctions répétées."""
-        from engine.bodyscope import is_subtractive_type
         from engine.kernel import KernelError
         doc = self._require_doc()
         tools = []
@@ -101,26 +100,20 @@ class SketchPatternMixin:
             obj = doc.getObject(name)
             if obj is None:
                 raise KernelError("fonction inconnue : {}".format(name))
-            additive = not is_subtractive_type(obj.TypeId)
-            if not obj.isDerivedFrom("PartDesign::FeatureAddSub"):
+            if not (obj.isDerivedFrom("PartDesign::FeatureAddSub")
+                    or self._repeats_features(obj)):
                 raise KernelError(
                     "« {} » n'ajoute ni n'enlève de matière — répétez un "
                     "bossage, un enlèvement ou un perçage".format(obj.Label))
-            tool = getattr(obj, "AddSubShape", None)
-            if tool is None or tool.isNull() or not tool.Solids:
-                raise KernelError("« {} » n'a pas de forme à recopier"
-                                  .format(obj.Label))
-            tools.append((tool, additive))
+            tools += self._repeated_shapes(obj)
         return tools
 
-    def _sketch_patterned(self, base_shape, spec):
-        """La pièce ``base_shape`` avec les copies ``spec``."""
+    def _sketch_pattern_shifts(self, spec, tools=None):
+        """Le déplacement de chaque copie ``spec``, sans celle qui tombe
+        sur l'original."""
         from engine.kernel import KernelError
         import FreeCAD
         name, names = parse_spec(spec)
-        if not names:
-            raise KernelError("choisissez au moins une fonction à répéter")
-        tools = self._sketch_pattern_tools(names)
         offsets = parse_offsets(name)
         if offsets is not None:
             shifts = [FreeCAD.Vector(*row) for row in offsets]
@@ -130,7 +123,7 @@ class SketchPatternMixin:
                 raise KernelError("esquisse inconnue : {}".format(name))
             points = self._sketch_pattern_points(sketch)
             box = FreeCAD.BoundBox()
-            for tool, _ in tools:
+            for tool, _ in tools or self._sketch_pattern_tools(names):
                 box.add(tool.BoundBox)
             reference = box.Center
             normal = sketch.Placement.Rotation.multVec(
@@ -139,10 +132,17 @@ class SketchPatternMixin:
             for point in points:
                 shift = point - reference
                 shifts.append(shift - normal * shift.dot(normal))
+        return [shift for shift in shifts if shift.Length >= 1e-6]
+
+    def _sketch_patterned(self, base_shape, spec):
+        """La pièce ``base_shape`` avec les copies ``spec``."""
+        from engine.kernel import KernelError
+        name, names = parse_spec(spec)
+        if not names:
+            raise KernelError("choisissez au moins une fonction à répéter")
+        tools = self._sketch_pattern_tools(names)
         added, removed = [], []
-        for shift in shifts:
-            if shift.Length < 1e-6:
-                continue
+        for shift in self._sketch_pattern_shifts(spec, tools):
             for tool, additive in tools:
                 copy = tool.copy()
                 copy.translate(shift)
@@ -150,7 +150,7 @@ class SketchPatternMixin:
         if not added and not removed:
             raise KernelError(
                 "toutes les copies tombent sur l'original — décalez-les"
-                if offsets is not None else
+                if parse_offsets(name) is not None else
                 "tous les points sont sur l'original — placez-en ailleurs")
         try:
             result = base_shape
@@ -251,8 +251,14 @@ class SketchPatternMixin:
                 raise KernelError(error)
             sketch = format_offsets(rows)
         if "features" in values:
-            names = [obj.Name for obj in
-                     self._pattern_originals(values["features"])]
+            picked = self._pattern_originals(values["features"])
+            group = list(owner.getParentGeoFeatureGroup().Group)
+            for original in picked:
+                if (original in group and group.index(original)
+                        >= group.index(owner)):
+                    raise KernelError(
+                        "{} vient après la répétition".format(original.Label))
+            names = [obj.Name for obj in picked]
         spec = format_spec(sketch, names)
         base = doc.getObject(frozen.FreeSolidSpatbase)
         if base is None:
