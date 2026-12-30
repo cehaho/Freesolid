@@ -2,7 +2,9 @@
 // Le moteur garde l'assemblage ouvert de côté (engine/opencomponent.py) ; ici,
 // le bouton de retour au-dessus de l'arbre, les questions et la vue.
 
+import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
+import { followInserts, followMessage } from "./insertedparts.js";
 
 /** Texte du bouton de retour ; "" hors d'une pièce ouverte depuis un
  *  assemblage. `file` absent : l'assemblage n'est pas encore enregistré. */
@@ -80,13 +82,20 @@ export function installOpenComponent(ctx) {
       const tree = await call("open_component", { component });
       assemblyView = view;
       if (gen !== ctx.viewGen) return;
-      renderTree(tree);
+      // Comme à l'ouverture : les pièces insérées dedans dont le fichier a
+      // changé se relisent d'abord.
+      const followed = await followInserts(call, tree);
+      if (gen !== ctx.viewGen) return;
+      renderTree(followed.tree);
       await updateViewport(gen);
       if (gen !== ctx.viewGen) return;
       frameView(null, null);
       showTab("features");
-      say(t("Pièce « {f} » ouverte. L'assemblage attend, avec ses modifications.",
-        { f: tree.file ?? tree.body }));
+      const inserts = followMessage(followed, t);
+      const lost = newTreeProblem(tree, followed.tree);
+      say([t("Pièce « {f} » ouverte. L'assemblage attend, avec ses modifications.",
+        { f: tree.file ?? tree.body }), inserts.text, lost]
+        .filter(Boolean).join(" "), Boolean(inserts.problem || lost));
     } catch (error) {
       say(error.message, true);
     } finally {

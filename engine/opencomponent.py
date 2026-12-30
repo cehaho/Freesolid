@@ -133,6 +133,8 @@ class OpenComponentMixin:
         self._sketch_session = None
         self._drag_from = None
         self._redo_bodies = []
+        self._unborn_body = None
+        self._frozen_failures = {}
         self._plugins.reset_state()
         self._app().setActiveDocument(doc.Name)
 

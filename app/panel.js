@@ -51,6 +51,9 @@
 //         ligne, chacun retirable (✕). La zone active — la dernière
 //         cliquée, ou tout juste apparue — prend les clics de la vue.
 //       { type: "text", key, label, value?, placeholder?, unit? }
+//       { type: "radii", key, of, base } — une valeur par élément de la
+//         zone d'arêtes `of` : values[key] = { e3: "5", f2: "4" } ; vide,
+//         l'élément prend la valeur commune `base`, écrite en gris
 //       { type: "list", items: [{ label, onDelete?, onEdit?, editable? }], empty? }
 //       { type: "note", text, readonly?, onClick? }
 //       { type: "points", key, value: [[x, y, z]…], extra? } — liste
@@ -107,6 +110,16 @@ export function edgeSetPick(current, kind, value) {
     else faces.push(value.face);
   }
   return { kind: "edges", edges, faces };
+}
+
+/** Les éléments d'une zone d'arêtes et de faces, un par ligne : leur clé
+ *  (`e3`, `f2`), leur genre et leur numéro. */
+export function pickedElements(value) {
+  const faces = value?.kind === "face" && value.face != null ? [value.face]
+    : (value?.kind === "edges" ? value.faces ?? [] : []);
+  const edges = value?.kind === "edges" ? value.edges ?? [] : [];
+  return [...edges.map((id) => ({ key: `e${id}`, kind: "edge", id })),
+          ...faces.map((id) => ({ key: `f${id}`, kind: "face", id }))];
 }
 
 /** Une zone de sélection contient déjà quelque chose. */
@@ -278,6 +291,9 @@ export function boundaryText(items, tr = (s, v) => s.replace(/\{(\w+)\}/g,
     : `${i.label} · ${tr("Arête {n}", { n: i.edge })}`)).join(", ");
 }
 
+/** Un champ où l'on tape une valeur : ni case, ni bouton radio. */
+const VALUE_FIELD = 'input:not([type="checkbox"]):not([type="radio"])';
+
 export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   const aside = document.querySelector("aside");
   const panelEl = document.getElementById("panel");
@@ -307,6 +323,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       editedInput = focused;
     }
     updateHint();
+    for (const input of panelEl.querySelectorAll("input[data-base]")) {
+      input.placeholder = String(active?.values[input.dataset.base] ?? "");
+    }
     // Une case qui masque une zone de sélection en ôte le surlignage.
     if (!live) reportPicks();
     if (active?.spec.onPreview && !previewOn) return; // aperçu coupé
@@ -321,6 +340,11 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   }
 
   // ---------- lifecycle ----------
+
+  function takeFocus(field) {
+    field?.focus();
+    if (field?.select) field.select();
+  }
 
   function open(spec) {
     // Remplacer un panneau ouvert : silencieux (la présélection d'arbre
@@ -344,11 +368,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     if (spec.autoFocus !== false) {
       // La première valeur à taper (pas une liste ni une case), sélectionnée :
       // la frappe la remplace au lieu de s'y ajouter.
-      const field = panelEl.querySelector(
-        'input:not([type="checkbox"]):not([type="radio"])')
+      const field = panelEl.querySelector(VALUE_FIELD)
         ?? panelEl.querySelector("select");
-      field?.focus();
-      if (field?.select) field.select();
+      takeFocus(field);
     }
     changed(); // premier aperçu avec les valeurs par défaut
     // Rien n'a encore été tapé : la première Entrée valide (OK), elle
@@ -576,6 +598,14 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         cleared++;
       }
     }
+    if (cleared) {
+      // Les valeurs par élément partent avec les éléments.
+      for (const group of active.spec.groups) {
+        for (const row of group.rows ?? []) {
+          if (row.type === "radii") active.values[row.key] = {};
+        }
+      }
+    }
     if (!cleared) return 0;
     render();
     changed();
@@ -742,6 +772,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     }
 
     if (row.type === "points") return renderPoints(row);
+    if (row.type === "radii") return renderRadii(row);
     if (row.type === "buttons") {
       const wrap = el("div", "prow pbuttons");
       for (const item of row.items) {
@@ -864,6 +895,11 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       rowEl.append(el("label", "", row.label), input);
       if (row.unit) rowEl.append(el("span", "punit", row.unit));
     } else if (row.type === "select") {
+      // `adopt` : la valeur d'une autre rangée de même clé, ramenée à une
+      // option de celle-ci.
+      if (row.adopt && !row.options.some(([v]) => v === values[row.key])) {
+        values[row.key] = row.adopt(values[row.key]);
+      }
       const select = document.createElement("select");
       for (const [value, label, disabled] of row.options) {
         const option = document.createElement("option");
@@ -895,6 +931,39 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       rowEl.append(label);
     }
     return rowEl;
+  }
+
+  // Congé à plusieurs rayons : une ligne par arête ou face choisie, avec
+  // son rayon. Vide, elle prend le rayon commun, écrit en gris.
+  function renderRadii(row) {
+    const wrap = el("div", "plist ppoints");
+    const items = pickedElements(active.values[row.of]);
+    if (!items.length) {
+      wrap.append(el("div", "pnote", "Choisissez d'abord des arêtes"));
+    }
+    for (const item of items) {
+      const line = el("div", "plist-item ppoint");
+      const name = el("span", "ppoint-name");
+      name.textContent = t(item.kind === "face" ? "Face {n}" : "Arête {n}",
+                           { n: item.id });
+      const input = document.createElement("input");
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.className = "ppoint-coord";
+      input.dataset.key = `${row.key}:${item.key}`;
+      input.dataset.base = row.base;
+      input.placeholder = String(active.values[row.base] ?? "");
+      input.value = active.values[row.key]?.[item.key] ?? "";
+      input.title = t("Vide : le rayon commun");
+      input.addEventListener("input", () => {
+        active.values[row.key] = { ...active.values[row.key],
+                                   [item.key]: input.value };
+        changed();
+      });
+      line.append(name, input, el("span", "punit", "mm"));
+      wrap.append(line);
+    }
+    return wrap;
   }
 
   // Positions d'un perçage : sous la zone, une ligne par point avec ses
@@ -1147,6 +1216,15 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     /** Une zone de sélection VIDE attend ce genre de choix. */
     needs: (kind) => selectionRows(kind).some(
       (row) => !selectionFilled(active.values[row.key])),
+    /** Tab depuis la vue : la première valeur à taper du panneau (la
+     *  dernière avec `last`). Faux sans panneau ouvert ni valeur. */
+    focusValue(last = false) {
+      if (!active) return false;
+      const fields = [...panelEl.querySelectorAll(VALUE_FIELD)]
+        .filter((field) => !field.disabled && field.offsetParent !== null);
+      takeFocus(fields.at(last ? -1 : 0));
+      return fields.length > 0;
+    },
     /** OK, comme le bouton ✓ — sans effet sur un panneau d'information. */
     apply: () => { if (active && !active.spec.noApply) close(true); },
     notifyPick,

@@ -240,4 +240,32 @@ enregistrement, bride passée de 12 à 16 mm, réouverture.
 | 70 | Répéter : en ligne seulement, pas autour d'un axe ; les copies n'ont pas de contrainte. | À discuter. |
 | 71 | Choisir une face pour une contrainte allume tout le composant ; les flèches de déplacement couvrent des faces ; les faces se comptent depuis 0. | À discuter. |
 | 72 | Glisser un composant contraint : il quitte son axe à l'écran, le solveur ne l'y ramène qu'au lâcher. | À discuter. |
-| 73 | Pas d'« Ouvrir la pièce » depuis un composant. | **Corrigé** : clic droit sur le composant, dans l'arbre ou dans la vue. L'assemblage attend de côté, modifications et annulations comprises ; « Revenir à l'assemblage » reprend la nouvelle forme et résout les contraintes (selftest p210, p211). |
+| 73 | Pas d'« Ouvrir la pièce » depuis un composant. | **Corrigé** : clic droit sur le composant, dans l'arbre ou dans la vue. L'assemblage attend de côté, modifications et annulations comprises ; « Revenir à l'assemblage » reprend la nouvelle forme et résout les contraintes (selftest p225, p226). |
+
+## 14. Support moteur : les commandes de modélisation récentes
+
+Pièce faite à la souris avec les commandes ajoutées après la 0.11.1 :
+lamage M6 passé en M8, trou taraudé M5 borgne, perçage inséré avant un
+congé, réseau 3 × 2 à deux occurrences sautées, plan tangent et départ
+décalé, extrusions « jusqu'au suivant » et « jusqu'au corps », balayage à
+coins, corps copié, fractionné, mis à l'échelle, pièce insérée. Puis cotes
+changées en amont, enregistrement, réouverture, et contrainte
+concentrique retournée dans un assemblage.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 74 | Clic droit en bas d'un long arbre : le menu dépasse de l'écran, « Supprimer » ne s'atteint pas. | **Corrigé** : le menu remonte, et défile s'il est plus haut que l'écran. |
+| 75 | Tab, une commande ouverte, cache la pièce et perd la sélection. | **Corrigé** : Tab va à la première valeur du panneau. |
+| 76 | Répétition rééditée : l'aperçu se dessine sur la pièce finale, pas sur celle de son rang. | **Corrigé** : lire le repère d'une flèche ne rend plus la barre (selftest p215). |
+| 77 | Extrusion « jusqu'au corps » : environ 9 s sur une pièce à trous. | **Corrigé** : environ 2 s, les faces hors du trajet sont écartées d'abord. |
+| 78 | Barre de retour et réédition refusées (« Null shape ») quand une fonction plus bas dépend d'un autre corps. | **Corrigé** : ce qui attend sous la barre ne compte pas comme une erreur (selftest p215). |
+| 79 | Les corps copiés portent le même nom coupé, « Déplacer/Copier des co… ». | **Corrigé** : « Déplacer/Copier1 », « Déplacer/Copier2 ». |
+| 80 | Pièce à plusieurs corps insérée dans un assemblage : seul le premier vient, même fondu dans un autre ; la pièce est incomplète. | **Corrigé** : le corps qui reste est inséré ; s'il y en a d'autres, un message le dit (selftest p216). |
+| 81 | Verrouillage majuscule : Ctrl+Z et Ctrl+Y ne font rien. | **Corrigé**. |
+| 82 | Un composant n'emporte qu'un corps, l'export que le corps actif. | À discuter. |
+| 83 | Congé ouvert pendant qu'on glisse la barre : le panneau reste sur l'ancienne pièce. | À discuter. |
+| 84 | Déplacer réédité : la zone « Corps » montre le nom d'aujourd'hui, pas celui à ce rang. | À discuter. |
+
+Non essayés : courbe guide, rotation de corps, contrainte passée en
+distance, plans par trois points, par une arête, normal et à mi-distance,
+répétition circulaire, arrêt au sommet, Windows.

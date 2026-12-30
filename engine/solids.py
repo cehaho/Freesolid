@@ -324,6 +324,7 @@ class SolidsMixin:
                 or any(getattr(obj, prop, "") for prop in (
                     "FreeSolidCutsurface", "FreeSolidVchamferspec",
                     "FreeSolidRibspec", "FreeSolidSpatspec",
+                    "FreeSolidMultifillet",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",
                     "FreeSolidRepeatJson", self._THIN_HELPER))):
@@ -1255,9 +1256,13 @@ class SolidsMixin:
         return self.get_tree()
 
     def add_loft(self, sketches, subtractive=False, ruled=False,
-                 closed=False, merge=True, body=None, bodies=None):
+                 closed=False, merge=True, body=None, bodies=None,
+                 start="none", end="none"):
         """Lissage (ou enlèvement) entre plusieurs profils —
         typiquement des esquisses posées sur des plans de référence.
+        ``start``, ``end`` : « normal » fait partir la matière du premier
+        profil, ou arriver sur le dernier, perpendiculairement à son plan
+        (``engine/loftends.py``).
         ``merge``, ``body``, ``bodies`` : comme l'extrusion
         (``_result_body``) ; un enlèvement creuse le corps actif, et
         ``bodies`` ou, sans liste, les corps qu'il traverse
@@ -1269,6 +1274,8 @@ class SolidsMixin:
         active = self._require_body()
         if not isinstance(sketches, (list, tuple)) or len(sketches) < 2:
             raise KernelError("un lissage demande au moins deux profils")
+        ends = {"start": start, "end": end}
+        self._check_loft_ends(ends, ruled, closed)
         profiles = [self._get_sketch(str(n)) for n in sketches]
         if subtractive:
             body, made, fused = active, False, []
@@ -1283,7 +1290,7 @@ class SolidsMixin:
             # Une esquisse d'un autre corps entre par un liant caché.
             links = []
             for sketch in profiles:
-                copy = self._profile_copy(body, sketch)
+                copy = self._loft_copy(body, sketch)
                 if copy is not None:
                     helpers.append(copy)
                 links.append(copy or sketch)
@@ -1297,8 +1304,10 @@ class SolidsMixin:
             loft.Closed = bool(closed)
             loft.Label = label_for_type(type_id, self.lang)
             self._own_thin_helpers(loft, helpers)
+            helpers += self._set_loft_ends(loft, ends)
             helpers += self._fuse_result(body, loft, fused)
             self._recompute()
+            self._check_loft_result(loft, ends)
             if subtractive:
                 self._cut_others(body, loft, bodies)
         except Exception:
@@ -1521,12 +1530,12 @@ class SolidsMixin:
             return out
 
         if "Loft" in obj.TypeId:
-            profiles = [entry(link) for link in
-                        [obj.Profile] + list(obj.Sections or [])]
+            profiles = [entry(link) for link in self._loft_links(obj)]
             if None in profiles:
                 return None
             return {"kind": "loft", "profiles": profiles,
-                    "ruled": bool(obj.Ruled), "closed": bool(obj.Closed)}
+                    "ruled": bool(obj.Ruled), "closed": bool(obj.Closed),
+                    **self._loft_ends(obj)}
         if getattr(obj, "Sections", None):
             return None
         profile, spine = entry(obj.Profile), entry(obj.Spine)
@@ -1583,7 +1592,9 @@ class SolidsMixin:
                 body, source, "Courbe guide — {}" if label
                 == "Courbe guide liée" else "Trajectoire — {}")
         else:
-            helper = self._profile_copy(body, source, label)
+            copy_of = (self._loft_copy if "Loft" in obj.TypeId
+                       else self._profile_copy)
+            helper = copy_of(body, source, label)
         self._own_thin_helpers(obj, [helper])
         # Avant la fonction, comme à la création ; la pointe ne bouge pas.
         tip = body.Tip
@@ -1594,14 +1605,15 @@ class SolidsMixin:
 
     def _set_swept_params(self, obj, values):
         """``set_params`` d'un lissage — ``profiles`` (noms d'esquisses, dans
-        l'ordre du lissage), ``ruled``, ``closed`` — ou d'un balayage —
-        ``profile``, ``spine``, ``orientation``, ``guide``, ``corner``. Une esquisse d'un autre corps entre par un
-        liant caché, comme à la création ; celui d'un profil retiré part.
+        l'ordre du lissage), ``ruled``, ``closed``, ``start``, ``end`` — ou
+        d'un balayage — ``profile``, ``spine``, ``orientation``, ``guide``,
+        ``corner``. Une esquisse d'un autre corps entre par un liant caché,
+        comme à la création ; celui d'un profil retiré part.
         Les autres clés (corps concernés, « Fusionner ») suivent par
         ``set_params``. Tout ou rien."""
         from engine.kernel import KernelError, _explain
         loft = "Loft" in obj.TypeId
-        keys = (("profiles", "ruled", "closed") if loft
+        keys = (("profiles", "ruled", "closed", "start", "end") if loft
                 else self._SWEEP_PICKS)
         values = dict(values)
         picks = {key: values.pop(key) for key in keys if key in values}
@@ -1613,6 +1625,9 @@ class SolidsMixin:
         made = []
         try:
             if loft:
+                ends = {**self._loft_ends(obj), **{
+                    side: picks[side] for side in ("start", "end")
+                    if side in picks}}
                 names = picks.get("profiles")
                 if names is not None:
                     if (not isinstance(names, (list, tuple))
@@ -1638,6 +1653,9 @@ class SolidsMixin:
                             raise KernelError(
                                 "{} : booléen attendu".format(key))
                         setattr(obj, prop, picks[key])
+                self._check_loft_ends(ends, obj.Ruled, obj.Closed)
+                if {"profiles", "start", "end"} & set(picks):
+                    made += self._set_loft_ends(obj, ends)
             else:
                 spec = self._swept_spec(obj) or {}
                 profile = str(picks.get("profile")
@@ -1674,6 +1692,8 @@ class SolidsMixin:
                 self.set_params(obj.Name, values)
             else:
                 self._recompute()
+            if loft:
+                self._check_loft_result(obj, ends)
         except Exception as exc:  # noqa: BLE001
             if not loft:
                 exc = self._sweep_failure(obj, exc)
@@ -1703,9 +1723,10 @@ class SolidsMixin:
                 + [getattr(obj, "Spine", None),
                    getattr(obj, "AuxiliarySpine", None)]}
         dropped = [h for h in self._swept_helpers(obj) if h not in used]
-        for helper in dropped:
-            doc.removeObject(helper.Name)
-        if dropped:
+        # Une copie d'extrémité avant l'esquisse liée qu'elle suit.
+        ends_dropped = loft and self._drop_loft_ends(obj)
+        self._remove_all([h for h in dropped if h in doc.Objects])
+        if dropped or ends_dropped:
             self._recompute()
         return self.get_tree()
 
@@ -3058,7 +3079,17 @@ class SolidsMixin:
             self._recompute()
         raise KernelError(message)
 
-    def add_fillet(self, radius, face=None, edges=None, faces=None):
+    def add_fillet(self, radius, face=None, edges=None, faces=None,
+                   radii=None):
+        """Congé. ``radii`` : le rayon propre de certains éléments choisis,
+        ``[{"edge": id, "radius": r}, {"face": id, "radius": r}]`` ; les
+        autres prennent ``radius`` (multifillet.py)."""
+        if radii:
+            picked = list(faces or []) + ([] if face is None else [face])
+            tree, radius = self._add_multi_fillet(radius, edges, picked,
+                                                  radii)
+            if tree is not None:
+                return tree
         return self._dressup("PartDesign::Fillet", "Radius", radius,
                              face=face, edges=edges, faces=faces)
 
@@ -3134,6 +3165,8 @@ class SolidsMixin:
         if faces:
             # Des arêtes et des faces, ou plusieurs faces.
             return {"edges": edges, "faces": faces}
+        if getattr(obj, "FreeSolidLostAll", False):
+            return {"edges": []}  # tout a disparu : la zone revient vide
         return None
 
     #: Ce qui se re-choisit à la réédition, par genre : les clés de

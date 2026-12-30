@@ -429,8 +429,8 @@ def _extrusion(tree):
                 if f["type_key"] == "pad")
 
 
-def p210_ouvrir_la_piece(self, mark, report, etat):
-    mark("p210: ouvrir la pièce d'un composant, revenir à l'assemblage")
+def p225_ouvrir_la_piece(self, mark, report, etat):
+    mark("p225: ouvrir la pièce d'un composant, revenir à l'assemblage")
     from engine.kernel import dispatch
     dossier = _socle_et_plot(self)
     bas, haut = _deux_socles(self, dossier)
@@ -443,7 +443,7 @@ def p210_ouvrir_la_piece(self, mark, report, etat):
     liaisons = len(self.assembly_tree()["joints"])
     tree = dispatch(self, "open_component", {"component": bas})["result"]
     etat_doc = self.document_status()
-    report["p210_piece_ouverte"] = (
+    report["p225_piece_ouverte"] = (
         tree["file"] == "socle" and tree["parent_assembly"] == {"file": None}
         and not etat_doc["modified"] and etat_doc["assembly_modified"]
         and str(etat_doc["path"]).endswith("socle.FCStd"))
@@ -454,19 +454,19 @@ def p210_ouvrir_la_piece(self, mark, report, etat):
     annule = abs(self._body.Shape.BoundBox.ZLength - 20) < 1e-6
     dispatch(self, "set_params", {"feature": pad, "values": {"length": 30}})
     refus = dispatch(self, "return_to_assembly", {})
-    report["p210_retour_refuse"] = (
+    report["p225_retour_refuse"] = (
         annule and not refus["ok"] and not self._assembly)
     dispatch(self, "save_part", {"path": self.document_status()["path"]})
     tree = dispatch(self, "return_to_assembly", {})["result"]
     # Le socle a 10 mm de plus : le plot, contraint à son dessus, monte.
-    report["p210_assemblage_suit"] = (
+    report["p225_assemblage_suit"] = (
         len(tree["components"]) == 2 and len(tree["joints"]) == liaisons
         and tree["component"] == bas and not tree["broken"]
         and not tree["missing"] and tree["problem"] is None
         and abs(altitude() - avant - 10) < 1e-6)
     # Rien n'est perdu de l'assemblage : ni son état, ni ses annulations.
     etat_doc = self.document_status()
-    report["p210_assemblage_garde"] = (
+    report["p225_assemblage_garde"] = (
         etat_doc["modified"] and etat_doc["path"] is None
         and os.path.exists(self._provisional)
         and dispatch(self, "undo", {})["ok"]
@@ -481,7 +481,7 @@ def p210_ouvrir_la_piece(self, mark, report, etat):
     nom = tree["parent_assembly"] == {"file": "ensemble"}
     ecrase = dispatch(self, "save_part", {"path": chemin})
     dispatch(self, "return_to_assembly", {})
-    report["p210_aller_retour_simple"] = (
+    report["p225_aller_retour_simple"] = (
         nom and not ecrase["ok"] and not self.document_status()["modified"])
     # Enregistrée sous un autre nom : le composant suit le nouveau fichier.
     tree = dispatch(self, "open_component", {"component": haut})["result"]
@@ -494,13 +494,13 @@ def p210_ouvrir_la_piece(self, mark, report, etat):
     dispatch(self, "save_part", {"path": chemin})
     self.open_part(chemin)
     cible = self._doc.getObject(haut).LinkedObject
-    report["p210_enregistree_sous"] = (
+    report["p225_enregistree_sous"] = (
         suivi and cible.Document.FileName.endswith("plot-long.FCStd")
         and abs(cible.Shape.BoundBox.ZLength - 12) < 1e-6)
 
 
-def p211_retour_sans_garder(self, mark, report, etat):
-    mark("p211: revenir sans garder, face disparue, abandon")
+def p226_retour_sans_garder(self, mark, report, etat):
+    mark("p226: revenir sans garder, face disparue, abandon")
     from engine.kernel import dispatch
     dossier = _socle_et_plot(self)
     bas, haut = _deux_socles(self, dossier)
@@ -513,7 +513,7 @@ def p211_retour_sans_garder(self, mark, report, etat):
     dispatch(self, "set_params",
              {"feature": _extrusion(tree), "values": {"length": 44}})
     tree = dispatch(self, "return_to_assembly", {"discard": True})["result"]
-    report["p211_sans_garder"] = (
+    report["p226_sans_garder"] = (
         abs(hauteur() - 20) < 1e-6 and not tree["broken"]
         and not tree["missing"] and tree["problem"] is None
         and dispatch(self, "undo", {})["ok"]
@@ -524,7 +524,7 @@ def p211_retour_sans_garder(self, mark, report, etat):
     insere = dispatch(self, "add_part",
                       {"path": os.path.join(dossier, "plot.FCStd"), "z": 60})
     tree = dispatch(self, "return_to_assembly", {"discard": True})["result"]
-    report["p211_composant_rebranche"] = (
+    report["p226_composant_rebranche"] = (
         insere["ok"] and not tree["missing"]
         and len(self.tessellate_assembly()["components"]) == 2)
     # La face que visait la contrainte disparaît : elle est nommée.
@@ -538,15 +538,51 @@ def p211_retour_sans_garder(self, mark, report, etat):
         f["name"] for f in tree["features"] if f["type_key"] == "pocket")})
     dispatch(self, "save_part", {"path": self.document_status()["path"]})
     reponse = dispatch(self, "return_to_assembly", {})
-    report["p211_face_disparue"] = (
+    report["p226_face_disparue"] = (
         reponse["ok"] and bool(reponse["result"]["broken"]))
     # Un autre document abandonne les deux, sans rien laisser ouvert.
     dispatch(self, "open_component", {"component": bas})
     provisoire = self._parked.provisional
     ensemble = self._parked.doc.Name
     self.new_part("Vide")
-    report["p211_abandon"] = (
+    report["p226_abandon"] = (
         self._parked is None and not os.path.exists(provisoire)
         and ensemble not in App.listDocuments()
         and not dispatch(self, "return_to_assembly", {})["ok"]
         and "parent_assembly" not in self.get_tree())
+
+
+def p216_corps_insere(self, mark, report, etat):
+    mark("p216: assemblage — le corps inséré est celui qui reste")
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+
+    def bloc(x, merge=True):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, x, 0, x + 10, 10)
+        self.sketch_finish(sketch)
+        self.add_pad(10, sketch=sketch, merge=merge)
+        return self._require_body().Name
+
+    # Le premier corps fond dans le second.
+    self.new_part("Fondus")
+    outil = bloc(0)
+    garde = bloc(5, merge=False)
+    self.set_active_body(garde)
+    self.add_boolean(outil, type="fuse")
+    fondus = os.path.join(dossier, "fondus.FCStd")
+    self.save_part(fondus)
+    # Deux corps qui restent.
+    self.new_part("Deux corps")
+    bloc(0)
+    bloc(30, merge=False)
+    deux = os.path.join(dossier, "deux.FCStd")
+    self.save_part(deux)
+
+    self.new_assembly()
+    un = self.insert_component(fondus)
+    lien = self._doc.getObject(un["components"][0]["name"])
+    report["p216_corps_fondu"] = (
+        lien.LinkedObject.Name == garde and "left_out" not in un
+        and abs(lien.LinkedObject.Shape.Volume - 1500) < 1e-6)
+    report["p216_corps_laisses_dits"] = (
+        self.insert_component(deux).get("left_out") == 1)

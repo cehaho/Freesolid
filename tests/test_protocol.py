@@ -601,6 +601,7 @@ def test_ops_snapshot_keys():
             "get_tree",
             "graph_vocabulary",
             "insert_component",
+            "inserted_parts_check",
             "joint_params",
             "list_configurations",
             "list_dir",
@@ -746,6 +747,7 @@ def test_ops_snapshot_keys():
             "tip_to_end",
             "undo",
             "undo_history",
+            "update_inserted_part",
             "write_drawing_dxf",
         ]
 

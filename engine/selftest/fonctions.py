@@ -7,6 +7,7 @@ Une fonction par étape, dans l'ordre d'exécution ;
 
 import math
 import os
+import re
 
 from engine.kernel import KernelError
 
@@ -3623,11 +3624,17 @@ def p103_fusionner_a_la_reedition(self, mark, report, etat):
     edges = [i for i, e in enumerate(a.Shape.Edges)
              if all(v.Point.x >= 30 - 1e-6 for v in e.Vertexes)]
     call("add_fillet", radius=1, edges=edges[:1])
+    fillet = a.Tip
     kept = volume(a)
+    # Le congé perd son arête, partie avec le volume : accepté, en erreur.
+    # Ctrl+Z la lui rend.
     answer = unmerge(lone)
-    refusals.append(answer.get("ok") is False)
+    lost = [row["name"] for row in self.get_tree()["features"]
+            if row.get("error")]
+    call("undo")
     report["p103_refus"] = (
         all(refusals) and clean() and volume(a) == kept
+        and answer.get("ok") is True and lost == [fillet.Name]
         and lone.getParentGeoFeatureGroup() is a
         and not any(row.get("error") for row in self.get_tree()["features"]))
 
@@ -4649,8 +4656,8 @@ def p113_habillage_reedite_ses_aretes(self, mark, report, etat):
         changed and list(fillet.Base[1]) == ["Edge1", "Edge3"] and clean())
 
     # Un chanfrein après le congé, sur une arête que le congé a faite :
-    # re-choisir les arêtes du congé la ferait disparaître — refusé, en
-    # nommant le chanfrein. Le chanfrein, lui, passe à une face ; une
+    # re-choisir les arêtes du congé la fait disparaître — accepté, le
+    # chanfrein en erreur. Le chanfrein, lui, passe à une face ; une
     # arête inconnue, des arêtes pour une extrusion : refusées.
     self.new_part("Habillage et sa suite")
     self.add_rect_sketch(20, 20)
@@ -4665,10 +4672,15 @@ def p113_habillage_reedite_ses_aretes(self, mark, report, etat):
     self.add_pad(20)
     broken = call("set_params", feature=fillet.Name,
                   values={"edges": [0, 2, 4, 6]})
-    report["p113_refus_si_la_suite_perd_son_arete"] = (
-        entry(self.get_tree(), chamfer.Name).get("dressup") == {"edges": [5]}
-        and broken.get("ok") is False
-        and chamfer.Label in str(broken.get("error"))
+    row = entry(self.get_tree(), chamfer.Name)
+    marked = (broken.get("ok") is True and row.get("error") is True
+              and chamfer.Label in str(row.get("problem"))
+              and not row.get("suppressed")
+              and row.get("dressup") == {"edges": []})
+    call("undo")
+    report["p113_la_suite_perd_son_arete"] = (
+        marked and entry(self.get_tree(), chamfer.Name).get("dressup")
+        == {"edges": [5]}
         and list(fillet.Base[1]) == ["Edge1", "Edge3"] and clean())
     top = next(i for i, f in enumerate(chamfer.Base[0].Shape.Faces)
                if abs(f.CenterOfMass.z - 10) < 1e-6)
@@ -8872,12 +8884,557 @@ def p180_inserer_avant_un_habillage(self, mark, report, etat):
               if f.Surface.TypeId == "Part::GeomCylinder"]
     report["p180_arete_coupee_en_deux"] = (
         bool(reply.get("ok")) and len(rounds) == 2)
-    # L'arête vraiment emportée : toujours refusé, la pièce intacte.
-    pad = bloc("Insertion refusée")
+    # L'arête vraiment emportée : accepté, le congé en erreur et sans effet.
+    pad = bloc("Insertion qui emporte l'arête")
     self.add_fillet(radius=5, edges=upright(100, 60))
     before = volume()
     self.set_tip(pad)
     reply = hole(100, 60, 15)
     self.tip_to_end()
-    report["p180_arete_disparue_refusee"] = (
-        not reply.get("ok") and abs(volume() - before) < 1e-3)
+    row = next(f for f in self.get_tree()["features"]
+               if f["type"] == "PartDesign::Fillet")
+    cut = self._require_body().Tip.Shape
+    marked = (bool(reply.get("ok")) and row["error"] is True
+              and not row.get("suppressed") and cut.isValid()
+              and len([f for f in cut.Faces
+                       if f.Surface.TypeId == "Part::GeomCylinder"]) == 1)
+    dispatch(self, "undo", {})
+    self.tip_to_end()
+    report["p180_arete_disparue_en_erreur"] = (
+        marked and abs(volume() - before) < 1e-3
+        and not self.rebuild_errors()["errors"])
+
+def p210_habillage_qui_perd_des_aretes(self, mark, report, etat):
+    mark("p210: un habillage suit un corps déplacé, et survit à ses arêtes")
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    def upright(*points):
+        return [i for x, y in points for i, e in enumerate(
+            self._require_body().Tip.Shape.Edges)
+            if len(e.Vertexes) == 2 and all(
+                abs(v.X - x) < 1e-3 and abs(v.Y - y) < 1e-3
+                for v in e.Vertexes)]
+
+    def bloc(name):
+        self.new_part(name)
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, 0, 0, 100, 60)
+        self.sketch_finish(sketch)
+        self.add_pad(20)
+        return self._require_body().Tip.Name
+
+    def cut(draw):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        draw(sketch)
+        self.sketch_finish(sketch)
+        reply = call("add_pocket", through=True, reversed=True, sketch=sketch)
+        return bool(reply.get("ok")), self._require_body().Tip.Name
+
+    def notch(sketch):
+        self.sketch_add_rectangle(sketch, 80, 40, 110, 70)
+
+    def state():
+        """(volume, rayons des arrondis, ligne de l'habillage)."""
+        shape = self._require_body().Tip.Shape
+        row = next(f for f in self.get_tree()["features"]
+                   if f["type"] in ("PartDesign::Fillet",
+                                    "PartDesign::Thickness",
+                                    "PartDesign::Draft"))
+        rounds = [f for f in shape.Faces
+                  if f.Surface.TypeId == "Part::GeomCylinder"]
+        return shape.Volume, len(rounds), row
+
+    def side_face():
+        return next(i for i, f in enumerate(
+            self._require_body().Tip.Shape.Faces)
+            if abs(f.CenterOfMass.x - 100) < 1e-6)
+
+    def same(volume):
+        return (abs(state()[0] - volume) < 1e-3
+                and not self.rebuild_errors()["errors"])
+
+    # Déplacer, tourner, mettre à l'échelle avant l'habillage : il suit.
+    # Supprimer le travail sur le corps : il revient.
+    dresses = {
+        "conge": lambda: self.add_fillet(radius=5, edges=upright((100, 60))),
+        "coque": lambda: self.add_thickness(
+            thickness=2, face=self._top_face_id()),
+        "depouille": lambda: self.add_draft(angle=3, face=side_face()),
+    }
+    for name, dress in dresses.items():
+        pad = bloc("Corps déplacé, " + name)
+        dress()
+        before = state()[0]
+        good = []
+        for params in ({"dx": 10}, {"mode": "rotate", "angle": 30}):
+            self.set_tip(pad)
+            good.append(bool(call("add_move_bodies", **params).get("ok")))
+            host = next(f["name"] for f in self.get_tree()["features"]
+                        if f.get("body_op"))
+            self.tip_to_end()
+            good.append(same(before))
+            call("delete_feature", feature=host)
+            good.append(same(before))
+        report["p210_suit_le_deplacement_" + name] = all(good)
+    arc = (1 - math.pi / 4) * 25
+    pad = bloc("Corps mis à l'échelle")
+    self.add_fillet(radius=5, edges=upright((100, 60)))
+    self.set_tip(pad)
+    call("add_scale_bodies", factor=2)
+    self.tip_to_end()
+    report["p210_suit_l_echelle"] = same(8 * 120000 - arc * 40)
+
+    # Une arête sur deux disparaît : l'autre reste, avec un avertissement.
+    pad = bloc("Une arête sur deux")
+    self.add_fillet(radius=5, edges=upright((0, 0), (100, 60)))
+    whole = state()[0]
+    self.set_tip(pad)
+    ok, pocket = cut(notch)
+    self.tip_to_end()
+    volume, rounds, row = state()
+    listed = self.rebuild_errors()["errors"]
+    report["p210_garde_les_autres"] = (
+        ok and rounds == 1 and row.get("warning") is True
+        and row["error"] is False and row["label"] in row["problem"]
+        and [e["name"] for e in listed] == [row["name"]]
+        and listed[0]["warning"] is True)
+    # Gardé dans le fichier ; l'entaille supprimée, l'arête revient.
+    path = os.path.join(tempfile.mkdtemp(), "arete.FCStd")
+    self.save_part(path)
+    self.open_part(path)
+    kept = state()
+    call("delete_feature", feature=pocket)
+    report["p210_rouvrir_et_revenir"] = (
+        kept[2].get("warning") is True and abs(kept[0] - volume) < 1e-3
+        and same(whole))
+
+    # Tout disparaît : en erreur, traversé ; la suite et l'amont vivent.
+    pad = bloc("Tout a disparu")
+    self.add_fillet(radius=5, edges=upright((100, 60)))
+    fillet = self._require_body().Tip.Name
+    whole = state()[0]
+    self.set_tip(pad)
+    ok, pocket = cut(notch)
+    self.tip_to_end()
+    volume, rounds, row = state()
+    lost = (ok and rounds == 0 and row["error"] is True
+            and not row.get("suppressed") and row["dressup"] == {"edges": []}
+            and abs(volume - (120000 - 20 * 20 * 20)) < 1e-3)
+    call("set_params", feature=pad, values={"length": 30})
+    lost = lost and abs(state()[0] - 1.5 * volume) < 1e-3
+    call("undo")
+    # Désactivé puis réactivé, il est toujours en erreur.
+    call("set_suppressed", features=[fillet])
+    off = state()[2]
+    call("set_suppressed", features=[fillet], suppressed=False)
+    lost = (lost and off.get("suppressed") is True and not off["error"]
+            and state()[2]["error"] is True)
+    report["p210_tout_perdu_en_erreur"] = lost
+    # Rééditer : d'autres arêtes, un rayon refusé laisse l'erreur en place.
+    call("rank_view", feature=fillet)
+    corner = upright((0, 60))
+    refused = call("set_params", feature=fillet,
+                   values={"edges": corner, "radius": 900})
+    still = state()[2]["error"]
+    call("set_params", feature=fillet, values={"edges": corner})
+    volume2, rounds, row = state()
+    report["p210_rechoisir"] = (
+        refused.get("ok") is False and still is True and rounds == 1
+        and row["error"] is False and "problem" not in row
+        and abs(volume2 - (volume - arc * 20)) < 1e-3)
+    call("undo")
+    call("delete_feature", feature=pocket)
+    report["p210_revient_seul"] = same(whole)
+    # Réordonner : un congé ne passe pas avant ce qu'il arrondit.
+    bloc("Congé avant son bossage")
+    self.add_fillet(radius=5, edges=upright((100, 60)))
+    ok, pocket = cut(notch)
+    edges = upright((80, 40))
+    self.add_fillet(radius=2, edges=edges)
+    last = self._require_body().Tip.Name
+    before = state()[0]
+    reply = call("reorder_feature", feature=last, target=pocket)
+    report["p210_reordonner_refuse"] = (
+        ok and reply.get("ok") is False and same(before))
+
+
+def p201_pas_fins(self, mark, report, etat):
+    mark("p201: trou taraudé à pas fin")
+    from engine.kernel import dispatch
+    self.new_part("Pas fins")
+    self.add_rect_sketch(60, 40)
+    self.add_pad(20)
+    body = self._require_body()
+    top = next(i for i, f in enumerate(body.Shape.Faces)
+               if abs(f.CenterOfMass.z - 20) < 1e-6)
+    self.add_hole(8, through=True, size="M8x1", tapped=True, face=top,
+                  points=[[0, 0, 20]])
+    hole = body.Tip
+
+    def state():
+        return self._hole_state(hole)
+
+    ok = (abs(float(hole.Diameter) - 7) < 1e-9
+          and state()["size"] == "M8x1"
+          and hole.Label == self._t("Trou taraudé M{}").format("8x1"))
+    # Du pas fin au pas gros et retour, une tête choisie garde ses cotes.
+    self.set_params(hole.Name, {"cut": "lamage", "headCustom": True,
+                                "cutDiameter": 18, "cutDepth": 4})
+    self.set_params(hole.Name, {"size": "M8"})
+    head = (float(hole.HoleCutDiameter), float(hole.HoleCutDepth))
+    ok = (ok and abs(float(hole.Diameter) - 6.8) < 1e-9
+          and state()["size"] == "M8" and head == (18.0, 4.0)
+          and state()["headCustom"] is True)
+    self.set_params(hole.Name, {"size": "M10x1.25", "headCustom": False})
+    ok = (ok and abs(float(hole.Diameter) - 8.75) < 1e-9
+          and hole.HoleCutType == "ISO 4762"
+          and abs(float(hole.HoleCutDiameter) - 18) < 1e-9
+          and hole.Label == self._t("Trou taraudé M{}").format("10x1.25"))
+    # Un pas qui n'existe pas : refusé, le trou reste.
+    refused = dispatch(self, "set_params", {
+        "feature": hole.Name, "values": {"size": "M10x3"}})
+    ok = (ok and refused.get("ok") is False
+          and state()["size"] == "M10x1.25"
+          and hole.HoleCutType == "ISO 4762")
+    # Le jeu de passage ne garde pas le pas.
+    self.set_params(hole.Name, {"std": "passage", "cut": "none"})
+    report["p201_pas_fins"] = (
+        ok and state()["size"] == "M10"
+        and abs(float(hole.Diameter) - 11) < 1e-9)
+    # Toutes les tailles du panneau existent dans FreeCAD.
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), "app", "features", "volumes.js")
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+    listed = sorted(set(re.findall(r'"(M[0-9.]+(?:x[0-9.]+)?)"', source)))
+    missing = []
+    for size in listed:
+        answer = dispatch(self, "set_params", {
+            "feature": hole.Name, "values": {"std": "taraude",
+                                             "size": size}})
+        if not answer.get("ok") or state()["size"] != size:
+            missing.append(size)
+    report["p201_tailles_du_panneau"] = len(listed) > 30 and not missing
+
+
+def p202_filet_dessine(self, mark, report, etat):
+    mark("p202: le filet d'un trou taraudé se dessine, sans géométrie")
+    self.new_part("Filet dessiné")
+    self.add_rect_sketch(100, 60)
+    self.add_pad(20)
+    body = self._require_body()
+
+    def top():
+        return next(i for i, f in enumerate(body.Shape.Faces)
+                    if abs(f.CenterOfMass.z - 20) < 1e-6)
+
+    def threads():
+        lines = self.tessellate().get("threads") or {"positions": []}
+        flat = lines["positions"]
+        return [flat[i:i + 3] for i in range(0, len(flat), 3)]
+
+    def around(points, x, y, reach=6):
+        return [p for p in points
+                if math.hypot(p[0] - x, p[1] - y) < reach]
+
+    # Un trou lisse Ø5 et un M6 (avant-trou Ø5) : seul le second a un filet.
+    self.add_hole(5, through=True, face=top(), points=[[-40, 20, 20]])
+    ok = threads() == []
+    self.add_hole(6, depth=15, size="M6", tapped=True, thread_depth=10,
+                  face=top(), points=[[-40, -20, 20]])
+    tapped = body.Tip
+    faces = len(body.Shape.Faces)
+    points = threads()
+    here = around(points, -40, -20)
+    helix = [p for p in here if math.hypot(p[0] + 40, p[1] + 20) < 2.6]
+    ring = [p for p in here if abs(math.hypot(p[0] + 40, p[1] + 20) - 3)
+            < 1e-6]
+    ok = (ok and len(here) == len(points) and len(ring) == 49
+          and abs(min(p[2] for p in helix) - 10) < 1e-6
+          and abs(max(p[2] for p in helix) - 20) < 1e-6
+          and all(abs(p[2] - 20) < 1e-6 for p in ring)
+          and len(body.Shape.Faces) == faces)
+    report["p202_filet_du_trou"] = ok
+
+    # Répété, puis coupé par une rainure : chaque copie garde son filet,
+    # rien ne flotte dans la rainure.
+    self.add_linear_pattern(30, 2, features=[tapped.Name], axis="X")
+    ok = len(around(threads(), -10, -20)) == len(here)
+    sketch = self.sketch_start(face=top())["sketch"]
+    self.sketch_add_rectangle(sketch, -45, -20, -35, -10)
+    self.sketch_finish(sketch)
+    self.add_pocket(length=5)
+    cut = around(threads(), -40, -20)
+    ok = (ok and cut and not [p for p in cut
+                              if p[1] > -20 + 1e-3 and p[2] > 15 + 1e-3]
+          and [p for p in cut if p[1] < -21 and p[2] > 16])
+    report["p202_repete_et_rogne"] = bool(ok)
+
+    # Le corps déplacé emporte ses filets, et le trou lisse reste lisse.
+    before = threads()
+    self.add_move_bodies([body.Name], dx=7, dy=3, dz=50)
+    moved = threads()
+    report["p202_corps_deplace"] = bool(
+        # À la limite de la rainure, un point bascule selon la version.
+        before and abs(len(moved) - len(before)) <= 6
+        and abs(max(p[2] for p in moved) - max(p[2] for p in before) - 50)
+        < 1e-3 and around(moved, -33, 23) == [])
+
+    # Désactivé, le trou n'a plus de filet.
+    self.new_part("Filet désactivé")
+    self.add_rect_sketch(40, 40)
+    self.add_pad(20)
+    body = self._require_body()
+    self.add_hole(6, through=True, size="M8x1", tapped=True, face=top(),
+                  points=[[0, 0, 20]])
+    ends = {round(p[2], 3) for p in threads()
+            if abs(math.hypot(p[0], p[1]) - 4) < 1e-6}
+    drawn = bool(threads())
+    self.set_suppressed([body.Tip.Name], True)
+    report["p202_traversant_et_desactive"] = (
+        drawn and ends == {0.0, 20.0} and threads() == [])
+
+    # Dans un assemblage, le filet suit le composant.
+    import tempfile
+    self.set_suppressed([body.Tip.Name], False)
+    path = os.path.join(tempfile.mkdtemp(prefix="freesolid-selftest-"),
+                        "taraude.FCStd")
+    self.save_part(path)
+    self.new_assembly()
+    name = self.insert_component(path)["components"][0]["name"]
+    self.move_component(name, x=30, y=0, z=10, yaw=90)
+    drawn = self.tessellate_assembly()["components"][0].get("threads")
+    flat = drawn["positions"] if drawn else []
+    spots = [flat[i:i + 3] for i in range(0, len(flat), 3)]
+    report["p202_en_assemblage"] = bool(
+        spots and abs(min(p[2] for p in spots) - 10) < 1e-3
+        and abs(max(p[2] for p in spots) - 30) < 1e-3
+        and all(math.hypot(p[0] - 30, p[1]) < 4 + 1e-3 for p in spots))
+
+
+def p220_extremites_du_lissage(self, mark, report, etat):
+    mark("p220: un lissage part et arrive perpendiculairement à ses profils")
+    import math
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def edit(obj, **values):
+        return dispatch(self, "set_params",
+                        {"feature": obj.Name, "values": values})
+
+    def refused(answer, text):
+        return answer.get("ok") is False and text in (answer["error"] or "")
+
+    def plane(z, angle=0.0):
+        self.add_datum_plane(base="XY", offset=z, angle=angle)
+        return [o for o in self._doc.Objects
+                if o.TypeId == "PartDesign::Plane"][-1]
+
+    def sketch(draw, datum=None):
+        name = (self.sketch_start(datum=datum.Name) if datum
+                else self.sketch_start(plane="XY"))["sketch"]
+        draw(name)
+        self.sketch_finish(name)
+        return name
+
+    def circle(*radii):
+        return lambda name: [self.sketch_add_circle(name, 0, 0, r)
+                             for r in radii]
+
+    def square(half):
+        return lambda name: self.sketch_add_rectangle(name, -half, -half,
+                                                      half, half)
+
+    def slot(half, r):
+        def draw(name):
+            self.sketch_add_slot(name, -half, 0, half, 0, 2 * r)
+        return draw
+
+    def lean(name, shape):
+        """Plus grand écart (°) entre la surface du lissage et la normale
+        de l'esquisse ``name``, le long de son profil."""
+        sk = self._doc.getObject(name)
+        normal = sk.getGlobalPlacement().Rotation.multVec(
+            self._app().Vector(0, 0, 1))
+        base = sk.getGlobalPlacement().Base
+        worst, seen = 0.0, 0
+        for face in shape.Faces:
+            if abs(face.normalAt(*face.Surface.parameter(
+                    face.CenterOfMass)).dot(normal)) > 0.9999:
+                continue
+            for edge in face.Edges:
+                first, last = edge.ParameterRange
+                points = [edge.valueAt(first + (last - first) * t)
+                          for t in (0.2, 0.45, 0.8)]
+                if any(abs((p - base).dot(normal)) > 1e-5 for p in points):
+                    continue
+                for p in points:
+                    n = face.normalAt(*face.Surface.parameter(p))
+                    worst = max(worst, math.degrees(math.asin(
+                        min(1.0, abs(n.dot(normal))))))
+                    seen += 1
+        return worst if seen else 90.0
+
+    def state(obj):
+        swept = self._swept_spec(obj)  # ce que l'arbre en dit
+        return swept["start"], swept["end"], [
+            p["name"] for p in swept["profiles"]]
+
+    def clean():
+        return not any("Invalid" in (o.State or ())
+                       for o in self._doc.Objects)
+
+    # Plusieurs formes, droites ou sur un plan incliné ; un profil percé.
+    shapes = {
+        "ronds": (circle(10), circle(20), 40, 0),
+        "carré vers rond": (square(10), circle(12), 40, 0),
+        "carrés": (square(10), square(20), 40, 0),
+        "oblong vers rond": (slot(10, 5), circle(12), 40, 0),
+        "tube": (circle(10, 7), circle(20, 15), 40, 0),
+        "plan incliné": (square(8), square(8), 40, 30),
+        "petit": (circle(1), circle(2), 2, 0),
+        "vers le bas": (circle(10), square(15), -40, 0),
+    }
+    wrong = []
+    for label, (low, high, z, angle) in shapes.items():
+        self.new_part("Extrémités")
+        body = self._require_body()
+        top = plane(z, angle)
+        a, b = sketch(low), sketch(high, top)
+        dispatch(self, "add_loft", {"sketches": [a, b]})
+        loft = body.Tip
+        free = lean(a, body.Shape)
+        count = len(self._doc.Objects)
+        dispatch(self, "undo", {})
+        body = self._require_body()
+        self.add_loft([a, b], start="normal", end="normal")
+        loft = body.Tip
+        ok = (body.Shape.isValid() and len(body.Shape.Solids) == 1
+              and lean(a, body.Shape) < 0.05
+              and lean(b, body.Shape) < 0.05
+              and (free > 1 or label in ("tube", "plan incliné"))
+              and state(loft) == ("normal", "normal", [a, b]))
+        back = edit(loft, start="none", end="none")
+        if not (ok and back.get("ok") is True and clean()
+                and len(self._doc.Objects) == count):
+            wrong.append((label, free, lean(a, body.Shape)))
+    report["p220_formes"] = not wrong or wrong
+
+    # Réédition : un bout, l'autre, les profils ; le plan bouge et passe
+    # dessous ; le fichier se rouvre.
+    self.new_part("Extrémités rééditées")
+    body = self._require_body()
+    top, middle = plane(40), plane(20)
+    a, b = sketch(square(10)), sketch(circle(20), top)
+    c = sketch(circle(8), middle)
+    self.add_loft([a, b])
+    loft = body.Tip
+    plain = body.Shape.Volume
+    bare = len(self._doc.Objects)
+    one = edit(loft, end="normal")
+    only_end = (lean(b, body.Shape) < 0.05 and lean(a, body.Shape) > 1
+                and state(loft)[:2] == ("none", "normal"))
+    both = edit(loft, start="normal", profiles=[a, c, b])
+    three = (lean(a, body.Shape) < 0.05 and lean(b, body.Shape) < 0.05
+             and state(loft) == ("normal", "normal", [a, c, b])
+             and len(self._doc.Objects) == bare + 2)
+    edit(loft, profiles=[a, b])
+    moved = edit(top, offset=-30)
+    below = (lean(a, body.Shape) < 0.05 and lean(b, body.Shape) < 0.05
+             and abs(body.Shape.BoundBox.ZMax) < 0.01)
+    edit(top, offset=40)
+    no_ruled = refused(edit(loft, ruled=True), "droit")
+    no_closed = refused(edit(loft, closed=True), "boucle")
+    no_word = refused(edit(loft, start="autre"), "extrémité")
+    kept = (state(loft) == ("normal", "normal", [a, b]) and clean()
+            and len(self._doc.Objects) == bare + 2)
+    handle, path = tempfile.mkstemp(suffix=".FCStd")
+    os.close(handle)
+    volume = body.Shape.Volume
+    self.save_part(path)
+    self.open_part(path)
+    os.unlink(path)
+    body = self._require_body()
+    loft = body.Tip
+    top = next(o for o in self._doc.Objects
+               if o.TypeId == "PartDesign::Plane")
+    edit(top, offset=50)
+    reopened = (abs(volume - plain) > 1 and body.Shape.Volume > volume
+                and lean(b, body.Shape) < 0.05
+                and state(loft)[:2] == ("normal", "normal"))
+    straight = edit(loft, ruled=True, start="none", end="none")
+    report["p220_reedition"] = (
+        one.get("ok") is True and only_end and both.get("ok") is True
+        and three and moved.get("ok") is True and below
+        and no_ruled and no_closed and no_word and kept and reopened
+        and straight.get("ok") is True
+        and len(self._doc.Objects) == bare and clean())
+
+    # Un profil d'un autre corps, déplacé ; « Fusionner » décochée puis
+    # recochée ; copier-coller ; enlèvement.
+    self.new_part("Extrémités ailleurs")
+    body = self._require_body()
+    a = sketch(square(10))
+    self.add_pad(5, sketch=a)
+    low, top = plane(5), plane(45)
+    b = sketch(square(8), low)
+    self.add_body()
+    other = self._require_body()
+    d = sketch(circle(12, 6), plane(45))   # frôle le lissage : refusé
+    e = sketch(circle(9, 4), plane(5))
+    f, g = sketch(circle(6, 3), plane(5)), sketch(circle(8, 5), plane(45))
+    self.set_active_body(body.Name)
+    c = sketch(circle(12), top)
+    self.add_loft([b, c], start="normal", end="normal")
+    loft = body.Tip
+    joined = body.Shape.Volume
+    out = edit(loft, merge=False)
+    alone = loft.getParentGeoFeatureGroup()
+    apart = (alone is not body and lean(b, alone.Shape) < 0.05
+             and lean(c, alone.Shape) < 0.05
+             and state(loft) == ("normal", "normal", [b, c]))
+    again = edit(loft, merge=True)
+    dispatch(self, "undo", {})
+    dispatch(self, "undo", {})
+    loft = self._doc.getObject(loft.Name)
+    body = self._doc.getObject(body.Name)
+    undone = abs(body.Shape.Volume - joined) < 1e-6
+    self.set_active_body(body.Name)
+    before = len(self._doc.Objects)
+    grazing = dispatch(self, "add_loft", {
+        "sketches": [e, d], "start": "normal", "end": "normal",
+        "subtractive": True})
+    safe = (refused(grazing, "modeleur") and clean()
+            and len(self._doc.Objects) == before
+            and abs(body.Shape.Volume - joined) < 1e-6)
+    linked = dispatch(self, "add_loft", {
+        "sketches": [f, g], "start": "normal", "end": "normal",
+        "subtractive": True})
+    cut = body.Tip
+    # Un tube percé : son trou compte une fois, même par des copies liées.
+    tube = math.pi * 40 * (7 ** 2 - 4 ** 2)
+    hollow = (body.Shape.isValid()
+              and abs(joined - body.Shape.Volume - tube) < 0.05 * tube)
+    far = lean(f, cut.AddSubShape) < 0.05 and lean(g, cut.AddSubShape) < 0.05
+    gone = dispatch(self, "delete_feature", {"feature": cut.Name})
+    pasted = dispatch(self, "paste_feature",
+                      {"feature": loft.Name, "plane": "YZ"})
+    twin = body.Tip
+    report["p220_autres_corps"] = (
+        out.get("ok") is True and apart and again.get("ok") is True
+        and undone and safe and linked.get("ok") is True and hollow and far
+        and gone.get("ok") is True and pasted.get("ok") is True
+        and twin is not loft and state(twin)[:2] == ("normal", "normal")
+        and lean(state(twin)[2][0], twin.AddSubShape) < 0.05 and clean()
+        and other is not body) or {
+            "out": out.get("error"), "apart": apart,
+            "again": again.get("error"), "undone": undone,
+            "grazing": grazing, "removed": joined - body.Shape.Volume,
+            "linked": linked.get("error"), "hollow": hollow, "far": far,
+            "gone": gone.get("error"), "pasted": pasted.get("error")}

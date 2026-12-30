@@ -1,0 +1,261 @@
+"""Selftest : congé à plusieurs rayons (engine/multifillet.py)."""
+
+import math
+import os
+import tempfile
+
+#: Section enlevée par un arrondi de rayon 1 à un angle droit.
+_COIN = 1 - math.pi / 4
+
+
+def _at(shape, *point):
+    """L'arête qui passe par ``point`` (base 0)."""
+    import FreeCAD
+    import Part
+    spot = Part.Vertex(FreeCAD.Vector(*point))
+    return min(range(len(shape.Edges)),
+               key=lambda i: shape.Edges[i].distToShape(spot)[0])
+
+
+def _bloc(self, name, x=40, y=30, z=20):
+    self.new_part(name)
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_rectangle(sketch, 0, 0, x, y)
+    self.sketch_finish(sketch)
+    self.add_pad(z)
+    return self._require_body().Tip
+
+
+def _line(tree, name):
+    return next(f for f in tree["features"] if f["name"] == name)
+
+
+def _trou(self, dispatch, x, y, r):
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(sketch, x, y, r)
+    self.sketch_finish(sketch)
+    return dispatch(self, "add_pocket", {
+        "through": True, "reversed": True, "sketch": sketch})
+
+
+def p205_conge_plusieurs_rayons(self, mark, report, etat):
+    mark("p205: un congé à plusieurs rayons")
+    from engine.kernel import dispatch
+
+    def tip():
+        return self._require_body().Tip
+
+    def volume():
+        return self._require_body().Shape.Volume
+
+    def close(value, wanted):
+        return abs(value - wanted) < 1e-3
+
+    def clean():
+        return (self._require_body().Shape.isValid()
+                and not self.rebuild_errors()["errors"])
+
+    # Un coin à trois rayons, d'un seul calcul ; une seule ligne d'arbre.
+    pad = _bloc(self, "Trois rayons")
+    top, side, post = (_at(pad.Shape, *p) for p in
+                       ((20, 0, 20), (0, 15, 20), (0, 0, 10)))
+    reply = dispatch(self, "add_fillet", {
+        "radius": 5, "edges": [top, side, post],
+        "radii": [{"edge": side, "radius": 3}, {"edge": post, "radius": 2}]})
+    tree = self.get_tree()
+    owner = tip()
+    line = _line(tree, owner.Name)
+    kinds = {round(f.Surface.Radius, 3) for f in owner.Shape.Faces
+             if f.Surface.TypeId == "Part::GeomCylinder"}
+    report["p205_coin_a_trois_rayons"] = (
+        bool(reply.get("ok")) and kinds == {5.0, 3.0, 2.0} and clean())
+    report["p205_une_ligne_de_conge"] = (
+        len(tree["features"]) == 2 and line["type_key"] == "fillet"
+        and line["dressup"] == {"edges": sorted([top, side, post])}
+        and line["multi_fillet"] == {"radius": 5.0, "radii": sorted(
+            [{"edge": side, "radius": 3.0}, {"edge": post, "radius": 2.0}],
+            key=lambda r: r["edge"])}
+        and "combine" not in line and not self.rebuild_errors()["errors"])
+
+    # La réédition : le rayon commun, un rayon à soi, une arête en moins.
+    name = owner.Name
+    self.set_params(name, {"edges": [top, post]})
+    kept = _line(self.get_tree(), name)["multi_fillet"]["radii"]
+    self.set_params(name, {"radius": 4, "radii": [
+        {"edge": post, "radius": 6}]})
+    kinds = {round(f.Surface.Radius, 3) for f in tip().Shape.Faces
+             if f.Surface.TypeId == "Part::GeomCylinder"}
+    report["p205_reedition"] = (
+        kept == [{"edge": post, "radius": 2.0}] and kinds == {4.0, 6.0}
+        and clean())
+    before = volume()
+    refused = dispatch(self, "set_params", {
+        "feature": name, "values": {"radius": 60}})
+    report["p205_trop_grand_refuse"] = (
+        not refused.get("ok") and close(volume(), before) and clean())
+    self.undo()
+    self.redo()
+    report["p205_annuler_retablir"] = close(volume(), before) and clean()
+
+    # Un angle rentrant ajoute de la matière, un saillant en retire.
+    self.new_part("Rentrant et saillant")
+    sketch = self.sketch_start(plane="XZ")["sketch"]
+    points = [(0, 0), (40, 0), (40, 20), (15, 20), (15, 45), (0, 45)]
+    for a, b in zip(points, points[1:] + points[:1]):
+        self.sketch_add_line(sketch, *a, *b)
+    self.sketch_finish(sketch)
+    self.add_pad(30)
+    shape = tip().Shape
+    y = shape.CenterOfMass.y
+    inner, outer = _at(shape, 15, y, 20), _at(shape, 15, y, 45)
+    plain = volume()
+    made = dispatch(self, "add_fillet", {
+        "radius": 6, "edges": [inner, outer],
+        "radii": [{"edge": outer, "radius": 2}]})
+    owner = tip().Name
+    gain = _COIN * 30
+    report["p205_ajoute_et_retire"] = (
+        bool(made.get("ok")) and len(self.get_tree()["features"]) == 2
+        and close(volume(), plain + gain * (36 - 4)) and clean())
+    # Les booléens suivent : saillant seul, puis les deux à nouveau.
+    self.set_params(owner, {"edges": [outer]})
+    alone = close(volume(), plain - gain * 4) and clean()
+    self.set_params(owner, {"edges": [inner]})
+    added = close(volume(), plain + gain * 36) and clean()
+    self.set_params(owner, {"radius": 6, "edges": [inner, outer],
+                            "radii": [{"edge": outer, "radius": 2}]})
+    report["p205_les_booleens_suivent"] = (
+        alone and added and close(volume(), plain + gain * 32) and clean())
+    # Supprimé, il ne laisse rien derrière lui.
+    self.delete_feature(owner)
+    left = [o.Name for o in self._doc.Objects
+            if o.TypeId in ("Part::Fillet", "PartDesign::Boolean",
+                            "PartDesign::FeatureBase")]
+    report["p205_supprime_sans_reste"] = (
+        not left and close(volume(), plain) and clean())
+
+    # Une face à un rayon, une de ses arêtes à un autre.
+    pad = _bloc(self, "Face et arête")
+    top_face = self._top_face_id()
+    edge = _at(pad.Shape, 20, 0, 20)
+    made = dispatch(self, "add_fillet", {
+        "radius": 2, "faces": [top_face], "edges": [edge],
+        "radii": [{"edge": edge, "radius": 5}]})
+    kinds = sorted(round(f.Surface.Radius, 3) for f in tip().Shape.Faces
+                   if f.Surface.TypeId == "Part::GeomCylinder")
+    report["p205_face_et_arete"] = (
+        bool(made.get("ok")) and kinds == [2.0, 2.0, 2.0, 5.0] and clean())
+
+    # Rayons tous égaux : un congé ordinaire. Un rayon de plus sur un
+    # congé ordinaire : il garde son nom, son rang et ce qui le suit.
+    pad = _bloc(self, "Congé ordinaire")
+    a, b = (_at(pad.Shape, *p) for p in ((40, 30, 10), (40, 0, 10)))
+    self.add_fillet(radius=4, edges=[a, b],
+                    radii=[{"edge": a, "radius": 4}])
+    plain_one = tip()
+    simple = plain_one.TypeId == "PartDesign::Fillet"
+    self.rename(plain_one.Name, "Mes coins")
+    self.add_chamfer(size=1, edges=[_at(tip().Shape, 0, 0, 10)])
+    chamfer = tip().Name
+    count = len(self.get_tree()["features"])
+    changed = dispatch(self, "set_params", {
+        "feature": plain_one.Name,
+        "values": {"radii": [{"edge": a, "radius": 8}]}})
+    lines = self.get_tree()["features"]
+    wanted = 24000 - 20 * (_COIN * (16 + 64) + 0.5)
+    report["p205_depuis_un_conge_ordinaire"] = (
+        simple and bool(changed.get("ok")) and len(lines) == count
+        and lines[1]["label"] == "Mes coins" and "multi_fillet" in lines[1]
+        and lines[2]["name"] == chamfer == tip().Name
+        and close(volume(), wanted) and clean())
+    self.undo()
+    report["p205_depuis_ordinaire_annule"] = (
+        self._doc.getObject(plain_one.Name) is not None
+        and close(volume(), 24000 - 20 * (_COIN * 32 + 0.5)) and clean())
+    self.redo()
+
+    # Il suit la pièce : une cote, un trou posé avant lui, sa suppression.
+    self.set_params(pad.Name, {"length": 30})
+    grown = close(volume(), wanted * 1.5) and clean()
+    self.set_tip(pad.Name)
+    hole = _trou(self, dispatch, 15, 15, 5)
+    pocket = tip().Name
+    self.tip_to_end()
+    drilled = (bool(hole.get("ok")) and clean()
+               and close(volume(), wanted * 1.5 - math.pi * 25 * 30))
+    self.delete_feature(pocket)
+    report["p205_suit_la_piece"] = (
+        grown and drilled and close(volume(), wanted * 1.5) and clean())
+    # Désactivé puis rendu ; la barre avant puis après lui.
+    owner = next(f["name"] for f in self.get_tree()["features"]
+                 if "multi_fillet" in f)
+    full = volume()
+    self.set_suppressed([owner], True)
+    off = close(volume(), 1.5 * (24000 - 20 * 0.5))
+    self.set_suppressed([owner], False)
+    on = close(volume(), full) and clean()
+    self.set_tip(pad.Name)
+    under = close(volume(), 36000)
+    self.tip_to_end()
+    report["p205_desactiver_et_barre"] = (
+        off and on and under and close(volume(), full) and clean())
+    # Une arête enlevée de la pièce : refusé, pièce intacte.
+    self.set_tip(pad.Name)
+    lost = dispatch(self, "add_chamfer", {
+        "size": 10, "edges": [_at(tip().Shape, 40, 30, 15)]})
+    healthy = clean()  # sans recalcul entre les deux
+    self.tip_to_end()
+    report["p205_arete_disparue_refusee"] = (
+        not lost.get("ok") and "disparu" in str(lost.get("error"))
+        and close(volume(), full) and clean())
+
+    report["p205_refus_sans_erreur_restante"] = (
+        not lost.get("ok") and healthy)
+
+    # Un corps déplacé avant lui, puis un trou qui n'est entier qu'à une
+    # des deux places : le déplacement se change et se supprime.
+    pad = _bloc(self, "Déplacé", 100, 60)
+    a, b = (_at(pad.Shape, *p) for p in ((100, 60, 10), (0, 0, 10)))
+    self.add_fillet(radius=5, edges=[a, b], radii=[{"edge": b, "radius": 8}])
+    round_part = volume()
+    self.set_tip(pad.Name)
+    dispatch(self, "add_move_bodies", {
+        "bodies": [self._require_body().Name], "dx": 10})
+    host = next(o.Name for o in self._doc.Objects
+                if "FreeSolidBodyOp" in o.PropertiesList)
+    _trou(self, dispatch, 20, 20, 3)
+    self.tip_to_end()
+    whole = round_part - math.pi * 9 * 20
+    first = close(volume(), whole) and clean()
+    dispatch(self, "set_params", {"feature": host, "values": {"dx": 20}})
+    half = close(volume(), round_part - math.pi * 9 * 10) and clean()
+    gone = dispatch(self, "delete_feature", {"feature": host})
+    report["p205_suit_un_corps_deplace"] = (
+        first and half and bool(gone.get("ok"))
+        and close(volume(), whole) and clean())
+
+    # Enregistré, rouvert : il se réédite encore.
+    pad = _bloc(self, "Rouvert")
+    a, b = (_at(pad.Shape, *p) for p in ((40, 30, 10), (40, 0, 10)))
+    self.add_fillet(radius=4, edges=[a, b], radii=[{"edge": a, "radius": 8}])
+    name, before = tip().Name, volume()
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "rayons.FCStd")
+        self.save_part(path)
+        self.open_part(path)
+        same = close(volume(), before) and clean()
+        self.set_params(name, {"radius": 2})
+        report["p205_rouvert"] = same and clean() and close(
+            volume(), 24000 - 20 * _COIN * (4 + 64))
+
+    # Refus : une équation, deux rayons sur des arêtes tangentes.
+    text = dispatch(self, "add_fillet", {
+        "radius": 2, "edges": [0, 1], "radii": [
+            {"edge": 0, "radius": "2*Largeur"}]})
+    shape = tip().Shape
+    run = [_at(shape, 20, 0, 20), _at(shape, 40, 15, 20)]
+    smooth = dispatch(self, "add_fillet", {
+        "radius": 1, "edges": run, "radii": [{"edge": run[0], "radius": 0.5}]})
+    report["p205_refus_clairs"] = (
+        "équation" in str(text.get("error"))
+        and "sans angle" in str(smooth.get("error")) and clean())
