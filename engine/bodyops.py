@@ -43,8 +43,8 @@ BODYOP_LABELS = {
 #: Réglages de chaque fonction, et leur valeur par défaut.
 _DEFAULTS = {
     "move": {"mode": "translate", "dx": 0.0, "dy": 0.0, "dz": 0.0,
-             "angle": 90.0, "axis": "Z", "edge": None, "about": "centroid",
-             "copies": 0},
+             "angle": 90.0, "axis": "Z", "edge": None, "edge_body": None,
+             "about": "centroid", "copies": 0},
     "scale": {"factor": 1.0, "fx": None, "fy": None, "fz": None,
               "about": "centroid"},
     "split": {"plane": None, "datum": None, "surface": None},
@@ -89,6 +89,9 @@ def clean_params(op, params, before=None):
         return out, None
     if op == "move" and "axis" in params and "edge" not in params:
         params["edge"] = None
+    if op == "move" and "edge" in params:
+        # Une arête re-choisie sans corps est du corps actif.
+        params.setdefault("edge_body", None)
     if op == "scale":
         if "factor" in params and not {"fx", "fy", "fz"} & set(params):
             params.update(fx=None, fy=None, fz=None)
@@ -143,6 +146,8 @@ def clean_params(op, params, before=None):
                 return None, "arête inconnue : {}".format(out["edge"])
         elif out["axis"] not in ("X", "Y", "Z"):
             return None, "axe inconnu : {}".format(out["axis"])
+    if out["edge"] is None:
+        out["edge_body"] = None
     return out, None
 
 
@@ -225,6 +230,8 @@ class BodyOpsMixin(InsertFollowMixin):
                               self._listed_bodies(names, None)]
             if not spec["bodies"]:
                 raise KernelError("choisissez au moins un corps")
+        if op == "move" and spec["edge"] is not None:
+            spec["edge_body"] = spec["edge_body"] or self._require_body().Name
         self._resolve_body_op(spec)
         doc = self._require_doc()
         empty = not self._body_has_solid(self._require_body())
@@ -280,9 +287,8 @@ class BodyOpsMixin(InsertFollowMixin):
         if spec["op"] == "move":
             spec["line"] = None
             if spec["mode"] == "rotate" and spec["edge"] is not None:
-                spec["line"] = list(
-                    self._global_line(None, spec["edge"]) if host is None
-                    else self._body_line_at(host, None, spec["edge"]))
+                spec["line"] = list(self._body_edge_line(
+                    spec["edge_body"], spec["edge"], host))
         if spec["op"] != "split":
             return
         if spec["plane"]:
@@ -301,6 +307,15 @@ class BodyOpsMixin(InsertFollowMixin):
             self._refuse_later_source(host, tool)
         elif self._is_rolled_back(tool) or self._is_disabled(tool):
             raise KernelError("{} est reculé ou désactivé".format(tool.Label))
+
+    def _body_edge_line(self, name, edge, host=None):
+        """(point, direction) de l'arête droite ``edge`` du corps ``name``,
+        dans le repère de la pièce ; ``host`` : au rang de cette fonction."""
+        from engine.kernel import KernelError
+        body = self._require_doc().getObject(str(name))
+        if body is None or body.TypeId != "PartDesign::Body":
+            raise KernelError("corps inconnu : {}".format(name))
+        return self._body_line_at(host, None, edge, body)
 
     def _set_body_op_params(self, host, values):
         """``set_params`` : les réglages de la création, ``bodies`` compris,
@@ -334,8 +349,13 @@ class BodyOpsMixin(InsertFollowMixin):
             spec["bodies"] = list(dict.fromkeys(names))
             if not spec["bodies"]:
                 raise KernelError("choisissez au moins un corps")
+        if op == "move" and spec["edge"] is not None:
+            spec["edge_body"] = spec["edge_body"] or self._require_body().Name
         same_line = op == "move" and all(
-            spec[k] == before.get(k) for k in ("mode", "edge"))
+            spec[k] == before.get(k) for k in ("mode", "edge")) and (
+                # Un fichier d'avant ne dit pas le corps : le corps actif.
+                spec["edge_body"] == (before.get("edge_body")
+                                      or spec["edge_body"]))
         if same_line:
             # L'arête d'avant n'a pas à se relire : elle a pu bouger.
             spec["line"] = before.get("line")
@@ -884,6 +904,13 @@ class BodyOpsMixin(InsertFollowMixin):
             return None
         state = {k: spec.get(k) for k in _DEFAULTS[spec["op"]]}
         state["bodies"] = list(spec["bodies"])
+        if state.get("edge_body"):
+            # Une arête du corps actif se nomme par son seul numéro.
+            owner = self._require_doc().getObject(state["edge_body"])
+            if owner is None or owner is self._require_body():
+                state["edge_body"] = None
+            else:
+                state["edge_label"] = self._body_title(owner)
         tool = host.FreeSolidTool
         if tool is not None:
             state["tool_label"] = tool.Label

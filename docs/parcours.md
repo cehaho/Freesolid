@@ -291,7 +291,7 @@ relevés sont justes, les plans et l'arrêt suivent les cotes.
 | 88 | Contrainte de distance : le champ s'appelle « Distance / rayon 1 / pas ». | **Corrigé** : un nom par type de contrainte. |
 | 89 | Perçage ou esquisse sur une face courbe : message anglais du modeleur (« No planar face in AttachEngine3D… »). | **Corrigé** : « choisissez une face plane » (selftest p240). |
 | 90 | Répétition circulaire : « Angle total » à la création, « Angle » à la réédition. | **Corrigé**. |
-| 91 | Rotation autour d'une arête : seules celles du corps actif se cliquent, un clic sur un autre corps ne fait rien et ne le dit pas. | À discuter. |
-| 92 | Plan de référence posé sur une face : la liste « Plan » affiche toujours « Plan de dessus », qui ne sert plus. | À discuter. |
+| 91 | Rotation autour d'une arête : seules celles du corps actif se cliquent, un clic sur un autre corps ne fait rien et ne le dit pas. | **Corrigé** : l'arête d'un autre corps se survole et se clique, sans changer de corps actif ; la zone la montre sous le nom de son corps, à la réédition aussi (selftest p241). |
+| 92 | Plan de référence posé sur une face : la liste « Plan » affiche toujours « Plan de dessus », qui ne sert plus. | **Corrigé** : tant qu'une face est choisie, la liste n'affiche aucun plan ; y choisir un plan vide la zone. |
 
 Non essayé : Windows.

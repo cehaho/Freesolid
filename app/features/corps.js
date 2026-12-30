@@ -46,9 +46,13 @@ function moveGroups(state) {
         label: "Autour de",
         options: [["centroid", "Centre de masse"], ["origin", "Origine"]],
         showIf: (v) => rotate(v) && v.dirKind !== "edge" },
-      { type: "selection", key: "edge", accepts: ["edges"],
+      // L'arête peut être celle d'un autre corps : l'axe d'une charnière.
+      { type: "selection", key: "edge", accepts: ["edges", "otheredge"],
         hint: "Cliquez une arête droite",
-        value: onEdge ? { kind: "edges", edges: [state.edge] } : null,
+        value: !onEdge ? null : state.edge_body
+          ? { kind: "otheredge", edges: [state.edge], name: state.edge_body,
+              label: state.edge_label ?? state.edge_body }
+          : { kind: "edges", edges: [state.edge] },
         reveal: { key: "dirKind", value: "edge" },
         showIf: (v) => rotate(v) && v.dirKind === "edge" },
       { type: "number", key: "angle", label: "Angle",
@@ -76,7 +80,9 @@ export function moveParams(v) {
     const spin = { mode: "rotate", angle, copies };
     if (v.dirKind === "edge") {
       const edge = v.edge?.edges?.[0];
-      return Number.isInteger(edge) ? { ...spin, edge } : null;
+      if (!Number.isInteger(edge)) return null;
+      return { ...spin, edge,
+               ...(v.edge.name ? { edge_body: v.edge.name } : {}) };
     }
     return { ...spin, axis: v.axis || "Z", about: v.about || "centroid" };
   }
@@ -206,7 +212,11 @@ export function bodyOpEditValues(kind, v, state) {
   }
   const same = (a, b) => (typeof a === "number" && typeof b === "number"
     ? Math.abs(a - b) < 1e-9 : a === b);
-  const unchanged = Object.keys(params).every((k) => same(params[k], state[k]))
+  // Le même numéro sur un autre corps est une autre arête.
+  const moved = kind === "move" && params.edge !== undefined
+    && (params.edge_body ?? null) !== (state.edge_body ?? null);
+  const unchanged = !moved
+    && Object.keys(params).every((k) => same(params[k], state[k]))
     && !(kind === "scale" && params.factor !== undefined && state.fx != null);
   const follow = kind === "insert" && !!v.follow !== (state.follow !== false);
   return { ...(unchanged ? {} : params),

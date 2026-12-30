@@ -15,8 +15,8 @@ OPS = (
     # copies : 0 déplace le corps ; n garde l'original et en pose n copies.
     Op("add_move_bodies", Req(optional={
         "bodies": list, "mode": str, "dx": float, "dy": float, "dz": float,
-        "angle": float, "axis": str, "edge": int, "about": str,
-        "copies": int}),
+        "angle": float, "axis": str, "edge": int, "edge_body": str,
+        "about": str, "copies": int}),
        undo=True, preview=True, no_replay=_NO_REPLAY),
     # factor, ou fx, fy, fz (un facteur par axe) ; about : le point fixe.
     Op("add_scale_bodies", Req(optional={

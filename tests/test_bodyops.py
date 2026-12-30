@@ -51,6 +51,15 @@ def test_un_axe_remplace_l_arete():
     assert (after["edge"], after["axis"]) == (None, "X")
 
 
+def test_l_arete_d_un_autre_corps_part_avec_elle():
+    before = _spec("move", {"mode": "rotate", "edge": 4, "edge_body": "B"})
+    assert before["edge_body"] == "B"
+    assert _spec("move", {"angle": 30}, before)["edge_body"] == "B"
+    # Une arête re-choisie sans corps est du corps actif.
+    assert _spec("move", {"edge": 4}, before)["edge_body"] is None
+    assert _spec("move", {"axis": "X"}, before)["edge_body"] is None
+
+
 def test_un_facteur_unique_remplace_les_trois():
     before = _spec("scale", {"fx": 1, "fy": 2, "fz": 3})
     assert scale_factors(before) == (1, 2, 3)

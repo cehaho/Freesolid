@@ -54,6 +54,10 @@ describe("corps entiers : création", () => {
     assert.deepEqual(
       moveParams({ ...v, dirKind: "edge", edge: { edges: [4] } }),
       { mode: "rotate", angle: 90, edge: 4, copies: 3 });
+    // L'arête d'un autre corps part avec son nom.
+    assert.deepEqual(moveParams({ ...v, dirKind: "edge",
+      edge: { kind: "otheredge", edges: [4], name: "Body001" } }),
+    { mode: "rotate", angle: 90, edge: 4, edge_body: "Body001", copies: 3 });
     assert.equal(moveParams({ ...v, copies: 1.5 }), null);
     assert.equal(moveParams({ ...v, angle: 0 }), null);
   });
@@ -111,6 +115,21 @@ describe("corps entiers : réédition", () => {
       const v = values(bodyOpEditGroups(kind, state));
       assert.deepEqual(bodyOpEditValues(kind, v, state), {}, kind);
     }
+  });
+
+  it("l'arête d'un autre corps se rouvre, et le même numéro ailleurs "
+    + "est une autre arête", () => {
+    const state = { ...states.move, edge_body: "Body001",
+                    edge_label: "Socle" };
+    const v = values(bodyOpEditGroups("move", state));
+    assert.deepEqual(v.edge, { kind: "otheredge", edges: [7],
+                               name: "Body001", label: "Socle" });
+    assert.deepEqual(bodyOpEditValues("move", v, state), {});
+    const own = { mode: "rotate", angle: 30, edge: 7, copies: 2 };
+    assert.deepEqual(bodyOpEditValues("move",
+      { ...v, edge: { kind: "edges", edges: [7] } }, state), own);
+    assert.deepEqual(bodyOpEditValues("move", v, states.move),
+      { ...own, edge_body: "Body001" });
   });
 
   it("un réglage remplacé part avec ses voisins", () => {

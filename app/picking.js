@@ -92,10 +92,12 @@ export function installPicking(ctx) {
   }
 
   /** Face ou arête d'un autre corps sous le pointeur, numérotée comme
-   *  quand il sera actif. Pas pendant une commande : le clic changerait
-   *  de corps. */
-  function pickOtherBodyHit(allow) {
-    if (!ctx.othersMeshes.length || panel.active) return null;
+   *  quand il sera actif. Pendant une commande, le clic changerait de
+   *  corps : seule une zone qui prend l'arête d'un autre corps la vise. */
+  function pickOtherBodyHit(filter) {
+    if (!ctx.othersMeshes.length) return null;
+    if (panel.active && !panel.accepts("otheredge")) return null;
+    const allow = panel.active ? { ...filter, faces: false } : filter;
     const faceHit = raycaster.intersectObjects(ctx.othersMeshes, false)[0];
     let edgeHit;
     if (ctx.othersEdges.length && allow.edges !== false) {
@@ -221,7 +223,10 @@ export function installPicking(ctx) {
     for (const lines of ctx.othersEdges) {
       const mine = hover?.name === lines.userData.body.name;
       lines.geometry.groups.forEach((g, i) => {
-        g.materialIndex = mine && i === hover.edgeGroup ? 1 : 0;
+        const key = `${lines.userData.body.name}:${
+          lines.userData.groups[i].edgeId}`;
+        g.materialIndex = ctx.pickedOtherEdges?.has(key) ? 2
+          : mine && i === hover.edgeGroup ? 1 : 0;
       });
     }
   }
@@ -747,6 +752,17 @@ export function installPicking(ctx) {
     // milieu reste à la navigation.
     if (ctx.hoveredOther && event.button !== 1) {
       const body = ctx.hoveredOther;
+      // Une commande ouverte prend son arête, sans changer de corps.
+      if (panel.active) {
+        if (event.button !== 0) return;
+        ctx.selectedFaceId = null;
+        ctx.selectedEdges = new Set();
+        repaintGroups();
+        repaintEdges();
+        panel.notifyPick("otheredge", { kind: "otheredge", name: body.name,
+          label: body.label, edges: [body.edge] });
+        return;
+      }
       Promise.resolve(refresh(call("set_active_body", { body: body.name })))
         .then(() => {
           updateHover(event);

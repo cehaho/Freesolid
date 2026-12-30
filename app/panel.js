@@ -29,7 +29,8 @@
 //       { type: "select", key, options: [[value, label, disabled?]…], value,
 //         label?,
 //         clears? — clé d'une zone que ce choix vide (un plan d'origine
-//         choisi remplace la face) }
+//         choisi remplace la face) ; zone remplie, la liste n'affiche
+//         aucun choix }
 //       { type: "check",  key, label, value }
 //       { type: "selection", key, label?, hint?, value?, accepts?, multiple?,
 //         allows?(pick) — faux : la zone n'absorbe pas ce choix ;
@@ -860,6 +861,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
           ? value.items.map((i) => i.label).join(" → ")
           : t("{n} profils : ", { n: value.items.length })
             + value.items.map((i) => i.label).join(" → ");
+      } else if (value.kind === "otheredge") {
+        box.textContent = `${value.label} · `
+          + t("Arête {n}", { n: value.edges[0] });
       } else if (value.kind === "edges") {
         const faces = value.faces ?? [];
         const count = value.edges.length + faces.length;
@@ -923,6 +927,10 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         select.append(option);
       }
       select.value = values[row.key];
+      // La zone remplie l'emporte : la liste n'affiche aucun choix.
+      if (row.clears && selectionFilled(values[row.clears])) {
+        select.selectedIndex = -1;
+      }
       select.addEventListener("change", () => {
         values[row.key] = select.value;
         if (row.clears) values[row.clears] = null;

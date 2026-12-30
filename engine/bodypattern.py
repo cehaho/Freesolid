@@ -418,14 +418,16 @@ class BodyPatternMixin:
                     "reversed": direction.dot(axis) < 0}
         return {"axis": None, "edge": None, "reversed": False}
 
-    def _body_line_at(self, host, axis, edge):
+    def _body_line_at(self, host, axis, edge, body=None):
         """(point, direction) d'une direction re-choisie, dans le repère
-        de la pièce : un axe d'origine du corps actif, ou une arête droite
-        du corps actif tel qu'il est au rang de la répétition."""
+        de la pièce : un axe d'origine de ``body`` (par défaut le corps
+        actif), ou une arête droite de ce corps tel qu'il est au rang de la
+        répétition ; sans ``host``, tel qu'il est."""
         from engine.kernel import KernelError
-        body = self._require_body()
+        body = body or self._require_body()
         if edge is not None:
-            tip = self._pattern_source_at(host, body)
+            tip = (body.Tip or body if host is None
+                   else self._pattern_source_at(host, body))
             edges = tip.Shape.Edges if tip is not body else []
             if type(edge) is not int or not 0 <= edge < len(edges):
                 raise KernelError("arête inconnue : {}".format(edge))
