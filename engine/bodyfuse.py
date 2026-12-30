@@ -417,6 +417,10 @@ class BodyFuseMixin:
         if feature.TypeId == "PartDesign::AdditiveLoft":
             # Les extrémités contraintes se refont dans le corps neuf.
             ends = self._loft_ends(feature)
+            guides = [self._swept_source(feature, link).Name
+                      for link in self._loft_guides(feature)]
+            self._set_loft_guides(feature, [])
+            self._drop_loft_guides(feature)
             self._set_loft_ends(feature, {})
             self._drop_loft_ends(feature)
         helpers = self._thin_helpers(feature)
@@ -469,6 +473,7 @@ class BodyFuseMixin:
         self._own_thin_helpers(feature, new)
         if ends is not None:
             self._set_loft_ends(feature, ends)
+            self._set_loft_guides(feature, guides)
         made.Tip = self._tip_with_helpers(feature)
 
     def _swept_links(self, feature, made, helpers):

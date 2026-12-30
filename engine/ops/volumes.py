@@ -162,11 +162,13 @@ OPS = (
                                        # [] : toute l'esquisse
     Op("add_loft", Req(("sketches", list),
                        optional={"merge": bool, "body": str,
-                                 "bodies": list, "start": str, "end": str}),
+                                 "bodies": list, "start": str, "end": str,
+                                 "guides": list}),
        undo=True, preview=True,
        no_replay="plusieurs profils (Sections), pas get_params"),
                                        # optional: subtractive, ruled, closed
                                        # start, end : none | normal
+                                       # guides : esquisses, courbes 3D
     # orientation follow | fixed | curvature | guide (avec ``guide``) ;
     # corner miter | round.
     Op("add_sweep", Req(("profile", str), ("spine", str),

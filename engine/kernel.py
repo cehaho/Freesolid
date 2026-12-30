@@ -83,6 +83,7 @@ from engine.bodyscope import BodyScopeMixin
 from engine.bodyops import BODYOP_OF, BODYOP_PROP, BodyOpsMixin
 from engine.bodypattern import BodyPatternMixin
 from engine.loftends import LoftEndsMixin
+from engine.loftguides import LoftGuidesMixin
 from engine.skipinstances import SkipInstancesMixin
 from engine.bodysolids import BodySolidsMixin
 from engine.removebodies import RemoveBodiesMixin
@@ -336,7 +337,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, LoftEndsMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, LoftEndsMixin, LoftGuidesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -513,14 +514,17 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         doc.recompute()
         self._repair_all_picks()
         self._frozen_failures = {}
+        turned = set()
         # Formes figées (suppression de face), copies d'un réseau de
         # corps, outils des corps concernés : ils suivent les fonctions
         # d'avant, une passe par niveau d'imbrication.
         for _ in range(8):
-            changed = self._refresh_edge_axes()
+            changed = self._refresh_loft_sense(turned)
+            changed = self._refresh_edge_axes() or changed
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
+            changed = self._refresh_loft_guides() or changed
             changed = self._refresh_multi_fillets() or changed
             changed = self._refresh_removals() or changed
             changed = self._refresh_body_ops() or changed

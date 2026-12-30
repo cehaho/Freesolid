@@ -306,6 +306,8 @@ def _etapes():
         fonctions.p190_occurrences_sautees,
         fonctions.p191_options_du_balayage,
         fonctions.p220_extremites_du_lissage,
+        fonctions.p235_courbes_guides_du_lissage,
+        fonctions.p236_conge_sur_un_lissage,
         plans.p185_plans_a_plusieurs_appuis,
         plans.p186_depart_et_arret_d_extrusion,
         assemblage.p152_piece_reenregistree_relue,

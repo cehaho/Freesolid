@@ -813,8 +813,40 @@ export function loftOptionRows(swept = null) {
   ];
 }
 
-/** Un lissage droit ou en boucle n'a pas d'extrémités à contraindre. */
-const hasLoftEnds = (v) => !v.ruled && !v.closed;
+/** Un lissage droit ou en boucle n'a pas d'extrémités à contraindre ; avec
+ *  des courbes guides, ce sont elles qui donnent la direction. */
+const hasLoftEnds = (v) => !v.ruled && !v.closed && !v.guides?.items?.length;
+
+/** Des guides : ni avec un lissage droit ou en boucle, ni avec une
+ *  extrémité contrainte. */
+const takesGuides = (v) => !v.ruled && !v.closed
+  && (v.start ?? "none") === "none" && (v.end ?? "none") === "none";
+
+/** Courbes guides d'un lissage : des esquisses ou des courbes 3D.
+ *  `swept` : celles de l'arbre, à la réédition. */
+export function loftGuideGroup(swept = null) {
+  const items = (swept?.guides ?? []).map(sweptPick).filter(Boolean);
+  return {
+    label: "Courbes guides",
+    showIf: (v) => takesGuides(v) || !!v.guides?.items?.length,
+    rows: [
+      { type: "selection", key: "guides", accepts: ["sketch", "surface"],
+        multiple: true, optional: true, unordered: true,
+        value: items.length ? { kind: items[0].kind, items } : null,
+        hint: "Cliquez les esquisses ou les courbes 3D par où passe la " +
+              "matière" },
+      { type: "note", readonly: true,
+        text: "Chaque courbe guide doit toucher tous les profils.",
+        showIf: (v) => !!v.guides?.items?.length },
+    ],
+  };
+}
+
+/** Les noms des guides choisies ; [] quand elles ne s'appliquent pas. */
+export function loftGuides(v) {
+  if (v.ruled || v.closed) return [];
+  return (v.guides?.items ?? []).map((item) => item.name).filter(Boolean);
+}
 
 /** Contraintes aux extrémités : la matière quitte le premier profil, ou
  *  arrive sur le dernier, perpendiculairement à son plan. `swept` : celles
@@ -861,6 +893,9 @@ export function loftOptionValues(v, swept) {
   for (const [key, value] of Object.entries(loftEnds(v))) {
     if (value !== (swept?.[key] ?? "none")) out[key] = value;
   }
+  const guides = loftGuides(v);
+  const before = (swept?.guides ?? []).map((guide) => guide.name);
+  if (String(guides) !== String(before)) out.guides = guides;
   return out;
 }
 
@@ -1605,6 +1640,7 @@ export const VOLUMES = [
           ...loftOptionRows(),
         ] },
       ...loftEndGroups(),
+      loftGuideGroup(),
       ...mergeGroups(ctx?.lastTree?.bodies, { when: added }),
       ...cutGroups(ctx?.lastTree?.bodies, { when: (v) => !added(v) }),
     ],
@@ -1617,6 +1653,7 @@ export const VOLUMES = [
         ruled: !!v.ruled,
         closed: !!v.closed,
         ...loftEnds(v),
+        ...(loftGuides(v).length ? { guides: loftGuides(v) } : {}),
         ...addedMergeParams(v, ctx) } };
     },
     invalid: "Lissage : au moins deux profils",
