@@ -257,7 +257,7 @@ const AXIS_WAYS = [
   ["Z", "Axe Z de l'origine"], ["edge", "Arête du solide"],
   ["points", "Par deux points"], ["planes", "Intersection de deux plans"],
   ["cylinder", "Axe d'une face cylindrique"],
-  ["normal", "Perpendiculaire à un plan, par un point"],
+  ["normal", "Normal à un plan, par un point"],
 ];
 const POINT_WAYS = [
   ["vertex", "Sommet cliqué"], ["center", "Centre d'une arête circulaire"],

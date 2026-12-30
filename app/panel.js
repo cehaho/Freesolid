@@ -572,14 +572,16 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   }
 
   /** Une zone tout juste apparue (une liste changée, une case cochée)
-   *  devient la zone active : c'est elle qu'on veut remplir. Rien à
-   *  l'ouverture du panneau. */
+   *  devient la zone active : c'est elle qu'on veut remplir (la première
+   *  de celles qui se remplissent dans l'ordre). Rien à l'ouverture du
+   *  panneau. */
   function followNewZones() {
-    const keys = shownZones().filter((row) => !row.optional)
-      .map((row) => row.key);
+    const rows = shownZones().filter((row) => !row.optional);
+    const keys = rows.map((row) => row.key);
     if (active.shownKeys) {
-      const fresh = keys.filter((key) => !active.shownKeys.includes(key));
-      if (fresh.length) active.focus = fresh[fresh.length - 1];
+      const fresh = rows.filter((row) => !active.shownKeys.includes(row.key));
+      const next = fresh.find((row) => row.inTurn) ?? fresh.at(-1);
+      if (next) active.focus = next.key;
     }
     active.shownKeys = keys;
   }

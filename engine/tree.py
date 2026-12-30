@@ -81,7 +81,8 @@ class TreeMixin:
                 if order[dep.Name] > order[obj.Name]:
                     raise KernelError(
                         "réordonner : « {} » dépend de « {} », qui viendrait "
-                        "après".format(obj.Label, dep.Label))
+                        "après".format(self._thin_owner(obj).Label,
+                                       self._thin_owner(dep).Label))
         self._picks_strict = True
         try:
             # Les outils figés des étapes cachées suivent leur source.
@@ -1106,7 +1107,9 @@ class TreeMixin:
             visible_dep_subs,
             visible_deps,
         )
-        outs = [o.Name for o in (getattr(obj, "OutList", None) or ())]
+        outs = [o.Name for o in map(
+            self._repeat_source, getattr(obj, "OutList", None) or ())
+            if o is not None]
         _, source = self._thin_chain(obj)
         if source is not None:
             # Paroi mince : l'arête va à l'esquisse, pas au profil caché.
