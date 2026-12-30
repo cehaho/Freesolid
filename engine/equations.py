@@ -86,6 +86,9 @@ class EquationsMixin:
             # Une répétition pilotée par esquisse (ses fonctions) ou par
             # table (aussi ses décalages).
             return self._set_sketch_pattern_params(obj, dict(values))
+        if getattr(obj, "FreeSolidMirspec", ""):
+            # Une symétrie de corps fusionnée : son plan.
+            return self._set_merged_mirror_params(obj, dict(values))
         if getattr(obj, "FreeSolidRibspec", ""):
             # Une nervure : épaisseur, direction, côté.
             return self._set_rib_params(obj, dict(values))
@@ -608,7 +611,10 @@ class EquationsMixin:
                 previous.append(("Label", None, obj.Label))
                 self._name_hole(obj)
             self._sync_thin(obj)
-            self._recompute()
+            if targets is not None and obj.TypeId == "PartDesign::Fillet":
+                self._recompute_fillet(obj)
+            else:
+                self._recompute()
             if merge is not None:
                 self._set_merge(obj, merge, bodies if chosen else None)
                 self._recompute()

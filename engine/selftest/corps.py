@@ -1,6 +1,7 @@
 """Étapes du selftest : travail sur les corps entiers — déplacer, tourner,
 copier, mettre à l'échelle, fractionner, insérer une pièce."""
 
+import math
 import os
 import tempfile
 
@@ -158,6 +159,138 @@ def p241_tourner_autour_d_un_autre_corps(self, mark, report, etat):
         and _refused(lambda: self.add_move_bodies(
             [leaf.Name], mode="rotate", edge=999, edge_body=frame.Name))
         and len(self._body_op_hosts()) == 1)
+
+
+def p246_exporter_tous_les_corps(self, mark, report, etat):
+    mark("p246: l'export emporte tous les corps visibles")
+    import os
+    import tempfile
+    import Mesh
+    import Part
+    from engine.kernel import dispatch
+    self.new_part("Export")
+    _box(self, 0, 0, 10, 10, 5)
+    first = self._require_body().Name
+    dispatch(self, "add_body", {})
+    _box(self, 40, 0, 10, 10, 10)
+    second = self._require_body().Name
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-")
+
+    def volume(ext):
+        """Volume du fichier relu, avec ce que l'export en dit."""
+        path = os.path.join(folder, "piece" + ext)
+        out = self.export_part(path)
+        if ext == ".step":
+            total = sum(s.Volume for s in Part.read(path).Solids)
+        else:
+            total = Mesh.Mesh(path).Volume
+        return round(total, 3), out["bodies"], out["hidden"]
+
+    formats = (".step", ".stl", ".3mf")
+    report["p246_tous"] = [volume(e) for e in formats] == [
+        (1500, 2, 0)] * 3 or [volume(e) for e in formats]
+    # Masqué : il reste de côté, compté ; le corps actif comme un autre.
+    self.set_hidden([second])
+    hidden = [volume(e) for e in formats]
+    self.set_hidden([first])
+    nothing = _refused(lambda: volume(".step"))
+    self.set_hidden([first, second], hidden=False)
+    # Un solide masqué d'un corps qui en a deux, puis un corps fondu.
+    _box(self, 80, 0, 10, 10, 10)
+    self.set_hidden([second], solid=1)
+    partial = [volume(e) for e in formats]
+    report["p246_masques"] = (
+        hidden == [(500, 1, 1)] * 3 and nothing
+        and partial == [(1500, 2, 1)] * 3) or [hidden, nothing, partial]
+    self.set_hidden([second], hidden=False, solid=1)
+    self.add_boolean(first, type="fuse")
+    report["p246_fondu"] = volume(".step") == (2500, 3, 0) or volume(".step")
+
+
+def p247_repeter_selon_un_autre_corps(self, mark, report, etat):
+    mark("p247: répéter un corps selon l'arête d'un autre")
+    from engine.kernel import dispatch
+    self.new_part("Direction d'un autre corps")
+    _box(self, 0, 0, 10, 4, 5)
+    source = self._require_body()
+    dispatch(self, "add_body", {})
+    _box(self, 40, 0, 10, 4, 5)
+    other = self._require_body()
+    dispatch(self, "add_body", {})
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(sketch, 0, 50, 3)
+    self.sketch_finish(sketch)
+    self.add_pad(5)
+    post = self._require_body()
+
+    def upright(body):
+        return next(i for i, e in enumerate(body.Tip.Shape.Edges)
+                    if abs(e.BoundBox.ZLength - 5) < 1e-4)
+
+    def spots(host):
+        return sorted(tuple(round(c, 3) for c in b.Shape.BoundBox.Center)
+                      for b in self._body_pattern_copies(
+                          self._doc.getObject(host)).values())
+
+    self.set_active_body(source.Name)
+    ask = {"kind": "linear", "bodies": [source.Name], "length": 20,
+           "count": 2, "spacing": True, "edge": upright(other),
+           "edge_body": other.Name}
+    ghost = self.preview("add_body_pattern", ask)
+    frame = self.pattern_frame(edge=ask["edge"], edge_body=other.Name)
+    self.add_body_pattern(**ask)
+    host = self._body_pattern_hosts()[-1].Name
+
+    def state():
+        return self._body_pattern_state(self._doc.getObject(host))
+
+    seen = state()
+    # Vu depuis l'autre corps, l'arête est la sienne : plus de nom.
+    self.set_active_body(other.Name)
+    own = state()
+    # Depuis un troisième corps, celle du premier garde le sien.
+    self.set_active_body(post.Name)
+    third = state()
+    self.set_active_body(source.Name)
+    sign = 1 if frame["dir"][2] > 0 else -1
+    report["p247_lineaire"] = (
+        len(ghost["positions"]) > 0
+        and spots(host) == [(5, 2, 2.5 + 20 * sign)]
+        and abs(frame["origin"][0]) >= 40
+        and seen["edge_body"] == other.Name and bool(seen["edge_label"])
+        and own["edge_body"] is None and own["edge"] == ask["edge"]
+        and third["edge_body"] == other.Name) or [
+            spots(host), frame, seen, own, third]
+
+    # Re-choisie : un axe, puis l'arête de l'autre corps, puis le même
+    # numéro sur le corps actif ; un corps inconnu est refusé.
+    self.set_params(host, {"axis": "X"})
+    axis = spots(host) == [(25, 2, 2.5)] and state()["edge"] is None
+    self.set_params(host, {"edge": ask["edge"], "edge_body": other.Name})
+    back = (spots(host) == [(5, 2, 2.5 + 20 * sign)]
+            and state()["edge_body"] == other.Name)
+    self.set_params(host, {"edge": upright(source)})
+    mine = state()["edge_body"] is None and state()["edge"] is not None
+    refused = (_refused(lambda: self.set_params(
+        host, {"edge": 0, "edge_body": "Absent"}))
+        and _refused(lambda: self.add_body_pattern(
+            **{**ask, "edge": 999})))
+    report["p247_reediter"] = (axis and back and mine and refused) or [
+        axis, back, mine, refused, spots(host)]
+
+    # Réseau circulaire : l'axe d'une arête ronde, celle d'un autre corps.
+    ring = next(i for i, e in enumerate(post.Tip.Shape.Edges)
+                if type(e.Curve).__name__ == "Circle")
+    self.add_body_pattern("polar", [other.Name], count=2, angle=180,
+                          edge=ring, edge_body=post.Name)
+    polar = self._body_pattern_hosts()[-1].Name
+    round_ok = spots(polar) == [(-45, 98, 2.5)]
+    self.set_params(polar, {"axis": "Z"})
+    by_axis = spots(polar) == [(-45, -2, 2.5)]
+    self.set_params(polar, {"edge": ring, "edge_body": post.Name})
+    report["p247_circulaire"] = (
+        round_ok and by_axis and spots(polar) == [(-45, 98, 2.5)]) or [
+            round_ok, by_axis, spots(polar)]
 
 
 def p197_copier_des_corps(self, mark, report, etat):
@@ -559,3 +692,240 @@ def p199_corps_du_fichier_insere(self, mark, report, etat):
     report["p199_corps_utilise_garde"] = (
         not reply["ok"] and "confirm" not in reply and len(second) == 1
         and _near(self._doc.getObject(pins[1]).Shape.Volume, volume))
+
+
+def p248_supprimer_ce_qu_une_repetition_repete(self, mark, report, etat):
+    mark("p248: supprimer la fonction d'origine d'une répétition")
+    from engine.kernel import dispatch
+
+    def start(kind, both=False):
+        """Une plaque, deux plots, le premier (ou les deux) répété."""
+        self.new_part("Répétition")
+        _box(self, 0, 0, 100, 20, 5)
+        first = _box(self, 2, 2, 4, 4, 10)
+        second = _box(self, 2, 12, 4, 4, 8)
+        names = [first, second] if both else [first]
+        points = None
+        if kind == "linear":
+            self.add_linear_pattern(length=20, count=3, axis="X",
+                                    spacing=True, features=names)
+        elif kind == "table":
+            self.add_table_pattern([[20, 0, 0]], features=names)
+        elif kind == "points":
+            points = self.sketch_start(plane="XY")["sketch"]
+            self.sketch_add_point(points, 24, 4)
+            self.sketch_finish(points)
+            self.add_sketch_pattern(sketch=points, features=names)
+        else:
+            self.add_repeat_feature(names, instances=[{"offset": [20, 0, 0]}])
+        return first, second, points
+
+    def volume():
+        return round(self._require_body().Shape.Volume, 3)
+
+    def refused(name):
+        before = volume()
+        answer = dispatch(self, "delete_feature", {"feature": name})
+        return (answer.get("ok") is False
+                and "supprimez d'abord" in answer["error"]
+                and self._doc.getObject(name) is not None
+                and volume() == before)
+
+    # Sa seule fonction, ou son esquisse de points : refusé, rien ne bouge.
+    kept = {}
+    for kind in ("linear", "table", "points", "variable"):
+        first, _, points = start(kind)
+        kept[kind] = refused(first) and (points is None or refused(points))
+    # La répétition partie, la fonction se supprime.
+    first, _, _ = start("linear")
+    row = self.get_tree()["features"][-1]["name"]
+    both_gone = [dispatch(self, "delete_feature", {"feature": n}).get("ok")
+                 for n in (row, first)]
+    kept["ordre"] = both_gone == [True, True] and volume() == 10048
+    report["p248_refus"] = all(kept.values()) or kept
+
+    # Une fonction sur deux : la répétition continue avec l'autre.
+    going = {}
+    for kind, left in (("linear", 10144), ("table", 10096)):
+        first, second, _ = start(kind, both=True)
+        done = dispatch(self, "delete_feature", {"feature": first})
+        after = volume()
+        dispatch(self, "undo", {})
+        going[kind] = (done.get("ok") is True and after == left
+                       and self._doc.getObject(first) is not None
+                       and volume() > left)
+    report["p248_une_sur_deux"] = all(going.values()) or going
+
+
+def _face_at_x(shape, x, side=1):
+    """Numéro de la face plane de ``shape`` en ``x``, tournée vers
+    ``side``."""
+    return next(i for i, f in enumerate(shape.Faces)
+                if type(f.Surface).__name__ == "Plane"
+                and abs(f.CenterOfMass.x - x) < 1e-6
+                and f.normalAt(0, 0).x * side > 0.99)
+
+
+def p250_symetrie_de_corps_par_une_face(self, mark, report, etat):
+    mark("p250: symétrie d'un corps par une face, par un plan de référence")
+    from engine.kernel import dispatch
+    self.new_part("Symétrie de corps")
+    _box(self, 0, 0, 20, 10, 10)
+    source = self._require_body()
+    pad = source.Tip.Name
+
+    def copy_box():
+        host = self._body_pattern_hosts()[-1]
+        body, = self._body_pattern_copies(host).values()
+        return host, body.Shape.BoundBox
+
+    out = dispatch(self, "add_body_pattern", {
+        "kind": "mirror", "bodies": [source.Name],
+        "face": _face_at_x(source.Tip.Shape, 20)})
+    host, box = copy_box()
+    state = self._body_pattern_state(host)
+    report["p250_par_une_face"] = (
+        out["ok"] and _near(box.XMin, 20) and _near(box.XMax, 40)
+        and state["plane"] is None
+        and state["face"] == _face_at_x(source.Tip.Shape, 20))
+    # Le corps s'allonge : sa face avance, la copie suit.
+    sketch = source.Tip.Profile[0]
+    side = next(i for i, geo in enumerate(sketch.Geometry)
+                if _near(geo.StartPoint.x, 20) and _near(geo.EndPoint.x, 20))
+    import FreeCAD
+    import Sketcher
+    sketch.addConstraint(Sketcher.Constraint(
+        "DistanceX", -1, 1, side, 1, 20.0))
+    sketch.setDatum(sketch.ConstraintCount - 1,
+                    FreeCAD.Units.Quantity("30 mm"))
+    self._recompute()
+    _, box = copy_box()
+    report["p250_suit_la_face"] = _near(box.XMin, 30) and _near(box.XMax, 60)
+    # Un plan de référence, re-choisi, puis décalé ; un nom inconnu refusé.
+    tree = self.add_datum_plane(base="YZ", offset=-5)
+    datum = next(f["name"] for f in tree["features"]
+                 if f["type"] == "PartDesign::Plane")
+    late = dispatch(self, "set_params", {
+        "feature": host.Name, "values": {"mirror_datum": datum}})
+    out = dispatch(self, "add_body_pattern", {
+        "kind": "mirror", "bodies": [source.Name], "datum": datum})
+    second, box = copy_box()
+    at_datum = out["ok"] and _near(box.XMin, -40) and _near(box.XMax, -10)
+    moved = dispatch(self, "set_params", {
+        "feature": datum, "values": {"offset": -10}})
+    _, box = copy_box()
+    bad = dispatch(self, "add_body_pattern", {
+        "kind": "mirror", "bodies": [source.Name], "datum": pad})
+    report["p250_par_un_plan"] = (
+        at_datum and moved["ok"] and _near(box.XMax, -20)
+        and self._body_pattern_state(second).get("datum") == datum
+        and not late["ok"] and not bad["ok"])
+    # Réédition : du plan de référence à une face, puis à un plan d'origine.
+    left = _face_at_x(source.Tip.Shape, 0, -1)
+    face = dispatch(self, "set_params", {
+        "feature": second.Name, "values": {"mirror_face": left}})
+    _, box = copy_box()
+    on_face = _near(box.XMin, -30) and _near(box.XMax, 0)
+    unknown = dispatch(self, "set_params", {
+        "feature": second.Name, "values": {"mirror_face": 999}})
+    plane = dispatch(self, "set_params", {
+        "feature": second.Name, "values": {"plane": "XZ"}})
+    _, box = copy_box()
+    state = self._body_pattern_state(second)
+    report["p250_reedition"] = (
+        face["ok"] and on_face and not unknown["ok"] and plane["ok"]
+        and _near(box.YMin, -10) and state["plane"] == "XZ"
+        and "datum" not in state)
+
+
+def p251_symetrie_de_corps_fusionnee(self, mark, report, etat):
+    mark("p251: symétrie d'un corps fusionnée avec sa source")
+    from engine.kernel import dispatch
+    self.new_part("Demi-pièce")
+    _box(self, 0, 0, 20, 10, 10)
+    body = self._require_body()
+    pad = body.Tip.Name
+    edges = [i for i, e in enumerate(body.Tip.Shape.Edges)
+             if _near(e.CenterOfMass.x, 0) and _near(e.CenterOfMass.z, 5)]
+    self.add_fillet(2, edges=edges)
+    fillet = body.Tip.Name
+    half = body.Shape.Volume
+
+    def whole():
+        return body.Shape.Volume, len(body.Shape.Solids)
+
+    def params(**values):
+        return dispatch(self, "set_params",
+                        {"feature": mirror, "values": values})
+
+    out = dispatch(self, "add_body_pattern", {
+        "kind": "mirror", "bodies": [body.Name], "merge": True,
+        "face": _face_at_x(body.Tip.Shape, 20)})
+    mirror = body.Tip.Name
+    row = next(f for f in self.get_tree()["features"]
+               if f["name"] == mirror)
+    volume, solids = whole()
+    report["p251_un_seul_corps"] = (
+        out["ok"] and _near(volume, 2 * half) and solids == 1
+        and len(self.get_tree()["bodies"]) == 1
+        and row["body_mirror"]["face"] == _face_at_x(
+            self._doc.getObject(fillet).Shape, 20)
+        and "combine" not in row)
+    # Une cote d'amont, un trou inséré avant : la copie suit.
+    taller = dispatch(self, "set_params",
+                      {"feature": pad, "values": {"length": 20}})
+    grown = _near(whole()[0], 4 * half)
+    self.set_tip(fillet)
+    name = self.sketch_start(face=self._top_face_id())["sketch"]
+    self.sketch_add_circle(name, 5, 5, 1)
+    self.sketch_finish(name)
+    self.add_pocket(through=True)
+    hole = body.Tip.Name
+    self.tip_to_end()
+    drilled = 4 * half - whole()[0]
+    report["p251_suit_l_amont"] = (
+        taller["ok"] and grown and abs(drilled - 2 * 20 * math.pi) < 1e-3
+        and whole()[1] == 1)
+    # La fonction qui portait la face s'en va : la face est retrouvée.
+    gone = dispatch(self, "delete_feature", {"feature": fillet})
+    volume, solids = whole()
+    report["p251_support_supprime"] = (
+        gone["ok"] and solids == 1
+        and abs(volume - (8000 - 2 * 20 * math.pi)) < 1e-3)
+    # Réédition ; refus : plan sans contact, face inconnue, pièce intacte.
+    left = _face_at_x(self._doc.getObject(hole).Shape, 0, -1)
+    moved = params(mirror_face=left)
+    box = body.Shape.BoundBox
+    shifted = _near(box.XMin, -20) and _near(box.XMax, 20)
+    origin = params(plane="XZ")
+    box = body.Shape.BoundBox
+    turned = _near(box.YMin, -10) and _near(box.XMin, 0)
+    before = whole()
+    self.set_tip(hole)
+    tree = self.add_datum_plane(base="YZ", offset=-5)
+    datum = next(f["name"] for f in tree["features"]
+                 if f["type"] == "PartDesign::Plane")
+    self.tip_to_end()
+    apart = params(mirror_datum=datum)
+    unknown = params(mirror_face=999)
+    report["p251_reedition_et_refus"] = (
+        moved["ok"] and shifted and origin["ok"] and turned
+        and not apart["ok"] and "touchent pas" in apart["error"]
+        and not unknown["ok"] and whole() == before)
+    # Désactiver, réactiver, rouvrir, supprimer.
+    self.set_suppressed([mirror], True)
+    off = _near(whole()[0], before[0] / 2)
+    self.set_suppressed([mirror], False)
+    on = _near(whole()[0], before[0])
+    path = os.path.join(tempfile.mkdtemp(prefix="freesolid-selftest-"),
+                        "demi.FCStd")
+    self.save_part(path)
+    self.open_part(path)
+    body = self._require_body()
+    again = dispatch(self, "set_params",
+                     {"feature": pad, "values": {"length": 10}})
+    reopened = again["ok"] and _near(whole()[0], before[0] / 2)
+    self.delete_feature(mirror)
+    report["p251_cycle_de_vie"] = (
+        off and on and reopened and _near(whole()[0], before[0] / 4)
+        and not self.rebuild_errors()["errors"])

@@ -93,13 +93,15 @@ class DirectEditMixin:
     _AXIS_DIRECTIONS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0),
                         "Z": (0.0, 0.0, 1.0)}
 
-    def pattern_frame(self, edge=None, axis="X", reversed=False):
+    def pattern_frame(self, edge=None, axis="X", reversed=False,
+                      edge_body=None):
         """D'où part et où va la flèche de direction d'une répétition
         linéaire : le milieu de l'arête droite ``edge`` (sinon le centre
         de la pièce, pour un axe d'origine) et le sens des occurrences —
-        celui du modeleur, du premier au dernier sommet de l'arête."""
+        celui du modeleur, du premier au dernier sommet de l'arête.
+        ``edge_body`` : le corps de l'arête, s'il n'est pas l'actif."""
         from engine.kernel import KernelError
-        body = self._require_body()
+        body = self._edge_body(edge_body)
         shape = getattr(body, "Shape", None)
         if shape is None or shape.isNull():
             raise KernelError("aucune arête : la pièce est vide")
