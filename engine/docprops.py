@@ -539,6 +539,7 @@ class DocPropsMixin:
         connu)."""
         doc = self._require_doc()
         out = []
+        waiting = self._broken_below_bar()
         for obj in doc.Objects:
             state = obj.State or ()
             lost = self._lost_problem(obj)
@@ -547,8 +548,9 @@ class DocPropsMixin:
                             "kind": self._t_kind(obj), "message": lost[0],
                             "warning": not lost[1]})
                 continue
-            if ("Invalid" not in state and "Error" not in state
-                    and not self._frozen_failed(obj)):
+            if (("Invalid" not in state and "Error" not in state
+                    and not self._frozen_failed(obj))
+                    or obj.Name in waiting):
                 continue
             if (self._is_internal_tool(obj)
                     or self._emptied_by_suppression(obj)):

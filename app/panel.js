@@ -278,6 +278,9 @@ export function boundaryText(items, tr = (s, v) => s.replace(/\{(\w+)\}/g,
     : `${i.label} · ${tr("Arête {n}", { n: i.edge })}`)).join(", ");
 }
 
+/** Un champ où l'on tape une valeur : ni case, ni bouton radio. */
+const VALUE_FIELD = 'input:not([type="checkbox"]):not([type="radio"])';
+
 export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   const aside = document.querySelector("aside");
   const panelEl = document.getElementById("panel");
@@ -322,6 +325,11 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
 
   // ---------- lifecycle ----------
 
+  function takeFocus(field) {
+    field?.focus();
+    if (field?.select) field.select();
+  }
+
   function open(spec) {
     // Remplacer un panneau ouvert : silencieux (la présélection d'arbre
     // doit survivre, ex. esquisse → Extrusion). Fermer/Échap passent par
@@ -344,11 +352,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     if (spec.autoFocus !== false) {
       // La première valeur à taper (pas une liste ni une case), sélectionnée :
       // la frappe la remplace au lieu de s'y ajouter.
-      const field = panelEl.querySelector(
-        'input:not([type="checkbox"]):not([type="radio"])')
+      const field = panelEl.querySelector(VALUE_FIELD)
         ?? panelEl.querySelector("select");
-      field?.focus();
-      if (field?.select) field.select();
+      takeFocus(field);
     }
     changed(); // premier aperçu avec les valeurs par défaut
     // Rien n'a encore été tapé : la première Entrée valide (OK), elle
@@ -1147,6 +1153,15 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     /** Une zone de sélection VIDE attend ce genre de choix. */
     needs: (kind) => selectionRows(kind).some(
       (row) => !selectionFilled(active.values[row.key])),
+    /** Tab depuis la vue : la première valeur à taper du panneau (la
+     *  dernière avec `last`). Faux sans panneau ouvert ni valeur. */
+    focusValue(last = false) {
+      if (!active) return false;
+      const fields = [...panelEl.querySelectorAll(VALUE_FIELD)]
+        .filter((field) => !field.disabled && field.offsetParent !== null);
+      takeFocus(fields.at(last ? -1 : 0));
+      return fields.length > 0;
+    },
     /** OK, comme le bouton ✓ — sans effet sur un panneau d'information. */
     apply: () => { if (active && !active.spec.noApply) close(true); },
     notifyPick,

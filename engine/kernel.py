@@ -360,6 +360,9 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
         # Réédition au rang d'une fonction : où la barre était avant
         # (``rank_view``), None hors de cette vue.
         self._rank_view = None
+        # Corps actif que la barre de retour a quitté, et celui qui le
+        # remplace (``_leave_unborn_body``).
+        self._unborn_body = None
         # Vrai le temps d'une requête confirmée (``NeedsConfirm``).
         self._confirmed = False
         self._reset_face_match()
@@ -486,8 +489,17 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
             obj.Label = "{}{}".format(base, max(taken, default=0) + 1)
             labels.append(obj.Label)
 
-    def _recompute(self):
+    def _recompute(self, moving_bar=False):
+        """Reconstruit, et refuse une fonction en erreur.
+
+        Une fonction sous la barre de retour n'est pas dans la pièce
+        affichée : remontée, la barre peut lui ôter ce dont elle dépend
+        dans un autre corps (« jusqu'au corps »). ``moving_bar`` l'admet.
+        Ensuite, seules celles qui étaient déjà en erreur le restent sans
+        refus : une opération n'en casse pas une de plus.
+        """
         doc = self._require_doc()
+        waiting = set() if moving_bar else self._broken_below_bar()
         self._number_new_labels(doc)
         self._sync_revolution_axes()
         self._sync_bar_booleans()
@@ -518,10 +530,28 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, BodyFu
                   and not self._is_internal_tool(o)
                   and not self._emptied_by_suppression(o)
                   and not self._plugins.run_tolerates_invalid(self, o)]
+        if broken and (moving_bar or waiting):
+            rolled = self._rolled_names()
+            waiting = rolled if moving_bar else waiting & rolled
+            for body in self._history_bodies():
+                # FreeCAD saute un corps dont une fonction est en erreur,
+                # même sous sa pointe : il montrerait sa matière d'avant.
+                if any(o.Name in waiting and o in broken for o in body.Group):
+                    body.recompute()
+            broken = [o for o in broken if o.Name not in waiting]
         if broken:
             raise KernelError(" ; ".join(
                 self._broken_message(obj) for obj in broken))
         self._note_picks()
+
+    def _broken_below_bar(self):
+        """Fonctions en erreur sous la barre de retour, avant de
+        reconstruire."""
+        if self._assembly:
+            return set()
+        broken = {o.Name for o in self._require_doc().Objects
+                  if "Invalid" in (o.State or ()) or self._frozen_failed(o)}
+        return broken & self._rolled_names() if broken else broken
 
     def _drop_failed_feature(self, body, doc, feature, previous_tip):
         """Retire une fonction refusée et rend la pointe au solide d'avant.
@@ -1355,13 +1385,15 @@ _DIRTY_OPS = frozenset({"undo", "redo", "sketch_move",
 #: Lectures qui gardent la vue au rang d'une fonction (``rank_view``) :
 #: celles que le panneau de réédition et la vue font pendant qu'il est
 #: ouvert. Toute autre opération rend d'abord la barre où elle était.
-#: L'aperçu annule tout ce qu'il fait ; la chaîne d'arêtes ne fait que
-#: lire la pièce affichée, la flèche de profondeur la fonction rééditée.
+#: L'aperçu annule tout ce qu'il fait ; la chaîne d'arêtes, les repères
+#: des flèches et la mesure ne font que lire la pièce affichée, dont le
+#: client donne les numéros, la flèche de profondeur la fonction rééditée.
 _RANK_VIEW_READS = frozenset({
     "rank_view", "rank_view_end", "get_tree", "tessellate",
     "tessellate_edges", "remove_bodies_info", "get_params", "progress",
     "document_status", "undo_history", "material_library", "list_variables",
-    "preview", "edge_chain", "feature_drag_info",
+    "preview", "edge_chain", "feature_drag_info", "face_drag_info",
+    "pattern_frame", "face_frame", "sketch_frame", "measure",
 })
 
 

@@ -534,7 +534,7 @@ class TreeMixin:
             self._apply_tips(tips)
             self._apply_rollback_flags(flags)
             self._set_bar_sketches()
-            self._recompute()
+            self._recompute(moving_bar=True)
             return self.get_tree()
         obj = self._require_doc().getObject(str(feature))
         if obj is None:
@@ -558,7 +558,7 @@ class TreeMixin:
         self._apply_tips(tips)
         self._apply_rollback_flags(flags)
         self._set_bar_sketches(obj.Name if absorbed else "")
-        self._recompute()
+        self._recompute(moving_bar=True)
         return self.get_tree()
 
     def rank_view(self, feature):
@@ -589,7 +589,7 @@ class TreeMixin:
             self._apply_tips(tips)
             self._apply_rollback_flags(flags)
             self._set_bar_sketches()
-            self._recompute()
+            self._recompute(moving_bar=True)
         except KernelError:
             self._end_rank_view()
             raise
@@ -1243,6 +1243,10 @@ class TreeMixin:
             obj = self._doc.getObject(item["name"])
             if obj.Name in index and obj.isDerivedFrom("PartDesign::Feature"):
                 item["rolled_back"] = index[obj.Name] > tip_at
+                if item["rolled_back"]:
+                    # Pas dans la pièce affichée : ce que la barre lui ôte
+                    # n'est pas une erreur, elle redescendra.
+                    item["error"] = False
 
     def get_tree(self):
         """Arbre de fonctions, vocabulaire du concepteur.
