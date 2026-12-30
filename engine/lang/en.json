@@ -297,6 +297,8 @@
  "rien à annuler": "nothing to undo",
  "rien sous la barre de retour": "nothing below the rollback bar",
  "rien à exporter — la pièce n'a pas de solide": "nothing to export — the part has no solid",
+ "rien à exporter — tous les corps sont masqués": "nothing to export — every body is hidden",
+ "{} : Rien à arrondir ici : les deux faces de cette arête se prolongent sans angle.": "{}: Nothing to round here: the two faces of this edge meet smoothly.",
  "rien à rétablir": "nothing to redo",
  "répertoire statique invalide « {} » — un nom simple, sans séparateur": "invalid static directory \"{}\" — a simple name, no separator",
  "répétition incomplète — le corps outil est absent": "incomplete pattern — the tool body is missing",

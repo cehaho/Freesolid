@@ -262,9 +262,9 @@ concentrique retournée dans un assemblage.
 | 79 | Les corps copiés portent le même nom coupé, « Déplacer/Copier des co… ». | **Corrigé** : « Déplacer/Copier1 », « Déplacer/Copier2 ». |
 | 80 | Pièce à plusieurs corps insérée dans un assemblage : seul le premier vient, même fondu dans un autre ; la pièce est incomplète. | **Corrigé** : le composant emporte tous les corps de la pièce, et les suit quand elle change (selftest p216, p240, p241). |
 | 81 | Verrouillage majuscule : Ctrl+Z et Ctrl+Y ne font rien. | **Corrigé**. |
-| 82 | L'export ne sort que le corps actif. | À discuter. |
-| 83 | Congé ouvert pendant qu'on glisse la barre : le panneau reste sur l'ancienne pièce. | À discuter. |
-| 84 | Déplacer réédité : la zone « Corps » montre le nom d'aujourd'hui, pas celui à ce rang. | À discuter. |
+| 82 | L'export ne sort que le corps actif. | **Corrigé** : tous les corps visibles partent ; un corps masqué reste de côté, et le message le dit (selftest p246). |
+| 83 | Congé ouvert pendant qu'on glisse la barre : le panneau reste sur l'ancienne pièce. | **Corrigé** : la barre attend que la commande soit validée ou annulée, et le dit ; la saisie reste. |
+| 84 | Déplacer réédité : la zone « Corps » montre le nom d'aujourd'hui, pas celui à ce rang. | **Corrigé** : le même nom que dans le dossier des corps, pour une répétition de corps aussi. |
 | 85 | Assemblage neuf enregistré dans un autre dossier que ses pièces : « Pièces introuvables » à la réouverture. | **Corrigé** : les liens partent du dossier de l'assemblage dès le premier enregistrement (selftest p239). |
 
 La courbe guide, la rotation de corps, la contrainte passée en distance,
@@ -294,5 +294,9 @@ relevés sont justes, les plans et l'arrêt suivent les cotes.
 | 90 | Répétition circulaire : « Angle total » à la création, « Angle » à la réédition. | **Corrigé**. |
 | 91 | Rotation autour d'une arête : seules celles du corps actif se cliquent, un clic sur un autre corps ne fait rien et ne le dit pas. | **Corrigé** : l'arête d'un autre corps se survole et se clique, sans changer de corps actif ; la zone la montre sous le nom de son corps, à la réédition aussi (selftest p241). |
 | 92 | Plan de référence posé sur une face : la liste « Plan » affiche toujours « Plan de dessus », qui ne sert plus. | **Corrigé** : tant qu'une face est choisie, la liste n'affiche aucun plan ; y choisir un plan vide la zone. |
+| 93 | Répéter un corps selon une arête : seules celles du corps actif se cliquent, et rééditée depuis un autre corps, la répétition montre l'arête de même numéro du mauvais corps. | **Corrigé** : l'arête d'un autre corps se prend, et garde son corps (selftest p247). |
+| 94 | Réseau circulaire de corps : le panneau propose une arête circulaire, le moteur la refuse. | **Corrigé** : son axe est pris (selftest p247). |
+| 95 | Congé sur le bord rond d'un lissage carré vers rond : deux des cinq arcs, choisis seuls, sont refusés. | **Corrigé** : quand un arc seul échoue, tout le cercle s'arrondit (selftest p245). Un chanfrein trop grand sur ce bord reste refusé par le modeleur. |
+| 96 | Congé sur une arête où deux faces se prolongent sans angle : message anglais du modeleur. | **Corrigé** : « rien à arrondir ici » (selftest p245). |
 
 Non essayé : Windows.
