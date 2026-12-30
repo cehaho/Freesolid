@@ -1801,5 +1801,12 @@
  "Cliquez un sommet ou un point de référence": "Click a vertex or a reference point",
  "Cliquez une face plane, ou un plan dans la vue ou l'arbre": "Click a planar face, or a plane in the view or the tree",
  "Cliquez une face cylindrique ou conique": "Click a cylindrical or conical face",
- "Cliquez une face": "Click a face"
+ "Cliquez une face": "Click a face",
+ "Suivre": "Follow",
+ "Cliquez un axe de référence": "Click a reference axis",
+ "Garder l'intérieur du profil": "Keep the inside of the profile",
+ "Direction : cliquez une arête droite ou un axe": "Direction: click a straight edge or an axis",
+ "Nouveau corps : suivez un axe, pas une arête de la pièce": "New body: follow an axis, not an edge of the part",
+ "Le long d'une arête : fusionnez avec le corps actif": "Along an edge: merge with the active body",
+ "Seul le corps actif est creusé, sauf « Corps choisis ».": "Only the active body is cut, unless “Selected bodies”."
 }
