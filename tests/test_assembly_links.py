@@ -4,6 +4,7 @@ import os
 import zipfile
 
 from engine.assembly import link_candidates, stored_links
+from engine.partbodies import count_bodies
 from engine.kernel import Kernel
 
 _XML = """<?xml version='1.0' encoding='utf-8'?>
@@ -50,6 +51,20 @@ def test_link_candidates_dossier_courant(tmp_path):
         os.path.join(base, "tmp", "pieces", "a.FCStd"),
         os.path.join(base, "pieces", "a.FCStd"),
         os.path.join(base, "asm", "a.FCStd")]
+
+
+def test_count_bodies(tmp_path):
+    path = tmp_path / "a.FCStd"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Document.xml", (
+            '<Document><Objects Count="3">'
+            '<Object type="PartDesign::Body" name="Body"/>'
+            '<Object type="PartDesign::BodyX" name="X"/>'
+            '<Object type="PartDesign::Body" name="Body001"/>'
+            "</Objects></Document>"))
+    assert count_bodies(str(path)) == 2
+    path.write_bytes(b"rien")
+    assert count_bodies(str(path)) == 0
 
 
 def test_link_candidates_antislash(tmp_path):

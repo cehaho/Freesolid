@@ -164,7 +164,15 @@ class FilesMixin:
                 self._doc, self._body = doc, None
                 self._assembly = True
                 relinked, missing = self._repair_links(doc, path)
+                if self._refresh_components(doc) or self._carriers(doc):
+                    doc.recompute()
+                    try:
+                        self._solve_assembly()
+                        doc.recompute()
+                    except KernelError:
+                        pass  # les positions enregistrées restent
                 tree = self.assembly_tree()
+                tree["broken"] = self._broken_joints(doc)
                 tree["relinked"] = relinked
                 tree["missing"] = missing
                 return tree

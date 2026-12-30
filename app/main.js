@@ -86,7 +86,7 @@ import { edgeSnapPoints } from "./pointsnap.js";
 import { installCurve3d } from "./curve3d.js";
 import { installSketch3d } from "./sketch3d.js";
 import { installBreadcrumbs } from "./breadcrumbs.js";
-import { discardQuestion, installOpenComponent } from "./opencomponent.js";
+import { discardQuestion, installOpenComponent, returnProblems } from "./opencomponent.js";
 import { installManagerTabs } from "./managertabs.js";
 import { installOrientCube } from "./orientcube.js";
 import { installTaskPane } from "./taskpane.js";
@@ -2598,7 +2598,9 @@ async function openDocument(path) {
         ? " " + t("{n} lien(s) réparé(s) : enregistrez l'assemblage pour les garder.",
           { n: tree.relinked })
         : "";
-      say(t("Assemblage ouvert.") + found + lost, Boolean(lost));
+      const broken = returnProblems({ broken: tree.broken });
+      say([t("Assemblage ouvert.") + found + lost, broken]
+        .filter(Boolean).join(" "), Boolean(lost || broken));
       rememberRecent(localStore, path);
       return;
     }

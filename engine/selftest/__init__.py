@@ -312,6 +312,8 @@ def _etapes():
         plans.p215_barre_entre_deux_corps,
         assemblage.p216_corps_insere,
         assemblage.p239_premier_enregistrement,
+        assemblage.p240_tous_les_corps,
+        assemblage.p241_corps_vise_fondu,
         document.p155_feuille_de_mise_en_plan,
         corps.p196_deplacer_un_corps,
         corps.p197_copier_des_corps,
