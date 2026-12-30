@@ -582,10 +582,18 @@ def p216_corps_insere(self, mark, report, etat):
     un = self.insert_component(fondus)
     lien = self._doc.getObject(un["components"][0]["name"])
     report["p216_corps_fondu"] = (
-        lien.LinkedObject.Name == garde and "left_out" not in un
+        lien.LinkedObject.Name == garde
         and abs(lien.LinkedObject.Shape.Volume - 1500) < 1e-6)
-    report["p216_corps_laisses_dits"] = (
-        self.insert_component(deux).get("left_out") == 1)
+    lot = self.insert_component(deux)["components"]
+    report["p216_deux_corps"] = (
+        [c["label"] for c in lot] == ["fondus", "deux"]
+        and _solides(self, lot[1]["name"]) == 2)
+
+
+def _solides(self, composant):
+    """Combien de solides montre un composant."""
+    import Part
+    return len(Part.getShape(self._doc.getObject(composant)).Solids)
 
 
 def p239_premier_enregistrement(self, mark, report, etat):
@@ -610,3 +618,190 @@ def p239_premier_enregistrement(self, mark, report, etat):
     # Et rien qu'un fichier : le vide qui tenait sa place est parti.
     report["p239_un_seul_fichier"] = (
         os.listdir(ensembles) == ["ensemble.FCStd"])
+
+
+def p240_tous_les_corps(self, mark, report, etat):
+    mark("p240: assemblage — un composant emporte tous ses corps")
+    import Part
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+
+    def bloc(x, haut=10, merge=True):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, x, 0, x + 10, 10)
+        self.sketch_finish(sketch)
+        self.add_pad(haut, sketch=sketch, merge=merge)
+        return self._require_body().Name
+
+    def forme(composant):
+        return Part.getShape(self._doc.getObject(composant))
+
+    def dessus(composant, z):
+        """La face horizontale tournée vers le haut, à la hauteur z."""
+        return next(
+            "Face{}".format(i + 1)
+            for i, face in enumerate(forme(composant).Faces)
+            if face.normalAt(0, 0).z > 0.9
+            and abs(face.CenterOfMass.z - z) < 1e-6)
+
+    def dessous(composant):
+        return next(
+            "Face{}".format(i + 1)
+            for i, face in enumerate(forme(composant).Faces)
+            if face.normalAt(0, 0).z < -0.9)
+
+    def altitude(composant):
+        return self._doc.getObject(composant).Placement.Base.z
+
+    def volume(composant):
+        return forme(composant).Volume
+
+    def porteurs():
+        return len([o for o in self._doc.Objects
+                    if o.TypeId == "Part::Compound"])
+
+    def near(value, wanted):
+        return abs(value - wanted) < 1e-3
+
+    piece = os.path.join(dossier, "piece.FCStd")
+    cale = os.path.join(dossier, "cale.FCStd")
+    chemin = os.path.join(dossier, "ensemble.FCStd")
+    self.new_part("Cale")
+    bloc(0)
+    self.save_part(cale)
+    self.new_part("Pièce")
+    premier = bloc(0)
+    self.save_part(piece)
+
+    # Assemblée quand elle n'avait qu'un corps : contrainte dessus.
+    self.new_assembly()
+    pose = dispatch(self, "insert_component", {"path": piece})["result"]
+    support = pose["components"][0]["name"]
+    pose = dispatch(self, "insert_component", {"path": cale})["result"]
+    libre = pose["components"][1]["name"]
+    dispatch(self, "add_joint", {
+        "component1": support, "component2": libre, "type": "coincidente",
+        "sub1": dessus(support, 10), "sub2": dessous(libre)})
+    dispatch(self, "save_part", {"path": chemin})
+    avant = altitude(libre)
+
+    # Un second corps, plus haut, ajouté dans le fichier : il vient à
+    # l'ouverture, et la contrainte tient toujours le premier.
+    self.open_part(piece)
+    second = bloc(30, haut=20, merge=False)
+    self.save_part(piece)
+    tree = self.open_part(chemin)
+    report["p240_corps_ajoute"] = (
+        len(tree["components"]) == 2 and not tree["broken"]
+        and _solides(self, support) == 2 and near(volume(support), 3000)
+        and near(altitude(libre), avant) and near(avant, 10))
+
+    # Une contrainte sur le second corps ; elle suit sa hauteur, changée
+    # par « Ouvrir la pièce ».
+    joint = tree["joints"][-1]["name"]
+    pose = dispatch(self, "edit_joint", {
+        "joint": joint, "component1": support, "component2": libre,
+        "type": "coincidente", "sub1": dessus(support, 20),
+        "sub2": dessous(libre)})
+    haut = pose["ok"] and near(altitude(libre), 20)
+    tree = dispatch(self, "open_component", {"component": support})["result"]
+    dispatch(self, "set_params", {
+        "feature": self._doc.getObject(second).Tip.Name,
+        "values": {"length": 25}})
+    dispatch(self, "save_part", {"path": piece})
+    tree = dispatch(self, "return_to_assembly", {})["result"]
+    report["p240_contrainte_second_corps"] = (
+        haut and near(altitude(libre), 25) and not tree["broken"]
+        and tree["problem"] is None)
+    maille = {c["name"]: c for c in
+              self.tessellate_assembly()["components"]}
+    report["p240_affiche_et_nomme"] = (
+        set(maille) == {support, libre}
+        and len(maille[support]["mesh"]["groups"]) == 12
+        and [c["name"] for c in tree["components"]] == [support, libre])
+
+    # Interférence avec le second corps ; copie et suppression.
+    copie = dispatch(self, "array_component", {
+        "component": support, "count": 2, "dx": 35})["result"]
+    double = copie["components"][-1]["name"]
+    pris = self.check_interference()["interferences"]
+    report["p240_interference"] = (
+        len(pris) == 1 and near(pris[0]["volume_mm3"], 500))
+    seul = porteurs() == 1
+    dispatch(self, "delete_feature", {"feature": double})
+    garde = porteurs() == 1 and _solides(self, support) == 2
+    dispatch(self, "delete_feature", {"feature": support})
+    vide = porteurs() == 0 and len(self.assembly_tree()["components"]) == 1
+    dispatch(self, "undo", {})
+    report["p240_copie_suppression"] = (
+        seul and garde and vide and porteurs() == 1
+        and _solides(self, support) == 2)
+
+    # Le premier corps fond dans un troisième qui le touche : l'assemblage
+    # suit, contrainte comprise.
+    dispatch(self, "save_part", {"path": chemin})
+    self.open_part(piece)
+    pont = bloc(9, merge=False)
+    self.set_active_body(pont)
+    self.add_boolean(premier, type="fuse")
+    self.save_part(piece)
+    tree = self.open_part(chemin)
+    report["p240_corps_fondu"] = (
+        not tree["broken"] and _solides(self, support) == 2
+        and near(volume(support), 1900 + 2500)
+        and near(altitude(libre), 25))
+    noms = [b.Name for b in self._component_sources(
+        self._doc.getObject(support))]
+    report["p240_corps_vises"] = noms == [second, pont]
+
+
+def p241_corps_vise_fondu(self, mark, report, etat):
+    mark("p241: assemblage — le seul corps visé fond dans un autre")
+    import Part
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    socle, plot, ensemble = (os.path.join(dossier, nom + ".FCStd")
+                             for nom in ("socle", "plot", "ensemble"))
+
+    def bloc(x1, x2, haut, merge=True):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, x1, 0, x2, 10)
+        self.sketch_finish(sketch)
+        self.add_pad(haut, sketch=sketch, merge=merge)
+        return self._require_body().Name
+
+    self.new_part("Plot")
+    bloc(0, 10, 10)
+    self.save_part(plot)
+    self.new_part("Socle")
+    vise = bloc(0, 20, 10)
+    self.save_part(socle)
+    self.new_assembly()
+    bas = self.insert_component(socle)["components"][0]["name"]
+    haut = self.insert_component(plot)["components"][1]["name"]
+
+    def face(composant, sens, z):
+        formes = Part.getShape(self._doc.getObject(composant)).Faces
+        return next("Face{}".format(i + 1) for i, f in enumerate(formes)
+                    if f.normalAt(0, 0).z * sens > 0.9
+                    and abs(f.CenterOfMass.z - z) < 1e-6)
+
+    self.add_joint(bas, haut, "coincidente", sub1=face(bas, 1, 10),
+                   sub2=face(haut, -1, 0 + self._doc.getObject(
+                       haut).Placement.Base.z))
+    self.save_part(ensemble)
+    self.open_part(socle)
+    garde = bloc(15, 40, 30, merge=False)
+    self.set_active_body(garde)
+    self.add_boolean(vise, type="fuse")
+    self.save_part(socle)
+    tree = self.open_part(ensemble)
+    lien = self._doc.getObject(bas)
+    joint = self._require_joint(tree["joints"][-1]["name"])
+    ends = dict((link.Name, sub)
+                for link, sub in self._read_joint_ends(joint))
+    report["p241_redirige"] = (
+        lien.LinkedObject.Name == garde and not tree["broken"]
+        and abs(Part.getShape(lien).Volume - 9000) < 1e-3)
+    report["p241_contrainte_retrouvee"] = (
+        ends.get(bas) == face(bas, 1, 10)
+        and abs(self._doc.getObject(haut).Placement.Base.z - 10) < 1e-6)

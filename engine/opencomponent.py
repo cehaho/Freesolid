@@ -65,6 +65,10 @@ class OpenComponentMixin:
                 else:
                     self._setup_doc(part)
             body = part.getObject(target) if part is not None else None
+            if body is None and part is not None:
+                # Corps supprimé de la pièce : ce qui en reste.
+                body = next((b for b in self._living_bodies(part)
+                             if b.Shape.Solids), None)
             if body is not None:
                 link.LinkedObject = body
             elif os.path.basename(path) not in missing:
@@ -95,7 +99,7 @@ class OpenComponentMixin:
         link = doc.getObject(str(component))
         if link is None or link.TypeId != "App::Link":
             raise KernelError("composant inconnu : {}".format(component))
-        target = link.LinkedObject
+        target = next(iter(self._component_sources(link)), None)
         if target is None or target.Document is doc:
             raise KernelError(
                 "la pièce de « {} » est introuvable".format(link.Label))
@@ -178,6 +182,7 @@ class OpenComponentMixin:
         if moved:
             self._relink(doc)
         before = self._assembly_state(doc)
+        followed = self._refresh_components(doc)
         problem = None
         for obj in doc.Objects:
             if obj.TypeId == "App::Link" or hasattr(obj, "JointType"):
@@ -188,13 +193,11 @@ class OpenComponentMixin:
         except KernelError as exc:
             problem = str(exc)
         doc.recompute()
-        self._modified = (parked.modified or moved
+        self._modified = (parked.modified or moved or followed
                           or before != self._assembly_state(doc))
         tree = self.assembly_tree()
         tree["component"] = parked.component
-        tree["broken"] = [o.Label for o in doc.Objects
-                          if hasattr(o, "JointType")
-                          and self._joint_lost(o)]
+        tree["broken"] = self._broken_joints(doc)
         tree["problem"] = problem
         tree["missing"] = [
             os.path.basename(file) for name, (file, _t) in links.items()
@@ -212,6 +215,11 @@ class OpenComponentMixin:
         """Les positions, arrondies : ce que le retour peut changer."""
         return [(o.Name, [round(v, 6) for v in o.Placement.toMatrix().A])
                 for o in doc.Objects if o.TypeId == "App::Link"]
+
+    def _broken_joints(self, doc):
+        """Les contraintes dont une face n'existe plus, par leur nom."""
+        return [o.Label for o in doc.Objects
+                if hasattr(o, "JointType") and self._joint_lost(o)]
 
     def _joint_lost(self, joint):
         """Vrai si une face que vise la contrainte n'existe plus."""

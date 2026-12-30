@@ -314,6 +314,8 @@ def _etapes():
         plans.p240_esquisse_sur_face_courbe,
         corps.p241_tourner_autour_d_un_autre_corps,
         assemblage.p239_premier_enregistrement,
+        assemblage.p240_tous_les_corps,
+        assemblage.p241_corps_vise_fondu,
         document.p155_feuille_de_mise_en_plan,
         corps.p196_deplacer_un_corps,
         corps.p197_copier_des_corps,

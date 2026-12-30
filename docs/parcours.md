@@ -260,9 +260,9 @@ concentrique retournée dans un assemblage.
 | 77 | Extrusion « jusqu'au corps » : environ 9 s sur une pièce à trous. | **Corrigé** : environ 2 s, les faces hors du trajet sont écartées d'abord. |
 | 78 | Barre de retour et réédition refusées (« Null shape ») quand une fonction plus bas dépend d'un autre corps. | **Corrigé** : ce qui attend sous la barre ne compte pas comme une erreur (selftest p215). |
 | 79 | Les corps copiés portent le même nom coupé, « Déplacer/Copier des co… ». | **Corrigé** : « Déplacer/Copier1 », « Déplacer/Copier2 ». |
-| 80 | Pièce à plusieurs corps insérée dans un assemblage : seul le premier vient, même fondu dans un autre ; la pièce est incomplète. | **Corrigé** : le corps qui reste est inséré ; s'il y en a d'autres, un message le dit (selftest p216). |
+| 80 | Pièce à plusieurs corps insérée dans un assemblage : seul le premier vient, même fondu dans un autre ; la pièce est incomplète. | **Corrigé** : le composant emporte tous les corps de la pièce, et les suit quand elle change (selftest p216, p240, p241). |
 | 81 | Verrouillage majuscule : Ctrl+Z et Ctrl+Y ne font rien. | **Corrigé**. |
-| 82 | Un composant n'emporte qu'un corps, l'export que le corps actif. | À discuter. |
+| 82 | L'export ne sort que le corps actif. | À discuter. |
 | 83 | Congé ouvert pendant qu'on glisse la barre : le panneau reste sur l'ancienne pièce. | À discuter. |
 | 84 | Déplacer réédité : la zone « Corps » montre le nom d'aujourd'hui, pas celui à ce rang. | À discuter. |
 | 85 | Assemblage neuf enregistré dans un autre dossier que ses pièces : « Pièces introuvables » à la réouverture. | **Corrigé** : les liens partent du dossier de l'assemblage dès le premier enregistrement (selftest p239). |

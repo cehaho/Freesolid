@@ -129,9 +129,9 @@ class AssemblyMixin:
                     _explain(exc)))
 
     def insert_component(self, path):
-        """Insérer une pièce : lien vers le premier corps de son fichier
-        qui existe encore — pas un corps fondu dans un autre ou supprimé.
-        ``left_out`` : combien d'autres corps restent hors du composant.
+        """Insérer une pièce : tous les corps de son fichier qui existent
+        encore — pas ceux fondus dans un autre ou supprimés — en un
+        composant (``engine.partbodies``).
 
         La pièce reste un fichier séparé — la modifier puis rouvrir
         l'assemblage met à jour toutes ses instances, comme dans
@@ -184,12 +184,11 @@ class AssemblyMixin:
             opened_here = True
             self._setup_doc(part_doc)
         bodies = self._living_bodies(part_doc)
-        left_out = max(0, len(bodies) - 1)
         if not bodies:
             # Une pièce de l'atelier Part : le lien vise sa forme finale.
             from engine.files import part_leaves
             bodies = [o for o in part_leaves(part_doc.Objects)
-                      if o.Shape.Solids]
+                      if o.Shape.Solids][:1]
         if not bodies:
             if opened_here:
                 try:
@@ -207,10 +206,9 @@ class AssemblyMixin:
             link = asm.newObject("App::Link", "Component")
         else:
             link = doc.addObject("App::Link", "Component")
-        link.LinkedObject = bodies[0]
+        link.LinkedObject = self._target_for(doc, bodies)
         link.Label = os.path.splitext(os.path.basename(path))[0]
-        existing = [o for o in doc.Objects
-                    if o.TypeId == "App::Link" and o is not link]
+        existing = [o for o in self._components(doc) if o is not link]
         if not existing:
             # Le premier composant est fixé, comme dans les modeleurs courants.
             try:
@@ -223,10 +221,7 @@ class AssemblyMixin:
             doc.recompute()
             self._place_beside(link, existing)
         doc.recompute()
-        tree = self.assembly_tree()
-        if left_out:
-            tree["left_out"] = left_out
-        return tree
+        return self.assembly_tree()
 
     def _living_bodies(self, source):
         """Corps de la pièce ``source`` tels que sa barre de retour les
@@ -363,6 +358,10 @@ class AssemblyMixin:
                     except Exception:  # noqa: BLE001 — illisible : la suivante
                         continue
                 target = part_doc.getObject(name)
+                if target is None:
+                    # Corps supprimé depuis : ce qui reste de la pièce.
+                    target = next((b for b in self._living_bodies(part_doc)
+                                   if b.Shape.Solids), None)
                 if target is not None:
                     if opened_here:
                         self._setup_doc(part_doc)
@@ -842,9 +841,7 @@ class AssemblyMixin:
                                "type": str(obj.JointType),
                                "mate": self._mate_of(obj)})
         components = []
-        for obj in doc.Objects:
-            if obj.TypeId != "App::Link":
-                continue
+        for obj in self._components(doc):
             placement = obj.Placement
             components.append({
                 "name": obj.Name,
@@ -870,9 +867,7 @@ class AssemblyMixin:
         if deviation is None:
             deviation, angle, _edges = self._display_mesh()
         components = []
-        for obj in doc.Objects:
-            if obj.TypeId != "App::Link":
-                continue
+        for obj in self._components(doc):
             linked = getattr(obj, "LinkedObject", None)
             shape = getattr(linked, "Shape", None)
             if shape is None or not shape.Faces:
@@ -888,7 +883,8 @@ class AssemblyMixin:
                          "mesh": protocol.pack_mesh(faces)}
             threads = protocol.pack_edges(
                 (i, [obj.Placement.multVec(App.Vector(*p)) for p in points])
-                for i, points in self._thread_lines(linked))
+                for source in self._component_sources(obj)
+                for i, points in self._thread_lines(source))
             if threads["indices"]:
                 component["threads"] = {"positions": threads["positions"],
                                         "indices": threads["indices"]}
@@ -900,9 +896,7 @@ class AssemblyMixin:
         composants — le contrôle avant impression d'un assemblage."""
         doc = self._require_assembly()
         shapes = []
-        for obj in doc.Objects:
-            if obj.TypeId != "App::Link":
-                continue
+        for obj in self._components(doc):
             linked = getattr(obj, "LinkedObject", None)
             shape = getattr(linked, "Shape", None)
             if shape is None or not shape.Solids:
@@ -914,8 +908,11 @@ class AssemblyMixin:
         for i in range(len(shapes)):
             for j in range(i + 1, len(shapes)):
                 try:
-                    volume = float(
-                        shapes[i][1].common(shapes[j][1]).Volume)
+                    # Solide par solide : le commun de deux composés
+                    # n'est pas sûr si leurs corps se touchent.
+                    volume = sum(float(a.common(b).Volume)
+                                 for a in shapes[i][1].Solids
+                                 for b in shapes[j][1].Solids)
                 except Exception:
                     continue
                 if volume > 1e-6:

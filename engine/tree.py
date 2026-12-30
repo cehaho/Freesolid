@@ -917,6 +917,7 @@ class TreeMixin:
         self._drop_emptied_body(parent_body)
         try:
             if self._assembly:
+                self._drop_unused_carriers(doc)
                 doc.recompute()
             else:
                 self._recompute()

@@ -318,23 +318,17 @@ export function installAssembly(ctx) {
   // Le dialogue de fichiers, comme pour ouvrir : une pièce après l'autre,
   // Annuler termine. La suivante arrive à côté des autres (moteur).
   async function insertComponents() {
-    let left = 0; // corps restés hors de l'assemblage : dit sous le dialogue
-    const leftOut = () => t("Un seul corps inséré : {k} autre(s) corps de "
-      + "cette pièce restent hors de l'assemblage.", { k: left });
     for (;;) {
       const first = !ctx.assemblyState?.components.length;
-      if (left) say(leftOut(), true);
-      else say(first
+      say(first
         ? "Premier composant : il sera fixé à l'origine"
         : "Composant suivant — Annuler pour terminer");
       const path = await ctx.pickFile?.("component");
       if (!path) {
-        if (!left) say("À jour.");
+        say("À jour.");
         return;
       }
-      const inserted = call("insert_component", { path });
-      await refreshAssembly(inserted);
-      left = (await inserted.catch(() => null))?.left_out ?? 0;
+      await refreshAssembly(call("insert_component", { path }));
     }
   }
 

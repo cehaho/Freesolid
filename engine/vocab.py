@@ -181,6 +181,8 @@ TYPE_KEYS: dict[str, str] = {
     "Part::Mirroring": "mirroring",
     # Document.
     "App::Link": "component",
+    # Réunit les corps d'une pièce pour son composant (hors de l'arbre).
+    "Part::Compound": "part_bodies",
     # Hôte d'un réseau de corps : ses cotes, ses lieurs (hors de l'arbre).
     "App::DocumentObjectGroup": "body_pattern",
     # Suppression de corps : la ligne de l'arbre, ses corps en JSON.
