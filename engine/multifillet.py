@@ -11,12 +11,25 @@ intersection quand il retire de la matière, un ajout quand il en apporte
 
 Tout est natif et lié : FreeCAD seul recalcule la pièce. L'arbre ne montre
 qu'une ligne, le dernier booléen (``FreeSolidMultifillet`` : le rayon des
-arêtes qui n'ont pas le leur). Les imports FreeCAD restent dans les
-méthodes ; ``radii_by_pick`` et ``common_radius`` sont testées en CI.
+arêtes qui n'ont pas le leur).
+
+Une arête qui disparaît ne bloque pas l'opération, comme pour un congé
+ordinaire (pickrepair.py) : les autres restent, avec un avertissement ; s'il
+n'en reste aucune, la ligne passe en erreur et la pièce se calcule sans
+elle. L'arrondi s'appuie alors sur une cale (un petit bloc interne) : en
+échec, il empêcherait FreeCAD de recalculer la suite.
+
+Les imports FreeCAD restent dans les méthodes ; ``radii_by_pick`` et
+``common_radius`` sont testées en CI.
 """
 
 #: Écart d'angle (cosinus) en dessous duquel deux directions se confondent.
 _ALIGNED = 1 - 1e-6
+
+#: Le rayon de chaque arête perdue (``LOST_PROP`` de pickrepair.py).
+_LOST_RADII = "FreeSolidLostRadii"
+#: Sur la cale d'un arrondi qui n'a plus d'arête.
+_SEAT = "FreeSolidFilletSeat"
 
 
 def radii_by_pick(radii):
@@ -91,7 +104,8 @@ class MultiFilletMixin:
         if fillet is None:
             return None
         radius = float(owner.FreeSolidMultifillet)
-        picked = [(int(e[0]) - 1, float(e[1])) for e in fillet.Edges]
+        picked = ([] if self._is_seated(fillet) else
+                  [(int(e[0]) - 1, float(e[1])) for e in fillet.Edges])
         return {"radius": radius, "edges": [e for e, _ in picked],
                 "radii": [{"edge": e, "radius": r} for e, r in picked
                           if abs(r - radius) > 1e-9]}
@@ -251,11 +265,14 @@ class MultiFilletMixin:
     def _fit_fillet_steps(self, owner, fillet):
         """Accorde les booléens à ce que l'arrondi ajoute et retire. Vrai
         si l'un d'eux a changé."""
+        base = self._frozen_steps(owner)[0][0].BaseFeature
+        return self._set_fillet_types(owner, fillet, self._fillet_types(
+            base.Shape, fillet.Shape))
+
+    def _set_fillet_types(self, owner, fillet, types):
         doc = self._require_doc()
         body = owner.getParentGeoFeatureGroup()
         steps = self._frozen_steps(owner)
-        types = self._fillet_types(steps[0][0].BaseFeature.Shape,
-                                   fillet.Shape)
         if [str(step.Type) for step, _ in steps] == types:
             return False
         tip = body.Tip
@@ -367,28 +384,58 @@ class MultiFilletMixin:
         fillet = self._fillet_source(owner)
         state = self._multi_fillet_state(owner)
         radius = values.get("radius", state["radius"])
+        seated = self._is_seated(fillet)
+        chosen = bool(set(values) & {"edges", "face", "faces"})
+        # Re-choisies, les arêtes perdues sont oubliées ; sinon celles qui
+        # avaient le rayon commun prennent le nouveau.
+        missing = self._missing_edges(owner)
+        still = [] if chosen else [
+            (edge, self._checked_radius(radius)
+             if abs(own - state["radius"]) < 1e-9 else own)
+            for edge, own in missing]
+        if seated and not chosen and not values.get("radii"):
+            owner.FreeSolidMultifillet = self._checked_radius(radius)
+            self._set_missing(owner, still, self._lost_all(owner))
+            self._recompute()
+            return self.get_tree()
         edges, faces, radii = self._edited_picks(values, state["edges"], [],
                                                  state["radii"])
         saved = (list(fillet.Edges), owner.FreeSolidMultifillet)
-        plan = self._fillet_plan(fillet.Base.Shape, radius,
-                                 edges, faces, radii)
+        base = (self._frozen_steps(owner)[0][0].BaseFeature if seated
+                else fillet.Base)
+        plan = self._fillet_plan(base.Shape, radius, edges, faces, radii)
+        everything = self._lost_all(owner)
         try:
+            self._seat_on(fillet, base)
             self._round_edges(fillet, plan, owner.Label)
             owner.FreeSolidMultifillet = self._number_or(radius)
+            self._set_missing(owner, still)
             self._fit_fillet_steps(owner, fillet)
             self._recompute()
             self._check_multi_fillet(owner, fillet)
         except KernelError as exc:
             fillet.Edges, owner.FreeSolidMultifillet = saved
             try:
-                fillet.recompute()
-                self._fit_fillet_steps(owner, fillet)
+                self._set_missing(owner, missing, everything)
+                if seated:
+                    self._unseat(owner, fillet)
+                else:
+                    fillet.recompute()
+                    self._fit_fillet_steps(owner, fillet)
                 self._recompute()
             except KernelError:
                 pass  # l'état d'avant était sain : ne pas masquer exc
             raise KernelError(
                 "{} — la pièce n'a pas été modifiée".format(exc))
         return self.get_tree()
+
+    @staticmethod
+    def _checked_radius(value):
+        from engine.kernel import KernelError, parse_user_number
+        try:
+            return radius_number(value, parse_user_number)
+        except ValueError as exc:
+            raise KernelError(str(exc))
 
     @staticmethod
     def _edited_picks(values, edges, faces, radii):
@@ -475,8 +522,8 @@ class MultiFilletMixin:
         for owner in self._multi_fillets():
             fillet = self._frozen_steps(owner)[-1][1]
             base = getattr(fillet, "Base", None)
-            if (base is None or self._fillet_lost(fillet)
-                    or self._is_disabled(owner) or base.Shape.isNull()):
+            if (base is None or self._is_seated(fillet)
+                    or self._fillet_lost(fillet) or base.Shape.isNull()):
                 continue
             edges = [tuple(e) for e in fillet.Edges]
             key = (base.Shape.hashCode(), edges)
@@ -496,26 +543,80 @@ class MultiFilletMixin:
         return "Invalid" in (fillet.State or ()) or bool(links) and any(
             str(sub).startswith("?") for sub in links[1])
 
-    def _found_edges(self, owner, shape):
-        """``{arête: rayon}`` sur ``shape`` : les arêtes retenues, retrouvées
-        par leur position ; sinon par leur numéro, quand seules les cotes de
-        la pièce ont changé. None si l'une d'elles n'y est plus."""
-        from engine.pickrepair import match_picks
+    # ---------- arêtes disparues ----------
+
+    def _missing_edges(self, owner):
+        """Les arêtes que le congé a perdues : ``[(arête, rayon)]``."""
+        edges = [shape for _, shape in self._lost_elements(owner)]
+        return list(zip(edges, getattr(owner, _LOST_RADII, ())))
+
+    def _set_missing(self, owner, missing, everything=False):
+        """Retient les arêtes perdues, avec leur rayon ; ``everything`` : il
+        n'en reste pas d'autre, la pièce se passe du congé."""
+        self._set_lost(owner, [("Edge", edge) for edge, _ in missing],
+                       everything)
+        if _LOST_RADII not in owner.PropertiesList:
+            if not missing:
+                return
+            owner.addProperty("App::PropertyFloatList", _LOST_RADII,
+                              "FreeSolid", "Rayons des arêtes disparues")
+            owner.setEditorMode(_LOST_RADII, 2)
+        setattr(owner, _LOST_RADII, [radius for _, radius in missing])
+
+    @staticmethod
+    def _is_seated(fillet):
+        """L'arrondi est-il sur sa cale, faute d'arête ?"""
+        return _SEAT in getattr(getattr(fillet, "Base", None),
+                                "PropertiesList", ())
+
+    def _unseat(self, owner, fillet):
+        """Ôte l'arrondi de la pièce : il attend, sain, sur une cale."""
+        import Part
+        if not self._is_seated(fillet):
+            seat = self._require_doc().addObject("Part::Feature",
+                                                 "MultiFilletSeat")
+            self._mark_internal(seat)
+            seat.addProperty("App::PropertyBool", _SEAT, "FreeSolid",
+                             "Cale d'un congé sans arête")
+            seat.Shape = Part.makeBox(1, 1, 1)
+            seat.Visibility = False
+            fillet.Base = seat
+        fillet.Edges = [(1, 0.1, 0.1)]
+        fillet.recompute()
+        self._set_fillet_types(owner, fillet, ["Common"])
+
+    def _seat_on(self, fillet, base):
+        """Pose l'arrondi sur ``base`` ; sa cale, s'il en avait une, part."""
+        seat = fillet.Base if self._is_seated(fillet) else None
+        if fillet.Base is not base:
+            fillet.Base = base
+        if seat is not None:
+            self._require_doc().removeObject(seat.Name)
+
+    def _sort_edges(self, picks, shape):
+        """``({arête: rayon} sur shape, retrouvées, perdues)``."""
+        from engine.pickrepair import match_pick
+        plan, kept, lost = {}, [], []
+        for edge, radius in picks:
+            names = match_pick(("Edge", edge), shape, self._picks_exact)
+            (kept if names else lost).append((edge, radius))
+            for name in names:
+                plan.setdefault(int(name[4:]) - 1, radius)
+        return plan, kept, lost
+
+    def _found_edges(self, owner, shape, same_base):
+        """``_sort_edges`` des arêtes retenues ; par leur numéro quand
+        seules les cotes de la pièce ont changé (``same_base`` : l'arrondi
+        part toujours de la même fonction)."""
         noted = (self._fillet_picks or {}).get(owner.Name)
         if noted is None or self._fillet_doc != self._doc_key():
             return None
         _key, count, picks, numbers = noted
-        plan = {}
-        for old, radius in picks:
-            names = match_picks([("Edge", old)], shape, self._picks_exact)
-            if names is None:
-                break
-            plan.update({int(name[4:]) - 1: radius for name in names})
-        else:
-            return plan
-        if len(shape.Edges) != count or self._picks_exact:
-            return None
-        return {n - 1: r for n, r in numbers}
+        plan, kept, lost = self._sort_edges(picks, shape)
+        if (lost and same_base and len(shape.Edges) == count
+                and not self._picks_exact):
+            return {n - 1: r for n, r in numbers}, picks, []
+        return plan, kept, lost
 
     def _carry_fillet_edges(self, part, old, new):
         """Un travail sur le corps (déplacer, échelle) mène la pièce de
@@ -565,8 +666,6 @@ class MultiFilletMixin:
         changé (à recalculer)."""
         changed = False
         for owner in self._multi_fillets():
-            if self._is_disabled(owner):
-                continue
             steps = self._frozen_steps(owner)
             fillet = steps[-1][1]
             base = getattr(steps[0][0], "BaseFeature", None)
@@ -575,10 +674,11 @@ class MultiFilletMixin:
                     or "Invalid" in (base.State or ())):
                 continue
             try:
-                if fillet.Base is not base or self._fillet_lost(fillet):
-                    changed = self._reseat_fillet(
-                        owner, fillet, base) or changed
-                elif "Invalid" not in (owner.State or ()):
+                if self._reseat_fillet(owner, fillet, base):
+                    changed = True
+                elif (not self._is_seated(fillet)
+                      and not self._is_disabled(owner)
+                      and "Invalid" not in (owner.State or ())):
                     try:
                         self._check_multi_fillet(owner, fillet)
                     except Exception:  # noqa: BLE001
@@ -590,16 +690,52 @@ class MultiFilletMixin:
         return changed
 
     def _reseat_fillet(self, owner, fillet, base):
-        """Rend ses arêtes à un arrondi dont la base a changé."""
+        """Rend ses arêtes à un arrondi dont la base a changé, et celles
+        qu'il avait perdues si elles reviennent. Vrai s'il a changé."""
         from engine.kernel import KernelError
-        plan = self._found_edges(owner, base.Shape)
-        if plan is None:
-            raise KernelError(
-                "Une arête qu'elle utilisait a disparu. Rééditez la fonction "
-                "pour choisir de nouveau ses arêtes.")
-        fillet.Base = base
-        self._round_edges(fillet, plan, owner.Label)
-        self._fit_fillet_steps(owner, fillet)
+        disabled = self._is_disabled(owner)
+        seated = self._is_seated(fillet)
+        missing = self._missing_edges(owner)
+        moved = not seated and (fillet.Base is not base
+                                or self._fillet_lost(fillet))
+        if not (moved or missing):
+            return False
+        back, found, still = self._sort_edges(missing, base.Shape)
+        plan, kept, lost = {}, [], []
+        if moved:
+            sorted_edges = self._found_edges(owner, base.Shape,
+                                             fillet.Base is base)
+            if sorted_edges is None or (
+                    sorted_edges[2] and self._picks_strict and not disabled):
+                raise KernelError(
+                    "Une arête qu'elle utilisait a disparu. Rééditez la "
+                    "fonction pour choisir de nouveau ses arêtes.")
+            plan, kept, lost = sorted_edges
+        elif not found and (not seated or self._lost_all(owner)):
+            return False
+        elif not seated:
+            plan = {int(n) - 1: r for n, r, _ in fillet.Edges}
+            kept = [(base.Shape.Edges[e], r) for e, r in plan.items()]
+        for edge, radius in back.items():
+            plan.setdefault(edge, radius)
+        try:
+            if plan:
+                self._seat_on(fillet, base)
+                self._round_edges(fillet, plan, owner.Label)
+                self._fit_fillet_steps(owner, fillet)
+        except KernelError:
+            if not disabled:
+                raise
+            # Désactivé, il attend sur sa cale qu'on le rende.
+            plan, lost = {}, kept + found + lost
+            kept, found = [], []
+        if not plan:
+            self._unseat(owner, fillet)
+        # Désactivé, il le reste : il dira ce qu'il a perdu une fois rendu.
+        self._set_missing(owner, lost + still, not plan and not disabled)
+        self._fillet_picks[owner.Name] = (
+            None, len(base.Shape.Edges), kept + found,
+            [(e + 1, r) for e, r in plan.items()])
         owner.touch()
         return True
 
@@ -627,5 +763,8 @@ class MultiFilletMixin:
             parts += [tool.Name for step, _ in steps
                       for tool in self._boolean_tools(step)]
             if steps[-1][1] is not None:
-                parts.append(steps[-1][1].Name)
+                fillet = steps[-1][1]
+                parts.append(fillet.Name)
+                if self._is_seated(fillet):
+                    parts.append(fillet.Base.Name)
         return super()._scope_before_delete(obj) + parts

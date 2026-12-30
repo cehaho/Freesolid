@@ -321,6 +321,7 @@ def _etapes():
         corps.p198_piece_inseree_suit_son_fichier,
         corps.p199_corps_du_fichier_insere,
         conges.p205_conge_plusieurs_rayons,
+        conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

@@ -403,13 +403,15 @@ class DocPropsMixin:
         if not targets:
             raise KernelError("choisissez une fonction")
         self._picks_exact = True
+        # Désactiver emporte ce qui perd ses arêtes : il ne les oublie pas.
+        self._picks_strict = bool(suppressed)
         try:
             if suppressed:
                 self._disable(doc, targets)
             else:
                 self._enable(doc, targets)
         finally:
-            self._picks_exact = False
+            self._picks_exact = self._picks_strict = False
         return self._current_tree()
 
     def _broken_names(self, doc):
@@ -564,7 +566,8 @@ class DocPropsMixin:
 
     def _t_kind(self, obj):
         from engine.vocab import label_for_type
-        return label_for_type(obj.TypeId, self.lang)
+        return label_for_type("PartDesign::Fillet" if self._is_multi_fillet(
+            obj) else obj.TypeId, self.lang)
 
     def undo_history(self, sketch=None):
         """Ce que Ctrl+Z et Ctrl+Y défont, du plus proche au plus loin ;
