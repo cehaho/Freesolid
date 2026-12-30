@@ -257,6 +257,11 @@ class SurfaceSolidMixin:
             helper.addProperty("App::PropertyString", "FreeSolidThinOwner",
                                "FreeSolid", "Fonction propriétaire")
             helper.FreeSolidThinOwner = owner.Name
+        if features[:-1]:
+            # Avant ce rattachement, la deuxième forme prenait l'ajout pour
+            # sa base (``_rebase_frozen``) : les deux partent de ``tip``.
+            for frozen in created[::2]:
+                self._stamp(frozen, **stamps)
         return self.get_tree()
 
     def _frozen_steps(self, owner):
@@ -310,7 +315,8 @@ class SurfaceSolidMixin:
         if getattr(frozen, "FreeSolidSpatbase", ""):
             # Une répétition pilotée par esquisse ne numérote rien sur la
             # pièce : elle part seulement de la nouvelle fonction d'avant.
-            spec = frozen.FreeSolidSpat
+            # Le long d'arêtes, elle les retrouve.
+            spec = self._curve_pattern_rebased(frozen, before, new)
             stamps = {"spatbase": new.Name, "spat": spec}
             owned = {"spatspec": spec}
             result = {"spat": spec}
@@ -363,7 +369,7 @@ class SurfaceSolidMixin:
         sur la pièce à son rang. La forme se recalcule sur la fonction
         d'avant ; le booléen suit : un ajout, une intersection, ou les deux
         à la suite quand elle fait les deux. Tout ou rien."""
-        from engine.kernel import KernelError, _explain
+        from engine.kernel import KernelError
         deleting = bool(getattr(owner, "FreeSolidDeletefaces", ""))
         allowed = ("faces",) if deleting else ("face", "surface")
         for key in values:
@@ -391,8 +397,18 @@ class SurfaceSolidMixin:
             stamps = {"replacebase": base.Name, "replaceface": face,
                       "replacesurface": surface}
             owned = {"replacedface": face + 1, "replacedby": surface}
-        result = self._frozen_result(stamps, base.Shape)
-        before = base.Shape
+        return self._restamp_frozen(
+            owner, base.Shape, stamps, owned,
+            "Supprimer la face" if deleting else "Remplacer la face")
+
+    def _restamp_frozen(self, owner, before, stamps, owned, label):
+        """La forme figée d'``owner`` recalculée sur ``before`` avec de
+        nouveaux tampons ; ceux de la fonction (``owned``) suivent. Tout ou
+        rien."""
+        from engine.kernel import KernelError, _explain
+        doc = self._require_doc()
+        steps = self._frozen_steps(owner)
+        result = self._frozen_result(stamps, before)
         tolerance = 1e-6 * max(before.Volume, 1.0)
         mixed = (before.cut(result).Volume >= tolerance
                  and result.cut(before).Volume >= tolerance)
@@ -412,9 +428,8 @@ class SurfaceSolidMixin:
             if len(steps) == 1 and mixed:
                 # Elle ajoute et retire de la matière : un ajout auxiliaire
                 # se pose avant elle, qui devient l'intersection.
-                made = self._insert_frozen_fuse(
-                    owner, result, stamps,
-                    "Supprimer la face" if deleting else "Remplacer la face")
+                made = self._insert_frozen_fuse(owner, result, stamps,
+                                                label)
                 steps.insert(0, (made[0], made[2]))
                 owner.Type = "Common"
             elif len(steps) == 1:

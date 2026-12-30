@@ -324,7 +324,7 @@ class SolidsMixin:
                 or any(getattr(obj, prop, "") for prop in (
                     "FreeSolidCutsurface", "FreeSolidVchamferspec",
                     "FreeSolidRibspec", "FreeSolidSpatspec", "FreeSolidMirspec",
-                    "FreeSolidMultifillet",
+                    "FreeSolidMultifillet", "FreeSolidMultishell",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",
                     "FreeSolidRepeatJson", self._THIN_HELPER))):
@@ -2624,7 +2624,8 @@ class SolidsMixin:
         from engine.kernel import KernelError
         body = self._require_body()
         features = [o for o in body.Group
-                    if o.isDerivedFrom("PartDesign::FeatureAddSub")]
+                    if o.isDerivedFrom("PartDesign::FeatureAddSub")
+                    and not self._is_repeat_tool(o)]
         if not features:
             raise KernelError("aucune fonction à répéter — créez d'abord "
                               "un bossage ou un enlèvement de matière")
@@ -2632,7 +2633,8 @@ class SolidsMixin:
 
     def _pattern_catalog(self, body=None):
         """Catalogue {nom: {in_body, is_addsub, label}} du document ;
-        ``in_body`` : dans ``body`` (le corps actif par défaut)."""
+        ``in_body`` : dans ``body`` (le corps actif par défaut) ;
+        ``is_addsub`` : ce qui se répète, une autre répétition comprise."""
         body = body or self._require_body()
         doc = self._require_doc()
         in_body = {o.Name for o in body.Group}
@@ -2640,8 +2642,9 @@ class SolidsMixin:
         for obj in doc.Objects:
             is_addsub = False
             try:
-                is_addsub = bool(
-                    obj.isDerivedFrom("PartDesign::FeatureAddSub"))
+                is_addsub = (self._repeats_features(obj)
+                             or obj.isDerivedFrom("PartDesign::FeatureAddSub")
+                             and not self._is_repeat_tool(obj))
             except Exception:
                 is_addsub = False
             catalog[obj.Name] = {
@@ -2673,19 +2676,26 @@ class SolidsMixin:
         doc = self._require_doc()
         originals = self._pattern_originals(features)
         before = body.Tip
+        # Une répétition répétée passe par des étapes cachées
+        # (engine/repeatpattern.py).
+        originals, tools = self._new_repeat_tools(body, originals, before)
         feature = body.newObject(type_id, type_id.split("::")[-1])
+        if tools:
+            feature.BaseFeature = tools[-1]
+            self._own_thin_helpers(feature, tools)
         feature.Originals = originals
         try:
             configure(feature)
         except KernelError:
             self._drop_failed_feature(body, doc, feature, before)
+            self._remove_all(tools)
             raise
         feature.Label = label_for_type(type_id, self.lang)
         # FreeCAD 1.0 laisse le Tip sur l'original après newObject d'un
         # Transformed : la répétition existe alors sans devenir le solide
         # du corps (volume inchangé). Un Body n'a qu'un solide — les copies
         # disjointes sont jetées ; on pose le Tip pour que la fusion compte.
-        previous = body.Tip
+        previous = before if tools else body.Tip
         body.Tip = feature
         try:
             self._recompute()
@@ -2697,6 +2707,7 @@ class SolidsMixin:
             self._drop_scope(feature)
             body.Tip = previous
             doc.removeObject(feature.Name)
+            self._remove_all(tools)
             raise
         return self.get_tree()
 
@@ -2933,8 +2944,8 @@ class SolidsMixin:
         deuxième direction d'un réseau linéaire."""
         if not self._is_feature_pattern(obj):
             return None
-        base = getattr(obj, "BaseFeature", None)
-        state = {"features": [o.Name for o in obj.Originals or ()]}
+        base = self._pattern_base(obj)
+        state = {"features": [o.Name for o in self._repeat_sources(obj)]}
         if obj.TypeId == "PartDesign::Mirrored":
             planes = {role: plane for plane, role in self._PLANE_ROLES.items()}
             link = obj.MirrorPlane or (None, [])
@@ -2974,7 +2985,7 @@ class SolidsMixin:
         son rang (sa base), sinon un axe d'origine."""
         from engine.kernel import KernelError
         if edge is not None:
-            base = getattr(obj, "BaseFeature", None)
+            base = self._pattern_base(obj)
             edges = base.Shape.Edges if base is not None else []
             if type(edge) is not int or not 0 <= edge < len(edges):
                 raise KernelError("arête inconnue : {}".format(edge))
@@ -3005,10 +3016,11 @@ class SolidsMixin:
             group = list(body.Group)
             for name in names:
                 original = doc.getObject(name)
-                if group.index(original) > group.index(obj):
+                if group.index(original) >= group.index(obj):
                     raise KernelError(
                         "{} vient après la répétition".format(original.Label))
-            put("Originals", [doc.getObject(name) for name in names])
+            put("Originals", self._relay_originals(
+                obj, [doc.getObject(name) for name in names]))
         mirror = obj.TypeId == "PartDesign::Mirrored"
         if "plane" in picks:
             if not mirror:
@@ -3025,7 +3037,7 @@ class SolidsMixin:
                 raise KernelError(
                     "propriété non éditable : {}".format("mirror_face"))
             put("MirrorPlane", self._mirror_face_link(
-                getattr(obj, "BaseFeature", None), picks["mirror_face"]))
+                self._pattern_base(obj), picks["mirror_face"]))
         if "mirror_datum" in picks:
             if not mirror:
                 raise KernelError(
@@ -3119,10 +3131,12 @@ class SolidsMixin:
             raise KernelError("indiquez la distance de la direction 2")
 
     def add_thickness(self, face=None, thickness=None, faces=None,
-                      outward=False):
+                      outward=False, thicknesses=None):
         """Coque : évide la pièce, les faces choisies deviennent des
         ouvertures. Vers l'intérieur par défaut ; ``outward`` ajoute
-        l'épaisseur à l'extérieur (la pièce d'origine devient le vide)."""
+        l'épaisseur à l'extérieur (la pièce d'origine devient le vide).
+        ``thicknesses`` : l'épaisseur propre de certaines faces,
+        ``[{"face": id, "thickness": e}]`` (multishell.py)."""
         from engine.kernel import (
             KernelError,
             label_for_type,
@@ -3136,6 +3150,11 @@ class SolidsMixin:
                 "coque : cliquez au moins une face à ouvrir")
         if thickness is None or float(thickness) <= 0:
             raise KernelError("coque : épaisseur invalide")
+        if thicknesses:
+            tree = self._add_multi_shell(picked, thickness, thicknesses,
+                                         outward)
+            if tree is not None:
+                return tree
         body = self._require_body()
         doc = self._require_doc()
         tip = getattr(body, "Tip", None)

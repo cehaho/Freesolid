@@ -21,10 +21,11 @@ TYPEKEYS_JS = ROOT / "app" / "typekeys.js"
 
 # Créés par le moteur mais jamais listés pour l'interface : la mise en plan
 # (TechDraw), la mécanique interne de l'assemblage (objet, groupe et
-# liaisons, des App::FeaturePython).
+# liaisons, des App::FeaturePython), la racine interne d'une coque à
+# plusieurs épaisseurs.
 NOT_LISTED = re.compile(
     r"^(TechDraw::|Assembly::AssemblyObject$|Assembly::JointGroup$"
-    r"|App::FeaturePython$)")
+    r"|App::FeaturePython$|Part::Refine$)")
 
 
 def _created_type_ids():
