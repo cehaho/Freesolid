@@ -131,6 +131,9 @@ class ClipboardMixin:
             followers.append(("Sections", obj, subs))
         if source.TypeId in ("PartDesign::AdditivePipe",
                              "PartDesign::SubtractivePipe"):
+            if self._sweep_round(source) or self._sweep_twist(source):
+                raise KernelError("un balayage à profil rond sans esquisse, "
+                                  "ou avec torsion, ne se colle pas encore")
             if str(getattr(source, "Mode", "")) == "Auxiliary":
                 raise KernelError("un balayage guidé par une seconde "
                                   "trajectoire ne se colle pas encore")

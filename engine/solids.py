@@ -1408,6 +1408,10 @@ class SolidsMixin:
         if (pipe is None or str(getattr(pipe, "Mode", "")) != "Auxiliary"
                 or "Invalid" not in (pipe.State or ())):
             return exc
+        if self._sweep_twist(pipe) is not None:
+            return KernelError(
+                "balayage : le modeleur rate cette torsion — réduisez "
+                "l'angle ou adoucissez la trajectoire")
         return KernelError(
             "balayage : la courbe guide ne couvre pas toute la trajectoire "
             "— prolongez-la un peu au-delà des deux bouts")
@@ -1418,14 +1422,17 @@ class SolidsMixin:
         self._set_link(pipe, "AuxiliarySpine", guide)
         pipe.AuxiliaryCurvilinear = False
 
-    def add_sweep(self, profile, spine, subtractive=False, merge=True,
-                  body=None, bodies=None, orientation="follow", guide=None,
-                  corner="miter"):
+    def add_sweep(self, profile=None, spine=None, subtractive=False,
+                  merge=True, body=None, bodies=None, orientation="follow",
+                  guide=None, corner="miter", diameter=None, twist=None):
         """Balayage (ou enlèvement) : un profil suit une
         trajectoire — deux esquisses, souvent sur des plans différents.
         ``orientation`` : ``_SWEEP_ORIENTATIONS`` ; ``guide`` : l'esquisse
         ou la courbe 3D qui oriente le profil (elle ne change pas sa
         taille) ; ``corner`` : ``_SWEEP_CORNERS``.
+        ``diameter``, sans ``profile`` : un profil rond centré sur la
+        trajectoire ; ``twist`` : le profil tourne de tant de degrés du
+        départ à l'arrivée (``engine/sweepshape.py``).
         ``merge``, ``body``, ``bodies`` : comme l'extrusion
         (``_result_body``) ; un enlèvement creuse le corps actif, et
         ``bodies`` ou, sans liste, les corps qu'il traverse
@@ -1438,15 +1445,28 @@ class SolidsMixin:
         doc = self._require_doc()
         mode = self._sweep_choice(self._SWEEP_ORIENTATIONS, orientation)
         transition = self._sweep_choice(self._SWEEP_CORNERS, corner)
-        section = self._get_sketch(str(profile))
+        if profile and diameter is not None:
+            raise KernelError("balayage : une esquisse de profil ou un "
+                              "diamètre, pas les deux")
+        if not profile and diameter is None:
+            raise KernelError("balayage : choisissez un profil, ou donnez le "
+                              "diamètre d'un profil rond")
+        if not profile:
+            diameter = self._sweep_diameter(diameter)
+        twist = self._sweep_angle(twist or 0)
+        if twist:
+            self._check_twist(orientation, not profile)
+            mode = "Auxiliary"
+        section = self._get_sketch(str(profile)) if profile else None
         # La trajectoire : une esquisse OU une courbe 3D (Part::Feature).
         path = self._sweep_rail(spine)
-        if section.Name == path.Name:
+        if section is path:
             raise KernelError("profil et trajectoire doivent être "
                               "différents")
-        rail = self._sweep_guide(guide, section.Name, path.Name) if (
-            orientation == "guide") else None
-        sketches = [section] + [o for o in (path, rail) if getattr(
+        rail = self._sweep_guide(
+            guide, section.Name if section is not None else "",
+            path.Name) if orientation == "guide" else None
+        sketches = [o for o in (section, path, rail) if getattr(
             o, "TypeId", "") == "Sketcher::SketchObject"]
         if subtractive:
             body, made, fused = active, False, []
@@ -1481,7 +1501,16 @@ class SolidsMixin:
             if rail is not None:
                 rail = entering(rail, "Courbe guide liée",
                                 "Courbe guide — {}")
-            copy = self._profile_copy(body, section)
+            if section is None:
+                copy = None
+                section = self._new_sweep_round(body, path, diameter)
+                helpers.append(section)
+            else:
+                copy = self._profile_copy(body, section)
+            if twist:
+                doc.recompute()   # la forme d'un liant
+                rail = self._new_sweep_twist(body, path, twist)
+                helpers.append(rail)
             if copy is not None:
                 helpers.insert(0, copy)
                 # FreeCAD ne prend en entier que le profil d'une esquisse ;
@@ -1500,12 +1529,17 @@ class SolidsMixin:
             pipe.Mode = mode
             pipe.Transition = transition
             pipe.Label = label_for_type(type_id, self.lang)
+            if not profile:
+                self._sweep_size_prop(pipe, "Diameter", diameter)
+            if twist:
+                self._sweep_size_prop(pipe, "Twist", twist)
             # Les liants partent avec le balayage, celui de la courbe 3D
             # compris : un corps neuf n'en garde rien.
             self._own_thin_helpers(
                 pipe, helpers + binders)
             helpers += self._fuse_result(body, pipe, fused)
             self._recompute()
+            self._check_sweep_shape(pipe)
             if subtractive:
                 self._cut_others(body, pipe, bodies)
         except Exception as exc:
@@ -1575,7 +1609,8 @@ class SolidsMixin:
 
     def _swept_spec(self, obj):
         """Ce que l'arbre dit d'un lissage (``profiles`` dans l'ordre,
-        ``ruled``, ``closed``) ou d'un balayage (``profile``, ``spine``) :
+        ``ruled``, ``closed``) ou d'un balayage (``profile``, ou
+        ``diameter`` d'un profil rond, ``spine``, ``twist``) :
         ``{name, label}`` de chaque esquisse, à travers ses liants. None
         pour une autre fonction, ou un balayage à plusieurs sections."""
         if obj.TypeId not in self._SWEPT_TYPES:
@@ -1601,8 +1636,10 @@ class SolidsMixin:
                                for link in self._loft_guides(obj)]}
         if getattr(obj, "Sections", None):
             return None
-        profile, spine = entry(obj.Profile), entry(obj.Spine)
-        if profile is None or spine is None:
+        circle, twist = self._sweep_round(obj), self._sweep_twist(obj)
+        profile = None if circle else entry(obj.Profile)
+        spine = entry(obj.Spine)
+        if (profile is None and circle is None) or spine is None:
             return None
 
         def word(table, value):
@@ -1614,7 +1651,11 @@ class SolidsMixin:
         spec = {"kind": "sweep", "profile": profile, "spine": spine,
                 "orientation": word(self._SWEEP_ORIENTATIONS, obj.Mode),
                 "corner": word(self._SWEEP_CORNERS, obj.Transition)}
-        if spec["orientation"] == "guide":
+        if circle is not None:
+            spec["diameter"] = float(obj.Diameter)
+        if twist is not None:
+            spec.update(orientation="follow", twist=float(obj.Twist))
+        elif spec["orientation"] == "guide":
             spec["guide"] = entry(obj.AuxiliarySpine)
         return spec
 
@@ -1670,7 +1711,8 @@ class SolidsMixin:
         """``set_params`` d'un lissage — ``profiles`` (noms d'esquisses, dans
         l'ordre du lissage), ``ruled``, ``closed``, ``start``, ``end``,
         ``guides`` — ou d'un balayage — ``profile``, ``spine``, ``orientation``, ``guide``,
-        ``corner``. Une esquisse d'un autre corps entre par un liant caché,
+        ``corner``, ``diameter`` (un profil rond remplace l'esquisse),
+        ``twist`` (0 : sans). Une esquisse d'un autre corps entre par un liant caché,
         comme à la création ; celui d'un profil retiré part.
         Les autres clés (corps concernés, « Fusionner ») suivent par
         ``set_params``. Tout ou rien."""
@@ -1692,6 +1734,9 @@ class SolidsMixin:
             props += (self._GUIDE_PROFILES, self._GUIDE_CURVES,
                       self._GUIDE_KEY)
         saved = [(prop, getattr(obj, prop)) for prop in props]
+        exprs = dict(obj.ExpressionEngine or [])
+        sizes = [(prop, exprs.get(prop), float(getattr(obj, prop)))
+                 for prop in self._SWEEP_SIZES if prop in obj.PropertiesList]
         if loft and not self._loft_sources(obj):
             saved += [(self._GUIDE_PROFILES, []), (self._GUIDE_CURVES, [])]
         made = []
@@ -1746,13 +1791,18 @@ class SolidsMixin:
             else:
                 spec = self._swept_spec(obj) or {}
                 profile = str(picks.get("profile")
-                              or spec.get("profile", {}).get("name", ""))
+                              or (spec.get("profile") or {}).get("name", ""))
+                if picks.get("profile") and "diameter" in picks:
+                    raise KernelError("balayage : une esquisse de profil ou "
+                                      "un diamètre, pas les deux")
                 spine = str(picks.get("spine")
                             or spec.get("spine", {}).get("name", ""))
+                if "diameter" in picks:
+                    profile = ""
                 if profile == spine:
                     raise KernelError("profil et trajectoire doivent être "
                                       "différents")
-                if "profile" in picks:
+                if picks.get("profile"):
                     link, new = self._swept_link(obj, profile, "Profil lié")
                     if new is not None:
                         made.append(new)
@@ -1773,14 +1823,19 @@ class SolidsMixin:
                     if new is not None:
                         made.append(new)
                     self._set_link(obj, "Spine", link)
+                made += self._set_sweep_round_pick(obj, picks, values)
                 made += self._set_sweep_options(obj, picks, spec, profile,
                                                 spine)
+                made += self._set_sweep_twist_pick(obj, picks, spec, values,
+                                                   made)
             if values:
                 self.set_params(obj.Name, values)
             else:
                 self._recompute()
             if loft:
                 self._check_loft_result(obj, ends, wanted)
+            else:
+                self._check_sweep_shape(obj)
         except Exception as exc:  # noqa: BLE001
             if not loft:
                 exc = self._sweep_failure(obj, exc)
@@ -1791,6 +1846,10 @@ class SolidsMixin:
                     setattr(obj, prop, value)
                 except Exception:  # noqa: BLE001
                     pass
+            self._restore_props(obj, sizes)
+            if not loft and self._sweep_round(obj) is not None:
+                self._aim_sweep_round(self._sweep_round(obj),
+                                      self._as_object(obj.Spine))
             if loft:
                 self._turn_loft(obj, turned)
             for helper in made:
@@ -1814,7 +1873,10 @@ class SolidsMixin:
                 + [getattr(obj, "Spine", None),
                    getattr(obj, "AuxiliarySpine", None)]}
         used |= set(self._loft_sources(obj)) if loft else set()
-        dropped = [h for h in self._swept_helpers(obj) if h not in used]
+        dropped = [h for h in self._swept_helpers(obj)
+                   + [h for h in self._thin_helpers(obj)
+                      if getattr(h, self._SWEEP_ROUND, False)]
+                   if h not in used]
         # Une copie d'extrémité avant l'esquisse liée qu'elle suit.
         ends_dropped = loft and self._drop_loft_ends(obj)
         self._remove_all([h for h in dropped if h in doc.Objects])
@@ -1823,7 +1885,8 @@ class SolidsMixin:
         return self.get_tree()
 
     #: Clés de ``set_params`` d'un balayage.
-    _SWEEP_PICKS = ("profile", "spine", "orientation", "guide", "corner")
+    _SWEEP_PICKS = ("profile", "spine", "orientation", "guide", "corner",
+                    "diameter", "twist")
 
     def _set_sweep_options(self, obj, picks, spec, profile, spine):
         """Orientation, courbe guide et coins re-choisis d'un balayage dont
@@ -1831,9 +1894,9 @@ class SolidsMixin:
         if "corner" in picks:
             obj.Transition = self._sweep_choice(
                 self._SWEEP_CORNERS, picks["corner"])
-        mode = (self._sweep_choice(self._SWEEP_ORIENTATIONS,
-                                   picks["orientation"])
-                if "orientation" in picks else str(obj.Mode))
+        word = picks.get("orientation") or spec.get("orientation")
+        mode = (self._sweep_choice(self._SWEEP_ORIENTATIONS, word)
+                if word else str(obj.Mode))
         made = []
         if mode == "Auxiliary":
             guide = str(picks.get("guide")

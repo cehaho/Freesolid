@@ -75,6 +75,7 @@ export {
   ribGroups,
   sweepEditValues,
   sweepOptionGroups,
+  sweepProfileRows,
   sweepProblem,
   sweptPick,
   textEditValues,

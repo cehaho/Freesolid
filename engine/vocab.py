@@ -286,6 +286,7 @@ PARAM_KEYS_DEFAULT: dict[str, str] = {
     "Value": "value", "Occurrences": "count", "Diameter": "diameter",
     "Depth": "depth", "HoleCutDiameter": "cutDiameter",
     "HoleCutDepth": "cutDepth", "Pitch": "pitch", "Height": "height",
+    "Twist": "twist",
 }
 
 

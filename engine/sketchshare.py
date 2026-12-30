@@ -183,8 +183,9 @@ class SketchShareMixin:
             if getattr(obj, "FreeSolidThinOwner", ""):
                 continue
             sk, _ = self._profile_of(obj)
-            if sk is not None and getattr(sk, "TypeId", "") == \
-                    "Sketcher::SketchObject":
+            if (sk is not None and getattr(sk, "TypeId", "")
+                    == "Sketcher::SketchObject"
+                    and not self._is_thin_helper(sk)):
                 users.setdefault(sk.Name, [])
                 if obj.Name not in users[sk.Name]:
                     users[sk.Name].append(obj.Name)

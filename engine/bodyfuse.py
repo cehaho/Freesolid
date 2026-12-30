@@ -465,6 +465,10 @@ class BodyFuseMixin:
             made.addObject(obj)
         for prop, value in links.items():
             self._set_link(feature, prop, value)
+        if links and self._sweep_round(feature) is not None:
+            # Le cercle caché suit la trajectoire du corps neuf.
+            self._aim_sweep_round(self._sweep_round(feature),
+                                  self._as_object(feature.Spine))
         if direct:
             copy = next(h for h in new
                         if h.TypeId == "PartDesign::SubShapeBinder")

@@ -985,14 +985,58 @@ export function sweptPick(entry) {
            label: entry.label ?? entry.name };
 }
 
+/** Un profil rond, sans esquisse ? */
+const roundSweep = (v) => v.profileKind === "round";
+/** La torsion se règle : un profil dessiné, qui suit la trajectoire. */
+const takesTwist = (v) => !roundSweep(v) && v.orientation === "follow";
+
+/** Une cote pour son champ : son équation, sinon sa valeur. */
+function sizeField(params, key, fallback) {
+  const stored = storedMeasure(params, key, fallback);
+  return stored.expr ?? stored.numeric;
+}
+
+/** Lignes du profil d'un balayage : une esquisse, ou un rond de tel
+ *  diamètre. `swept`, `params` : ceux de l'arbre, à la réédition. */
+export function sweepProfileRows(swept = null, params = null) {
+  return [
+    { type: "select", key: "profileKind",
+      value: swept?.diameter == null ? "sketch" : "round",
+      options: [["sketch", "Esquisse"], ["round", "Rond, sans esquisse"]] },
+    { type: "selection", key: "profile", accepts: ["sketch"],
+      hint: "Cliquez l'esquisse du profil dans l'arbre",
+      value: sweptPick(swept?.profile), showIf: (v) => !roundSweep(v) },
+    measureRow("diameter", "Diamètre",
+      sizeField(params, "diameter", swept?.diameter ?? 10), "mm",
+      roundSweep),
+  ];
+}
+
+/** Torsion saisie, en degrés (un nombre ou une équation) : 0 quand elle ne
+ *  s'applique pas, null si elle est illisible. */
+function sweepTwist(v, params = null) {
+  if (!takesTwist(v)) return 0;
+  if (v.twist == null || v.twist === "") return 0;
+  return readMeasure(v.twist, storedMeasure(params, "twist", 0),
+                     { min: -Infinity, max: Infinity });
+}
+
+/** Diamètre saisi d'un profil rond, null s'il ne va pas. */
+const sweepDiameter = (v, params = null) => readMeasure(
+  v.diameter, storedMeasure(params, "diameter", 10), { min: 0, max: Infinity });
+
 /** Options d'un balayage : l'orientation du profil le long de la
- *  trajectoire, sa courbe guide, ses coins vifs. `swept` : ceux de l'arbre,
+ *  trajectoire, sa torsion, sa courbe guide, ses coins vifs. `swept` : ceux de l'arbre,
  *  à la réédition ; un réglage que la création n'offre pas (balayage
  *  d'avant, fichier fait ailleurs) y a sa ligne, pour rester tel quel. */
-export function sweepOptionGroups(swept = null) {
+export function sweepOptionGroups(swept = null, params = null) {
   const orientation = swept ? swept.orientation ?? "file" : "follow";
   const corner = swept?.corner ?? "miter";
-  return [{ label: "Orientation du profil", rows: [
+  const twist = measureRow("twist", "Torsion",
+    sizeField(params, "twist", swept?.twist ?? 0), "°", takesTwist);
+  delete twist.min;   // l'autre sens
+  return [{ label: "Orientation du profil", showIf: (v) => !roundSweep(v),
+            rows: [
     { type: "select", key: "orientation", value: orientation,
       options: [["follow", "Suivre la trajectoire"],
                 ["fixed", "Garder la normale constante"],
@@ -1000,6 +1044,7 @@ export function sweepOptionGroups(swept = null) {
                 ["guide", "Suivre une courbe guide"],
                 ...(orientation === "file"
                   ? [["file", "Celle du fichier"]] : [])] },
+    twist,
     { type: "selection", key: "guide", accepts: ["sketch", "surface"],
       hint: "Cliquez la courbe guide : une esquisse ou une courbe 3D",
       value: sweptPick(swept?.guide),
@@ -1016,12 +1061,18 @@ export function sweepOptionGroups(swept = null) {
 }
 
 /** Ce qui manque à un balayage, ou null. */
-export function sweepProblem(v) {
+export function sweepProblem(v, params = null) {
   const profile = v.profile?.name;
   const spine = v.spine?.name;
+  if (roundSweep(v)) {
+    if (!spine) return "Balayage : choisissez la trajectoire";
+    return sweepDiameter(v, params) == null
+      ? "Balayage : diamètre positif attendu" : null;
+  }
   if (!profile || !spine || profile === spine) {
     return "Balayage : un profil puis une trajectoire (différents)";
   }
+  if (sweepTwist(v, params) == null) return "Balayage : torsion invalide";
   const guide = v.guide?.name;
   if (v.orientation === "guide"
       && (!guide || guide === profile || guide === spine)) {
@@ -1032,11 +1083,29 @@ export function sweepProblem(v) {
 
 /** Balayage réédité : son profil, sa trajectoire et ses options, seulement
  *  ce qui change ; null s'il en manque un, ou si c'est le même. */
-export function sweepEditValues(v, swept) {
-  if (sweepProblem(v)) return null;
-  const profile = v.profile.name;
+export function sweepEditValues(v, swept, params = null) {
+  if (sweepProblem(v, params)) return null;
   const spine = v.spine.name;
   const out = {};
+  const twist = sweepTwist(v, params);
+  if (swept?.twist != null ? !twist
+      || !sameMeasure(twist, storedMeasure(params, "twist", swept.twist))
+    : twist) out.twist = twist;
+  if (roundSweep(v)) {
+    // Un rond n'a pas d'orientation à régler : il suit la trajectoire.
+    if (swept?.diameter == null && swept?.orientation !== "follow") {
+      out.orientation = "follow";
+    }
+    if (v.corner && v.corner !== swept?.corner) out.corner = v.corner;
+    const diameter = sweepDiameter(v, params);
+    if (swept?.diameter == null || !sameMeasure(
+      diameter, storedMeasure(params, "diameter", swept.diameter))) {
+      out.diameter = diameter;
+    }
+    if (spine !== swept?.spine?.name) out.spine = spine;
+    return out;
+  }
+  const profile = v.profile.name;
   for (const key of ["orientation", "corner"]) {
     if (v[key] && v[key] !== "file" && v[key] !== swept?.[key]) {
       out[key] = v[key];
@@ -1748,8 +1817,7 @@ export const VOLUMES = [
     title: "Balayage",
     groups: (ctx) => [
       { label: "Profil",
-        rows: [{ type: "selection", key: "profile", accepts: ["sketch"],
-                 hint: "Cliquez l'esquisse du profil dans l'arbre" }] },
+        rows: sweepProfileRows() },
       { label: "Trajectoire",
         rows: [{ type: "selection", key: "spine",
                  accepts: ["sketch", "surface"],
@@ -1764,11 +1832,13 @@ export const VOLUMES = [
     build: (v, ctx) => {
       if (sweepProblem(v)) return null;
       return { op: "add_sweep", params: {
-        profile: v.profile.name,
+        ...(roundSweep(v) ? { diameter: sweepDiameter(v) }
+          : { profile: v.profile.name }),
         spine: v.spine.name,
-        orientation: v.orientation,
+        orientation: roundSweep(v) ? "follow" : v.orientation,
         corner: v.corner,
-        ...(v.orientation === "guide" ? { guide: v.guide.name } : {}),
+        ...(sweepTwist(v) ? { twist: sweepTwist(v) } : {}),
+        ...(!roundSweep(v) && v.orientation === "guide" ? { guide: v.guide.name } : {}),
         subtractive: !!v.subtractive,
         ...addedMergeParams(v, ctx) } };
     },
