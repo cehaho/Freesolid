@@ -173,14 +173,20 @@ class BodyPatternMixin:
                          axis=None, edge=None, spacing=False, reversed=False,
                          length2=None, count2=None, axis2=None, edge2=None,
                          reversed2=False, angle=360.0, plane="YZ",
-                         skip=None):
+                         skip=None, face=None, datum=None, merge=False,
+                         edge_body=None):
         """Répète des corps entiers : chaque occurrence devient un corps.
 
         ``kind`` : ``linear`` (``length``, ``count``, ``spacing`` comme
         ``add_linear_pattern``, deuxième direction comprise), ``polar``
-        (``count``, ``angle`` total) ou ``mirror`` (``plane``). Direction :
+        (``count``, ``angle`` total) ou ``mirror`` : ``plane``, une face
+        plane du corps actif (``face``, son numéro) ou un plan de référence
+        (``datum``, son nom), et ``merge`` pour fondre la copie dans le
+        corps (``engine/bodymirror.py``). Direction :
         axe d'origine ou arête droite du corps actif, comme pour une
-        répétition de fonctions. ``bodies`` : noms des corps à répéter.
+        répétition de fonctions, ou d'un autre corps (``edge_body``) ; une
+        arête circulaire donne son axe à un réseau ``polar``. ``bodies`` :
+        noms des corps à répéter.
         ``skip`` : occurrences à sauter (``engine/skipinstances.py``).
         """
         from engine.kernel import KernelError
@@ -189,24 +195,37 @@ class BodyPatternMixin:
             raise KernelError(
                 "réseau de corps : type inconnu « {} » — attendu linear, "
                 "polar ou mirror".format(kind))
+        if kind != "mirror" and (merge or face is not None
+                                 or datum is not None):
+            raise KernelError("réseau de corps : face, plan de référence et "
+                              "« Fusionner » sont ceux d'une symétrie")
+        if merge:
+            return self._add_merged_mirror(bodies, plane, face, datum)
         sources = self._pattern_source_bodies(bodies)
+        support = None
         spec = {"kind": kind, "sources": [b.Name for b in sources],
                 "skip": body_skip_entries(
                     [], [b.Name for b in sources], parse_skip(skip or []),
                     kind == "linear")}
         numbers = {}
         if kind == "mirror":
-            base, normal = self._global_plane(plane)
-            spec.update(base=base, normal=normal, plane=str(plane).upper())
+            body = self._require_body()
+            if face is not None and body.Tip is None:
+                raise KernelError("aucune face : la pièce est vide")
+            words, support = self._mirror_plane_spec(
+                body.Tip, body, plane, face, datum)
+            spec.update(self._in_part(words, body))
         elif kind == "polar":
             occurrences = int(count or 0)
             if occurrences < 2:
                 raise KernelError("au moins 2 occurrences")
             if not float(angle or 0):
                 raise KernelError("réseau : angle invalide")
-            base, direction = self._global_line(axis or "Z", edge, reversed)
+            base, direction = self._pattern_line(axis or "Z", edge, reversed,
+                                                 edge_body, circular=True)
             spec.update(base=base, dir=direction,
-                        **_direction_words("", axis or "Z", edge, reversed))
+                        **_direction_words("", axis or "Z", edge, reversed),
+                        **self._edge_owner(edge, edge_body))
             numbers = {"Occurrences": occurrences, "Angle": float(angle)}
         else:
             occurrences = int(count or 0)
@@ -214,9 +233,11 @@ class BodyPatternMixin:
                 raise KernelError("au moins 2 occurrences")
             if length is None or float(length) <= 0:
                 raise KernelError("réseau : distance invalide")
-            _, direction = self._global_line(axis or "X", edge, reversed)
+            _, direction = self._pattern_line(axis or "X", edge, reversed,
+                                              edge_body)
             spec.update(dir=direction, spacing=bool(spacing),
-                        **_direction_words("", axis or "X", edge, reversed))
+                        **_direction_words("", axis or "X", edge, reversed),
+                        **self._edge_owner(edge, edge_body))
             numbers = {"Length": float(length), "Occurrences": occurrences}
             if count2 is not None and int(count2) > 1:
                 if length2 is None or float(length2) <= 0:
@@ -234,6 +255,7 @@ class BodyPatternMixin:
         host.addProperty("App::PropertyString", "FreeSolidBodyPattern",
                          "FreeSolid", "Réseau de corps (JSON)")
         host.FreeSolidBodyPattern = json.dumps(spec)
+        self._set_mirror_support(host, support)
         kinds = {"Length": "App::PropertyDistance",
                  "Length2": "App::PropertyDistance",
                  "Angle": "App::PropertyAngle",
@@ -294,6 +316,40 @@ class BodyPatternMixin:
         if reversed:
             direction = direction * -1
         return list(base), list(direction)
+
+    def _pattern_line(self, axis, edge, reversed, edge_body, circular=False):
+        """``_global_line``, l'arête pouvant être celle d'un autre corps
+        (``edge_body``) ou, avec ``circular``, circulaire : son axe."""
+        if edge is None:
+            return self._global_line(axis, None, reversed)
+        base, direction = self._body_line_at(
+            None, None, edge, self._edge_body(edge_body), circular)
+        return base, [-c for c in direction] if reversed else direction
+
+    def _edge_body(self, name):
+        """Le corps d'une arête choisie : ``name``, sinon le corps actif."""
+        from engine.kernel import KernelError
+        if not name:
+            return self._require_body()
+        body = self._require_doc().getObject(str(name))
+        if body is None or body.TypeId != "PartDesign::Body":
+            raise KernelError("corps inconnu : {}".format(name))
+        return body
+
+    def _edge_owner(self, edge, edge_body):
+        """Le corps de l'arête, toujours nommé : le numéro ne vaut que sur
+        lui, et le corps actif change."""
+        return {"edge_body": None if edge is None
+                else self._edge_body(edge_body).Name}
+
+    def _edge_owner_state(self, name):
+        """``edge_body`` et ``edge_label`` d'une réédition ; None et rien
+        pour une arête du corps actif, que son seul numéro désigne."""
+        owner = self._require_doc().getObject(name) if name else None
+        if owner is None or owner is self._require_body():
+            return {"edge_body": None}
+        return {"edge_body": owner.Name,
+                "edge_label": self._body_title(owner)}
 
     def _global_plane(self, plane):
         from engine.kernel import KernelError
@@ -356,7 +412,8 @@ class BodyPatternMixin:
     #: Ce qu'une répétition de corps re-choisit (``set_params``) : ses
     #: corps (``sources`` : ``bodies`` y désigne les corps concernés), sa
     #: direction, son sens, son plan, son mode, sa deuxième direction.
-    _BODY_PATTERN_PICKS = ("sources", "axis", "edge", "reversed", "plane",
+    _BODY_PATTERN_PICKS = ("sources", "axis", "edge", "edge_body",
+                           "reversed", "plane", "mirror_face", "mirror_datum",
                            "mode", "dir2", "axis2", "edge2", "reversed2",
                            "skip")
 
@@ -371,9 +428,11 @@ class BodyPatternMixin:
         kind = spec.get("kind", "linear")
         state = {"sources": list(spec.get("sources") or ())}
         if kind == "mirror":
-            state["plane"] = spec.get("plane")
+            state.update(self._host_mirror_state(host, spec))
             return state
         state.update(self._body_direction_state(spec, "", kind == "polar"))
+        if state["edge"] is not None:
+            state.update(self._edge_owner_state(spec.get("edge_body")))
         first = int(_number(host, "Occurrences", 2))
         second = int(_number(host, "Occurrences2", 1))
         state["skip"] = [[i, j] for i, j in body_skip_ranks(
@@ -418,11 +477,12 @@ class BodyPatternMixin:
                     "reversed": direction.dot(axis) < 0}
         return {"axis": None, "edge": None, "reversed": False}
 
-    def _body_line_at(self, host, axis, edge, body=None):
+    def _body_line_at(self, host, axis, edge, body=None, circular=False):
         """(point, direction) d'une direction re-choisie, dans le repère
         de la pièce : un axe d'origine de ``body`` (par défaut le corps
         actif), ou une arête droite de ce corps tel qu'il est au rang de la
-        répétition ; sans ``host``, tel qu'il est."""
+        répétition ; sans ``host``, tel qu'il est. ``circular`` : l'axe
+        d'une arête circulaire convient aussi."""
         from engine.kernel import KernelError
         body = body or self._require_body()
         if edge is not None:
@@ -434,7 +494,7 @@ class BodyPatternMixin:
             obj, sub = tip, "Edge{}".format(edge + 1)
         else:
             obj, sub = self._origin_axis(axis, body), ""
-        base, direction = self._link_line(obj, sub)
+        base, direction = self._link_line(obj, sub, circular)
         outer = body.getGlobalPlacement()
         return (list(outer.multVec(base)),
                 list(outer.Rotation.multVec(direction)))
@@ -478,14 +538,11 @@ class BodyPatternMixin:
             spec["skip"] = [entry for entry in spec.get("skip") or ()
                             if entry.rpartition("#")[0] in names]
         if kind == "mirror":
-            refuse(("axis", "edge", "reversed", "mode", "dir2", "axis2",
-                    "edge2", "reversed2", "skip"))
-            if "plane" in picks:
-                base, normal = self._global_plane(picks["plane"])
-                spec.update(base=base, normal=normal,
-                            plane=str(picks["plane"]).upper())
+            refuse(("axis", "edge", "edge_body", "reversed", "mode", "dir2",
+                    "axis2", "edge2", "reversed2", "skip"))
+            self._set_host_mirror(host, spec, picks, previous)
         else:
-            refuse(("plane",))
+            refuse(("plane", "mirror_face", "mirror_datum"))
             self._set_body_direction(host, spec, picks, state, "", flag)
         if kind != "linear":
             refuse(("mode", "dir2", "axis2", "edge2", "reversed2"))
@@ -514,9 +571,14 @@ class BodyPatternMixin:
         before = bool(state.get(reversed_key))
         flipped = flag(reversed_key) if reversed_key in picks else before
         if axis_key in picks or edge_key in picks:
+            edge = picks.get(edge_key)
+            other = picks.get("edge_body") if not suffix else None
             base, direction = self._body_line_at(
-                host, picks.get(axis_key) or ("Y" if suffix else "X"),
-                picks.get(edge_key))
+                host, picks.get(axis_key) or ("Y" if suffix else "X"), edge,
+                None if edge is None else self._edge_body(other),
+                not suffix and spec.get("kind") == "polar")
+            if not suffix:
+                spec.update(self._edge_owner(edge, other))
             if flipped:
                 direction = [-c for c in direction]
             spec["dir" + suffix] = direction
@@ -657,6 +719,8 @@ class BodyPatternMixin:
         doc = self._require_doc()
         if any(doc.getObject(n) is None for n in spec.get("sources") or ()):
             return False  # source disparue : on ne touche à rien
+        if spec.get("kind") == "mirror":
+            spec = self._follow_host_mirror(host, spec)
         self._rekey_copies(host, spec)
         wanted = self._body_pattern_wanted(host, spec)
         existing = self._body_pattern_copies(host)
@@ -985,6 +1049,57 @@ class BodyPatternMixin:
                 item["error"] = True
             rows.append(item)
         return rows
+
+    def _repeating(self, obj):
+        """``[(répétition, fonctions restantes)]`` : les répétitions de
+        fonctions qui reprennent ``obj`` (ou son esquisse, sa courbe), et ce
+        qu'il leur resterait sans lui — vide si elles en vivent."""
+        from engine.curvepattern import parse_curve
+        from engine.sketchpattern import parse_spec
+        found = []
+        for other in self._require_doc().Objects:
+            props = getattr(other, "PropertiesList", ())
+            if "FreeSolidSpatspec" in props and other.FreeSolidSpatspec:
+                sketch, names = parse_spec(other.FreeSolidSpatspec)
+                sketch = (parse_curve(sketch) or {}).get("curve", sketch)
+                keep = [name for name in names if name != obj.Name]
+                if obj.Name == sketch:
+                    found.append((other, []))
+                elif len(keep) < len(names):
+                    found.append((other, keep))
+            elif "FreeSolidRepeatJson" in props:
+                try:
+                    names = json.loads(
+                        other.FreeSolidRepeatJson or "{}").get("features")
+                except (AttributeError, ValueError):
+                    continue
+                if obj.Name in (names or ()):
+                    found.append((other, []))  # rejouées ensemble
+            elif self._is_feature_pattern(other):
+                # Une répétition se répète par des étapes cachées, chacune
+                # liée à elle (``FreeSolidRepeats``).
+                sources = [getattr(o, "FreeSolidRepeats", o)
+                           for o in other.Originals or ()]
+                keep = [o.Name for o in sources
+                        if o is not None and o is not obj]
+                if obj in sources:
+                    found.append((other, keep))
+        return found
+
+    def _release_repeated(self, obj):
+        """Avant de supprimer ``obj`` : refusé si une répétition n'a que
+        lui à répéter, FreeCAD garderait ses copies figées sans le dire.
+        Sinon elle continue avec ses autres fonctions."""
+        from engine.kernel import KernelError
+        repeating = self._repeating(obj)
+        for other, keep in repeating:
+            if not keep:
+                raise KernelError(
+                    "« {} » sert à « {} » — supprimez d'abord cette "
+                    "répétition".format(obj.Label, other.Label))
+        for other, keep in repeating:
+            if getattr(other, "FreeSolidSpatspec", ""):
+                self._set_sketch_pattern_params(other, {"features": keep})
 
     def _repetition_delete(self, obj):
         """Suppressions propres aux répétitions : l'arbre, ou None quand la

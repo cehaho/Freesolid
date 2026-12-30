@@ -20,7 +20,7 @@ class EquationsMixin:
                        "Thickness", "Thickness2", "CapThickness", "Value",
                        "Occurrences",
                        "Diameter", "Depth", "HoleCutDiameter",
-                       "HoleCutDepth", "Pitch", "Height")
+                       "HoleCutDepth", "Pitch", "Height", "Twist")
 
     # Genres dont une propriété porte le nom d'une cote sans en être une :
     # la taille d'affichage d'un plan ou d'un axe de référence (l'interface
@@ -86,6 +86,9 @@ class EquationsMixin:
             # Une répétition pilotée par esquisse (ses fonctions) ou par
             # table (aussi ses décalages).
             return self._set_sketch_pattern_params(obj, dict(values))
+        if getattr(obj, "FreeSolidMirspec", ""):
+            # Une symétrie de corps fusionnée : son plan.
+            return self._set_merged_mirror_params(obj, dict(values))
         if getattr(obj, "FreeSolidRibspec", ""):
             # Une nervure : épaisseur, direction, côté.
             return self._set_rib_params(obj, dict(values))
@@ -102,6 +105,16 @@ class EquationsMixin:
             if done is not None:
                 return done
             values.pop("radii")
+        if self._is_multi_shell(obj):
+            # Une coque à plusieurs épaisseurs : ses faces, ses épaisseurs.
+            return self._set_multi_shell_params(obj, dict(values))
+        if obj.TypeId == "PartDesign::Thickness" and "thicknesses" in values:
+            # Une coque ordinaire : des épaisseurs par face la remplacent.
+            values = dict(values)
+            done = self._split_shell(obj, values)
+            if done is not None:
+                return done
+            values.pop("thicknesses")
         if self._combine_spec(obj) is not None:
             # Un « Combiner » : son opération, son corps outil.
             return self._set_combine_params(obj, dict(values))
@@ -113,7 +126,8 @@ class EquationsMixin:
         if getattr(obj, "FreeSolidCutsurface", ""):
             # Une coupe par surface : sa surface outil, son côté, sa bande.
             return self._set_surface_cut_params(obj, dict(values))
-        if (obj.TypeId in ("PartDesign::Pad", "PartDesign::Pocket")
+        if (obj.TypeId in ("PartDesign::Pad", "PartDesign::Pocket",
+                           "PartDesign::Revolution", "PartDesign::Groove")
                 and "thin" in values):
             # Le genre de paroi mince : l'activer, la retirer, changer son
             # type ou ses extrémités. Les autres réglages d'abord (les
@@ -183,6 +197,11 @@ class EquationsMixin:
         two_way = ("angle2" in values and obj.TypeId in (
             "PartDesign::Revolution", "PartDesign::Groove"))
         angle2 = values.pop("angle2", None) if two_way else None
+        # Son arrêt : un angle ou une face de la pièce à son rang.
+        stop = ({key: values.pop(key) for key in ("cond", "face")
+                 if key in values}
+                if obj.TypeId in ("PartDesign::Revolution",
+                                  "PartDesign::Groove") else {})
         picks = {key: values.pop(key) for key in ("edges", "face", "faces")
                  if key in values}
         targets = self._picked_subs(obj, picks) if picks else None
@@ -337,7 +356,21 @@ class EquationsMixin:
         if obj.TypeId == "PartDesign::Chamfer":
             editable = editable + ("Size2", "ChamferType", "FlipDirection")
         if revolved:
-            editable = editable + ("Reversed", "Midplane", "axis")
+            editable = editable + ("Reversed", "Midplane", "axis",
+                                   "FreeSolidThinReversed")
+            from engine.revolvesides import stops_at_face
+            try:
+                if stop:
+                    self._set_revolution_end(obj, stop.get("cond"),
+                                             stop.get("face"), previous)
+                if stops_at_face(obj):
+                    if angle2 or values.get("Midplane"):
+                        raise KernelError(self._ONE_WAY_TO_FACE)
+                    two_way = False
+                    values.pop("Midplane", None)
+            except KernelError:
+                self._restore_props(obj, previous)
+                raise
         if two_way:
             try:
                 self._set_revolution_two_way(obj, angle2, values, previous)
@@ -396,7 +429,7 @@ class EquationsMixin:
             if prop == "axis":
                 # L'esquisse, à travers le liant d'un autre corps ; l'axe
                 # se range dans le corps de la fonction.
-                profile, _ = self._profile_of(obj)
+                profile = self._profile_sketch(obj)
                 if profile is None:
                     self._restore_props(obj, previous)
                     raise KernelError("l'axe de révolution doit être une ligne")
@@ -466,12 +499,12 @@ class EquationsMixin:
                 try:
                     if prop == "Midplane":
                         from engine.revolvesides import (
-                            SIDE_PROPS, set_midplane,
+                            set_midplane, side_props,
                         )
                         previous.extend(
                             (side, exprs_before.get(side),
                              getattr(obj, side, None))
-                            for side in SIDE_PROPS)
+                            for side in side_props(obj))
                         set_midplane(obj, flag)
                     else:
                         previous.append((prop, exprs_before.get(prop),
@@ -588,7 +621,10 @@ class EquationsMixin:
                 previous.append(("Label", None, obj.Label))
                 self._name_hole(obj)
             self._sync_thin(obj)
-            self._recompute()
+            if targets is not None and obj.TypeId == "PartDesign::Fillet":
+                self._recompute_fillet(obj)
+            else:
+                self._recompute()
             if merge is not None:
                 self._set_merge(obj, merge, bodies if chosen else None)
                 self._recompute()
@@ -608,7 +644,7 @@ class EquationsMixin:
                 self._check_body_arrival(obj)
         except KernelError as exc:
             self._restore_props(obj, previous)
-            if obj.TypeId in self._EXTRUDE_KINDS:
+            if stop or obj.TypeId in self._EXTRUDE_KINDS:
                 self._drop_unused_arrivals(obj)
             try:
                 self._sync_thin(obj)
@@ -620,7 +656,7 @@ class EquationsMixin:
             raise KernelError(
                 "{} — la pièce n'a pas été modifiée".format(exc))
         self._drop_unused_axis_tools()
-        if (obj.TypeId in self._EXTRUDE_KINDS
+        if ((stop or obj.TypeId in self._EXTRUDE_KINDS)
                 and self._drop_unused_arrivals(obj)):
             self._recompute()
         return self.get_tree()
@@ -693,7 +729,7 @@ class EquationsMixin:
         (angle, plan milieu), vérifiées avec elle."""
         from engine.kernel import KernelError, _explain, parse_user_number
         from engine.revolvesides import (
-            SIDE_PROPS, is_midplane, set_second_angle,
+            is_midplane, set_second_angle, side_props,
         )
         if isinstance(angle2, str):
             angle2 = parse_user_number(angle2)
@@ -707,7 +743,7 @@ class EquationsMixin:
         midplane = bool(values.get("Midplane", is_midplane(obj)))
         if second is not None:
             self._revolution_angles(angle, second, midplane)
-        for prop in SIDE_PROPS:
+        for prop in side_props(obj):
             previous.append((prop, None, getattr(obj, prop, None)))
         try:
             set_second_angle(obj, second)
@@ -756,9 +792,15 @@ class EquationsMixin:
             # Révolution : l'angle de la seconde direction quand elle existe
             # (sa cote se change comme la première ; ``set_params`` la
             # reçoit sous ``angle2``).
-            from engine.revolvesides import has_second_angle
+            from engine.revolvesides import has_second_angle, stops_at_face
+            if stops_at_face(obj):
+                # Arrêtée par une face : son angle ne se saisit pas.
+                return tuple(p for p in self._EDITABLE_PROPS if p != "Angle")
             two = has_second_angle(obj)
             return self._EDITABLE_PROPS + (("Angle2",) if two else ())
+        if getattr(obj, "TypeId", "") in ("PartDesign::AdditivePipe",
+                                          "PartDesign::SubtractivePipe"):
+            return self._sweep_sizes(obj)
         if getattr(obj, "TypeId", "") in self._EXTRUDE_KINDS:
             # Extrusion : la profondeur du côté 2 quand il existe.
             two = str(getattr(obj, "SideType", "")) == "Two sides"

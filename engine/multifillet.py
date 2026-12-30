@@ -372,7 +372,8 @@ class MultiFilletMixin:
         return self._set_fillet_types(owner, fillet, self._fillet_types(
             base.Shape, fillet.Shape))
 
-    def _set_fillet_types(self, owner, fillet, types):
+    def _set_fillet_types(self, owner, fillet, types,
+                          helper_label="Congé — ajout"):
         doc = self._require_doc()
         body = owner.getParentGeoFeatureGroup()
         steps = self._frozen_steps(owner)
@@ -392,7 +393,7 @@ class MultiFilletMixin:
             helper.addProperty("App::PropertyBool", self._THIN_HELPER,
                                "FreeSolid", "Objet auxiliaire")
             setattr(helper, self._THIN_HELPER, True)
-            helper.Label = self._t("Congé — ajout")
+            helper.Label = self._t(helper_label)
             body.insertObject(helper, owner, False)
             helper.Type = types[0]
             self._set_boolean_tools(helper, [self._fillet_tool(fillet)])
@@ -587,8 +588,13 @@ class MultiFilletMixin:
                                     self._number_or(radius))
 
     def _replace_fillet(self, obj, base, plan, radius):
-        """Pose le congé à plusieurs rayons à la place de ``obj``, sous son
-        nom et à son rang. L'abandon de la transaction rend la pièce."""
+        """Pose le congé à plusieurs rayons à la place de ``obj``."""
+        return self._replace_feature(obj, lambda: self._build_multi_fillet(
+            base, plan, radius, instead=obj))
+
+    def _replace_feature(self, obj, build):
+        """La fonction que ``build()`` pose prend la place de ``obj``, son
+        nom et son rang. L'abandon de la transaction rend la pièce."""
         from engine.tree import _RANK_PROP
         body = obj.getParentGeoFeatureGroup()
         active, tip = self._body, body.Tip
@@ -598,7 +604,7 @@ class MultiFilletMixin:
         self._body = body
         try:
             body.Tip = obj
-            owner = self._build_multi_fillet(base, plan, radius, instead=obj)
+            owner = build()
             if tip is not obj:
                 body.Tip = tip
         finally:

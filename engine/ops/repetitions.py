@@ -1,8 +1,8 @@
 """Répétitions : symétrie, répétitions linéaire et circulaire, réseau de
 corps, répétitions pilotées par esquisse, par table et par courbe.
 
-Méthodes : solids.py, bodypattern.py, sketchpattern.py,
-curvepattern.py.
+Méthodes : solids.py, bodypattern.py, bodymirror.py,
+sketchpattern.py, curvepattern.py.
 """
 
 from engine.ops._base import Op, Req
@@ -60,8 +60,12 @@ OPS = (
                                          "length2": float, "count2": int,
                                          "axis2": str, "edge2": int,
                                          "reversed2": bool, "angle": float,
-                                         "plane": str, "skip": list}),
+                                         "plane": str, "skip": list,
+                                         "face": int, "datum": str,
+                                         "merge": bool, "edge_body": str}),
        undo=True, preview=True, creates="App::DocumentObjectGroup",
        no_replay="des corps entiers, pas des cotes"),
-                                       # kind: linear | polar | mirror
+                                       # kind: linear | polar | mirror ;
+                                       # mirror : plane, face ou datum ;
+                                       # merge : la copie fond dans le corps
 )

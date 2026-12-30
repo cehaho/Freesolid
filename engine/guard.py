@@ -32,6 +32,9 @@ _TRANSLATIONS: tuple[tuple[str, str], ...] = (
      " décalés de l'épaisseur."),
     ("failed to create a face from constraints",
      "{} : Le remplissage n'a pas pu tendre une surface sur ce contour. Vérifiez qu'il est fermé ; sans tangence, la surface passe plus facilement — la tangence échoue quand les faces voisines sont perpendiculaires à la surface cherchée (bout de tube)."),
+    ("fillet not possible on selected shapes",
+     "{} : Rien à arrondir ici : les deux faces de cette arête se "
+     "prolongent sans angle."),
     ("base feature's toposhape is invalid",
      "{} : La fonction sur laquelle elle s'appuie est désactivée ou en "
      "erreur. Réactivez-la ou corrigez-la d'abord."),
@@ -45,6 +48,13 @@ _TRANSLATIONS: tuple[tuple[str, str], ...] = (
      "{} : Le contour de l'esquisse n'est pas fermé. Le profil doit "
      "former une boucle fermée pour produire un solide. Fermez le "
      "contour ou supprimez les segments en trop."),
+    ("revolve axis intersects the sketch",
+     "{} : L'axe de révolution traverse le profil. Écartez le profil de "
+     "l'axe ou, pour une paroi mince, changez le côté de l'épaisseur."),
+    ("could not revolve the sketch",
+     "{} : Le modeleur n'a pas pu tourner ce profil. Jusqu'à une face, le "
+     "profil doit la rencontrer en tournant : inversez la direction ou "
+     "choisissez une autre face."),
 )
 
 # TypeId → gabarit. Premier {} = libellé, second {} = texte brut.

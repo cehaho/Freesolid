@@ -147,6 +147,8 @@ class SurfaceSolidMixin:
             return self._vertex_chamfered(base_shape, stamps["vchamfer"])
         if "rib" in stamps:
             return self._rib_shape(base_shape, stamps["rib"])
+        if "mir" in stamps:
+            return self._mirrored_whole(base_shape, stamps["mir"])
         if "spat" in stamps:
             return self._sketch_patterned(base_shape, stamps["spat"])
         if "defeatfaces" in stamps:
@@ -318,6 +320,11 @@ class SurfaceSolidMixin:
             stamps = {"spatbase": new.Name, "spat": spec}
             owned = {"spatspec": spec}
             result = {"spat": spec}
+        elif getattr(frozen, "FreeSolidMirbase", ""):
+            # Une symétrie suit sa face par un lien, pas par un numéro.
+            stamps = {"mirbase": new.Name}
+            owned = {}
+            result = self._merged_mirror_stamps(frozen, new)
         elif getattr(frozen, "FreeSolidRibbase", ""):
             # Une nervure ne numérote rien sur la pièce : elle part
             # seulement de la nouvelle fonction d'avant.

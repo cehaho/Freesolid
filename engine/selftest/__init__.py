@@ -2,8 +2,8 @@
 
 ``Kernel`` en hérite. Les étapes sont rangées par domaine dans ce paquet
 (``document``, ``fonctions``, ``esquisse``, ``surfaces``, ``noeuds``,
-``assemblage``, ``mise_en_plan``, ``plans``, ``repetitions``) : une fonction par étape,
-appelée avec le noyau, ``mark``, ``report`` et ``etat``.
+``assemblage``, ``mise_en_plan``, ``plans``, ``repetitions``,
+``courbes``...) : une fonction par étape, appelée avec le noyau, ``mark``, ``report`` et ``etat``.
 
 La table ``_etapes()`` fixe l'ordre d'exécution, et il compte : une
 étape reprend souvent la pièce, l'arbre ou une aide qu'une précédente a
@@ -54,7 +54,10 @@ def _etapes():
     """Les étapes dans l'ordre d'exécution, celles des plugins comprises."""
     from engine.selftest import (
         assemblage,
+        balayage,
         conges,
+        coques,
+        courbes,
         corps,
         document,
         esquisse,
@@ -63,6 +66,7 @@ def _etapes():
         noeuds,
         plans,
         repetitions,
+        revolution,
         surfaces,
     )
     return (
@@ -331,11 +335,28 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
-        repetitions.p330_repetition_le_long_d_une_courbe,
-        repetitions.p331_repetition_le_long_du_bord,
-        repetitions.p332_repetition_bossage_et_helice,
-        repetitions.p333_aretes_suivies,
-        repetitions.p334_repetition_change_de_matiere,
+        repetitions.p300_repeter_une_repetition,
+        repetitions.p301_repetition_de_bossages_et_trous,
+        repetitions.p302_repetitions_pilotees,
+        balayage.p320_balayage_profil_rond,
+        balayage.p321_torsion_du_balayage,
+        conges.p245_conge_prolonge_sur_un_bord_lisse,
+        corps.p246_exporter_tous_les_corps,
+        corps.p247_repeter_selon_un_autre_corps,
+        corps.p248_supprimer_ce_qu_une_repetition_repete,
+        corps.p250_symetrie_de_corps_par_une_face,
+        corps.p251_symetrie_de_corps_fusionnee,
+        revolution.p310_revolution_jusqu_a_la_face,
+        revolution.p311_revolution_a_paroi_mince,
+        coques.p340_coque_plusieurs_epaisseurs,
+        coques.p341_coque_plusieurs_epaisseurs_reeditee,
+        coques.p342_coque_plusieurs_epaisseurs_suit,
+        courbes.p330_repetition_le_long_d_une_courbe,
+        courbes.p331_repetition_le_long_du_bord,
+        courbes.p332_repetition_bossage_et_helice,
+        courbes.p333_aretes_suivies,
+        courbes.p334_repetition_change_de_matiere,
+        courbes.p335_repeter_une_repetition_sur_courbe,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

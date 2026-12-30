@@ -81,7 +81,8 @@ class TreeMixin:
                 if order[dep.Name] > order[obj.Name]:
                     raise KernelError(
                         "réordonner : « {} » dépend de « {} », qui viendrait "
-                        "après".format(obj.Label, dep.Label))
+                        "après".format(self._thin_owner(obj).Label,
+                                       self._thin_owner(dep).Label))
         self._picks_strict = True
         try:
             # Les outils figés des étapes cachées suivent leur source.
@@ -91,7 +92,8 @@ class TreeMixin:
         finally:
             self._picks_strict = False
         broken = [o.Label for b in self._history_bodies() for o in b.Group
-                  if "Invalid" in (o.State or ()) or self._fillet_failed(o)]
+                  if "Invalid" in (o.State or ()) or self._fillet_failed(o)
+                  or self._merged_mirror_failed(o)]
         if broken:
             raise KernelError(
                 "réordonner : l'arbre ne se reconstruit plus ({}) — une "
@@ -867,6 +869,7 @@ class TreeMixin:
         handled = self._repetition_delete(obj)
         if handled is not None:
             return handled
+        self._release_repeated(obj)
         leftovers = self._scope_before_delete(obj)
         label = obj.Label
         if obj.TypeId == "PartDesign::Body":
@@ -1104,7 +1107,9 @@ class TreeMixin:
             visible_dep_subs,
             visible_deps,
         )
-        outs = [o.Name for o in (getattr(obj, "OutList", None) or ())]
+        outs = [o.Name for o in map(
+            self._repeat_source, getattr(obj, "OutList", None) or ())
+            if o is not None]
         _, source = self._thin_chain(obj)
         if source is not None:
             # Paroi mince : l'arête va à l'esquisse, pas au profil caché.
@@ -1131,8 +1136,10 @@ class TreeMixin:
         labels = {o.Name: o.Label for o in body.Group}
         # Les esquisses du corps, puis celles d'autres corps qu'une
         # fonction d'ici prend par un liant : elles se rangent sous elle.
+        # Le profil rond d'un balayage, caché, reste hors arbre.
         sketches = [o for o in body.Group
-                    if o.TypeId == "Sketcher::SketchObject"]
+                    if o.TypeId == "Sketcher::SketchObject"
+                    and not self._is_thin_helper(o)]
         for name, owner in consumed.items():
             other = self._doc.getObject(name)
             if (owner in labels and other is not None
@@ -1453,6 +1460,14 @@ class TreeMixin:
                 item["kind"] = label_for_type("PartDesign::Fillet", self.lang)
                 item["dressup"] = {"edges": fillet.pop("edges")}
                 item["multi_fillet"] = fillet
+            shell = (self._multi_shell_state(obj)
+                     if self._is_multi_shell(obj) else None)
+            if shell is not None:
+                # De même pour une coque à plusieurs épaisseurs.
+                item["type_key"] = type_key_for("PartDesign::Thickness")
+                item["kind"] = label_for_type("PartDesign::Thickness",
+                                              self.lang)
+                item["shell"] = shell
             vchamfer = getattr(obj, "FreeSolidVchamferspec", "")
             if vchamfer:
                 from engine.vertexchamfer import parse_spec
@@ -1478,6 +1493,11 @@ class TreeMixin:
             if table is not None:
                 # Répétition pilotée par table : décalages et fonctions.
                 item["table_pattern"] = table
+            mirrored = self._merged_mirror_state(obj)
+            if mirrored is not None:
+                # Symétrie de corps fusionnée : son plan se re-choisit.
+                item["kind"] = self._t("Symétrie de corps")
+                item["body_mirror"] = mirrored
             deleted = getattr(obj, "FreeSolidDeletefaces", "")
             if deleted:
                 item["delete_face"] = {"faces": [

@@ -436,7 +436,8 @@ class SurfaceCommonMixin:
         changed = False
         failures = self.__dict__.setdefault("_frozen_failures", {})
         for obj in doc.Objects:
-            failures.pop(obj.Name, None)  # la dernière passe décide
+            if not getattr(obj, "FreeSolidMirspec", ""):
+                failures.pop(obj.Name, None)  # la dernière passe décide
             if self._is_rib_feature(obj):
                 try:
                     changed = self._refresh_rib(obj) or changed
@@ -567,7 +568,8 @@ class SurfaceCommonMixin:
                          or getattr(obj, "FreeSolidReplacebase", "")
                          or getattr(obj, "FreeSolidVchamferbase", "")
                          or getattr(obj, "FreeSolidRibbase", "")
-                         or getattr(obj, "FreeSolidSpatbase", ""))
+                         or getattr(obj, "FreeSolidSpatbase", "")
+                         or getattr(obj, "FreeSolidMirbase", ""))
             if not base_name:
                 continue
             base = doc.getObject(base_name)
@@ -582,6 +584,9 @@ class SurfaceCommonMixin:
                 stamps = {"vchamfer": obj.FreeSolidVchamfer}
             elif getattr(obj, "FreeSolidRibbase", ""):
                 stamps = {"rib": obj.FreeSolidRib}
+            elif getattr(obj, "FreeSolidMirbase", ""):
+                stamps = (self._merged_mirror_stamps(obj, base)
+                          if base is not None else {})
             elif getattr(obj, "FreeSolidSpatbase", ""):
                 stamps = {"spat": self._curve_pattern_followed(obj)}
             elif getattr(obj, "FreeSolidDefeatbase", ""):
@@ -591,27 +596,31 @@ class SurfaceCommonMixin:
                           "replacesurface": obj.FreeSolidReplacesurface}
             if base is None or not getattr(base, "Shape", None):
                 continue
+            # Une symétrie fusionnée en échec se dit sur sa ligne.
+            line = ((self._frozen_owner(obj) or obj)
+                    if getattr(obj, "FreeSolidMirbase", "") else obj)
+            failures.pop(line.Name, None)
             try:
                 result = self._frozen_result(stamps, base.Shape)
             except Exception as exc:  # noqa: BLE001
-                self._frozen_fail(obj, exc)
+                self._frozen_fail(line, exc)
                 continue
-            old = obj.Shape
-            if (old.isNull() or len(old.Faces) != len(result.Faces)
-                    or abs(old.Volume - result.Volume) > 1e-9
-                    or abs(old.Area - result.Area) > 1e-9
-                    or ("spat" in stamps
-                        and self._faces_moved(old, result))):
+            if self._frozen_moved(obj.Shape, result):
                 obj.Shape = result
                 changed = True
         return changed
 
     @staticmethod
-    def _faces_moved(old, new):
-        """Des copies déplacées gardent le volume et l'aire : seules leurs
-        faces disent qu'elles ont bougé."""
-        return any((a.CenterOfMass - b.CenterOfMass).Length > 1e-6
-                   for a, b in zip(old.Faces, new.Faces))
+    def _frozen_moved(old, new):
+        """La forme recalculée diffère-t-elle de l'ancienne ? Ses sommets
+        comptent : un trou déplacé garde le volume et l'aire."""
+        if (old.isNull() or len(old.Faces) != len(new.Faces)
+                or len(old.Vertexes) != len(new.Vertexes)
+                or abs(old.Volume - new.Volume) > 1e-9
+                or abs(old.Area - new.Area) > 1e-9):
+            return True
+        return any((a.Point - b.Point).Length > 1e-7
+                   for a, b in zip(old.Vertexes, new.Vertexes))
 
     def _frozen_fail(self, obj, exc):
         """Une forme figée qui ne se recalcule plus garde l'ancienne : on

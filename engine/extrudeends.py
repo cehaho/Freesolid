@@ -227,13 +227,23 @@ class ExtrudeEndsMixin:
 
     def _extrude_way(self, obj):
         """``(points du profil au départ, sens)`` d'une extrusion."""
-        import Part
         App = self._app()
         sketch = self._profile_sketch(obj)
         normal = sketch.Placement.Rotation.multVec(App.Vector(0, 0, 1))
         link = obj.Profile
         profile = link[0] if isinstance(link, tuple) else link
-        shape = profile.Shape
+        points = self._profile_points(profile.Shape)
+        shift = self._start_shift(obj, sketch.Placement.Base, normal)
+        away = -1 if obj.TypeId == "PartDesign::Pocket" else 1
+        if getattr(obj, "Reversed", False):
+            away = -away
+        return [p + shift for p in points], normal * away
+
+    @staticmethod
+    def _profile_points(shape):
+        """Une grille de points dans le profil ``shape``, ou sur ses arêtes
+        s'il est ouvert."""
+        import Part
         points = []
         try:
             face = (shape if shape.Faces else Part.makeFace(
@@ -251,11 +261,7 @@ class ExtrudeEndsMixin:
         if not points:
             for edge in shape.Edges:
                 points += edge.discretize(7)[1:-1]
-        shift = self._start_shift(obj, sketch.Placement.Base, normal)
-        away = -1 if obj.TypeId == "PartDesign::Pocket" else 1
-        if getattr(obj, "Reversed", False):
-            away = -away
-        return [p + shift for p in points], normal * away
+        return points
 
     @staticmethod
     def _faces_ahead(shape, points, way):

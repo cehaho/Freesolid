@@ -548,8 +548,7 @@ class CurvePatternMixin:
             self._refuse_later_source(
                 owner, self._pattern_curve(values["curve"]))
         if "features" in values:
-            names = [obj.Name for obj in
-                     self._pattern_originals(values["features"])]
+            names = self._earlier_originals(owner, values["features"])
         chosen = self._curve_pattern_spec(values, base.Shape, names,
                                           before=parse_curve(source))
         spec = format_spec(format_curve(chosen), names)

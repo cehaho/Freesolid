@@ -8,6 +8,7 @@ fonctions.
 
 from engine.kernel import Kernel, KernelError, UPWARD_Z
 from engine.ops import INDEXED, REPLAYERS
+from engine.revolvesides import stops_at_face
 
 
 #: Ce que ``get_params`` + le profil suffisent à reconstituer — dérivé du
@@ -440,6 +441,11 @@ def _profile_name(kernel, obj):
         # Son rejeu partirait de l'esquisse, ou s'arrêterait à sa longueur.
         raise KernelError("capture refusée : {} part d'ailleurs que de son "
                           "esquisse, ou s'arrête à un sommet ou à un corps"
+                          .format(obj.Label))
+    if (obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove")
+            and stops_at_face(obj)):
+        # Son rejeu tournerait de son angle, sans s'arrêter.
+        raise KernelError("capture refusée : {} s'arrête sur une face"
                           .format(obj.Label))
     if kernel._profile_copy_of(obj) is not None:
         sketch, _ = kernel._profile_of(obj)

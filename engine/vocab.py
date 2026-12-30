@@ -232,6 +232,7 @@ _REVOLVED_PARAM_KEYS = {
     "Angle": "angle", "Reversed": "reversed", "Midplane": "midplane",
     "axis": "axis", "Angle2": "angle2",
     "Thickness": "thinT", "Thickness2": "thinT2", "CapThickness": "thinCapT",
+    "FreeSolidThinReversed": "thinReversed",
 }
 _HELIX_PARAM_KEYS = {"Pitch": "pitch", "Height": "height", "Angle": "angle"}
 _DISTANCE_PARAM_KEYS = {"Value": "distance"}
@@ -285,6 +286,7 @@ PARAM_KEYS_DEFAULT: dict[str, str] = {
     "Value": "value", "Occurrences": "count", "Diameter": "diameter",
     "Depth": "depth", "HoleCutDiameter": "cutDiameter",
     "HoleCutDepth": "cutDepth", "Pitch": "pitch", "Height": "height",
+    "Twist": "twist",
 }
 
 

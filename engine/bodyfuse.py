@@ -430,6 +430,11 @@ class BodyFuseMixin:
                  if feature.TypeId == "PartDesign::Revolution" else None)
         swept = feature.TypeId in self._SWEPT_TYPES
         sketch, subs = (None, ()) if swept else self._profile_of(feature)
+        if token is not None:
+            from engine.revolvesides import stops_at_face
+            if stops_at_face(feature):
+                raise KernelError(self._NEW_BODY_BY_ANGLE)
+            sketch = self._profile_sketch(feature) or sketch
         # Le profil est l'esquisse même, pas un liant (paroi mince, autre
         # corps) qui part avec la fonction.
         direct = (getattr(sketch, "TypeId", "") == "Sketcher::SketchObject"
@@ -460,6 +465,10 @@ class BodyFuseMixin:
             made.addObject(obj)
         for prop, value in links.items():
             self._set_link(feature, prop, value)
+        if links and self._sweep_round(feature) is not None:
+            # Le cercle caché suit la trajectoire du corps neuf.
+            self._aim_sweep_round(self._sweep_round(feature),
+                                  self._as_object(feature.Spine))
         if direct:
             copy = next(h for h in new
                         if h.TypeId == "PartDesign::SubShapeBinder")
