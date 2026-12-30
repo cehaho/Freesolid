@@ -82,11 +82,14 @@ class TreeMixin:
                     raise KernelError(
                         "réordonner : « {} » dépend de « {} », qui viendrait "
                         "après".format(obj.Label, dep.Label))
+        self._picks_strict = True
         try:
             # Les outils figés des étapes cachées suivent leur source.
             self._recompute()
         except KernelError:
             pass  # refusé ci-dessous, en nommant ce qui casse
+        finally:
+            self._picks_strict = False
         broken = [o.Label for b in self._history_bodies() for o in b.Group
                   if "Invalid" in (o.State or ())]
         if broken:
@@ -1298,6 +1301,12 @@ class TreeMixin:
                 "has_params": self._has_params(obj),
                 "suppressible": self._is_suppressible(obj),
             }
+            lost = self._lost_problem(obj)
+            if lost is not None:
+                # Un habillage qui a perdu des arêtes ou des faces : toutes,
+                # il est en erreur ; une partie, un avertissement.
+                item["problem"] = lost[0]
+                item["error" if lost[1] else "warning"] = True
             if self._is_disabled(obj):
                 # Une esquisse emportée par une désactivation le dit
                 # aussi, sans se désactiver seule.
@@ -1385,16 +1394,16 @@ class TreeMixin:
             if obj.TypeId == "PartDesign::Thickness":
                 item["shell"] = {"outward": not bool(obj.Reversed)}
                 faces = self._base_face_ids(obj)
-                if faces:
+                if faces or self._lost_all(obj):
                     # Les faces ouvertes : la réédition les re-choisit sur
                     # la pièce à son rang.
-                    item["shell"]["faces"] = faces
+                    item["shell"]["faces"] = faces or []
             if obj.TypeId == "PartDesign::Draft":
                 faces = self._base_face_ids(obj)
-                if faces:
+                if faces or self._lost_all(obj):
                     item["draft"] = {
-                        "faces": faces,
-                        "face": faces[0],
+                        "faces": faces or [],
+                        "face": faces[0] if faces else None,
                         "neutral": self._draft_neutral_token(obj),
                         "neutral_face": self._draft_neutral_face_id(obj),
                         "reversed": bool(getattr(obj, "Reversed", False))}

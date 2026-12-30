@@ -2,6 +2,7 @@
 // `assemblyState` et `asmGroup` restent dans main.js (le survol et le
 // menu les lisent) et sont mis à jour via ctx.
 
+import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
 import { num } from "./num.js";
 
@@ -158,6 +159,7 @@ export function installAssembly(ctx) {
     ctx.lastClearedSelections = false;
     startProgressWatch();
     let ok = false;
+    let problem = null;
     try {
       const tree = await treePromise;
       if (gen !== ctx.viewGen) return;
@@ -168,6 +170,7 @@ export function installAssembly(ctx) {
         if (gen !== ctx.viewGen) return;
         showAssemblyMeshes(meshes);
       } else {
+        problem = newTreeProblem(ctx.lastTree, tree);
         renderTree(tree);
         await updateViewport(gen);
         if (gen !== ctx.viewGen) return;
@@ -179,7 +182,9 @@ export function installAssembly(ctx) {
     } finally {
       stopProgressWatch();
     }
-    if (ok) say("À jour.");
+    // Accepté, mais une fonction y a perdu des arêtes : on le dit.
+    if (problem) sayUntilAck(problem);
+    else if (ok) say("À jour.");
   }
 
   function renderAssemblyTree(tree) {

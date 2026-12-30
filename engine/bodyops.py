@@ -25,6 +25,8 @@ importent le noyau à l'appel.
 
 import json
 
+from engine.pickrepair import match_pick, split_sub
+
 BODYOP_PROP = "FreeSolidBodyOp"
 #: Sur une étape cachée ou la base d'un corps né : le nom de l'hôte.
 BODYOP_OF = "FreeSolidBodyOpOf"
@@ -223,6 +225,7 @@ class BodyOpsMixin:
         self._resolve_body_op(spec)
         doc = self._require_doc()
         empty = not self._body_has_solid(self._require_body())
+        noted = dict(self._picks or {})
         host = doc.addObject("App::FeaturePython", "BodyOp")
         host.Label = (os.path.splitext(os.path.basename(spec["path"]))[0]
                       if op == "insert" else self._t(BODYOP_LABELS[op]))
@@ -236,6 +239,7 @@ class BodyOpsMixin:
             self._recompute()
         except KernelError:
             self._drop_body_op(host)
+            self._picks = noted
             self._recompute()
             raise
         if op == "insert" and empty:
@@ -407,8 +411,11 @@ class BodyOpsMixin:
         for name, shape in steps.items():
             part = parts.get(name)
             if part is None:
-                self._add_body_op_part(host, doc.getObject(name),
-                                       bases[name], shape)
+                body = doc.getObject(name)
+                part = self._add_body_op_part(host, body, bases[name], shape)
+                carry = self._body_op_carry(spec, bases.values())
+                if carry is not None:
+                    self._carry_picks(body, part, bases[name].Shape, carry)
                 changed = True
             elif not getattr(part, "Suppressed", False):
                 if self._put_shape(part, shape, force):
@@ -504,6 +511,9 @@ class BodyOpsMixin:
         avait avant elle."""
         body = part.getParentGeoFeatureGroup()
         base = part.BaseFeature
+        if base is not None:
+            self._carry_picks(body, part, part.Shape,
+                              same_rank(part.Shape, base.Shape))
         if body.Tip is part:
             body.Tip = base
         self._relink_chain(body, [part], base)
@@ -609,6 +619,21 @@ class BodyOpsMixin:
                     "{} ({})".format(body.Label, index + 1), looks)
                 step = placement.multiply(step)
         return {}, born
+
+    def _body_op_carry(self, spec, bases):
+        """Où la fonction mène ce qu'elle change, ``forme -> forme`` ; None
+        quand elle ne bouge rien (copies, coupe)."""
+        shapes = [base.Shape for base in bases]
+        uniform = True
+        if spec["op"] == "scale":
+            matrix, uniform = self._scale_matrix(spec, shapes)
+        elif spec["op"] == "move" and not spec["copies"]:
+            matrix = self._move_placement(spec, shapes).toMatrix()
+        else:
+            return None
+        if uniform:
+            return lambda shape: shape.transformed(matrix, True, True)
+        return lambda shape: shape.transformGeometry(matrix)
 
     @staticmethod
     def _op_center(spec, shapes):
@@ -917,6 +942,20 @@ def copy_key_of(host, key):
     """Repère d'un corps né d'une fonction (``bodypattern.copy_key``)."""
     from engine.bodypattern import copy_key
     return copy_key(host, *key)
+
+
+def same_rank(old, new):
+    """``forme -> forme`` : la face ou l'arête de ``new`` au rang qu'elle a
+    dans ``old``. Un déplacement ou une échelle garde les rangs."""
+    def carry(part):
+        kind = part.ShapeType
+        olds, news = ((old.Edges, new.Edges) if kind == "Edge"
+                      else (old.Faces, new.Faces))
+        names = match_pick((kind, part), old)
+        if len(olds) != len(news) or not names:
+            return part
+        return news[split_sub(names[0])[1] - 1]
+    return carry
 
 
 def _stable_names(shape):
