@@ -34,6 +34,8 @@ import {
   patternEditGroups, patternEditValues, patternFeaturesPick,
   patternFeaturesValues, patternSourcesPick, tableOffsetsGroup,
   tableOffsetsValues, patternSourcesValues,
+  curvePatternGroups, curvePatternPicks, curvePatternProblem,
+  curvePatternValues, patternCurvePick, patternCurveRow,
   BODY_PATTERN_TYPES, bodyZoneRow,
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
@@ -1753,6 +1755,7 @@ export function installTree(ctx) {
           : feature.rib ? "rib"
           : feature.sketch_pattern ? "sketch_pattern"
           : feature.table_pattern ? "table_pattern"
+          : feature.curve_pattern ? "curve_pattern"
           : feature.body_mirror ? "mirror"
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
@@ -3238,6 +3241,29 @@ export function installTree(ctx) {
     });
   }
 
+  /** Répétition le long d'une courbe : ses fonctions, sa courbe et ses
+   *  réglages. */
+  function editCurvePattern(feature) {
+    const state = feature.curve_pattern;
+    const path = patternCurvePick(state);
+    return editAtRank(feature, {
+      icon: "curve_pattern",
+      zone: {
+        label: "Fonctions à répéter",
+        row: { type: "selection", key: "features", accepts: ["feature"],
+               multiple: true, hint: "Cliquez les fonctions dans l'arbre",
+               value: patternFeaturesPick(state, ctx.lastTree) },
+        changed: (v) => curvePatternPicks(v, state),
+        missing: curvePatternProblem,
+        select: () => path?.edges && ctx.selectEdgeIds?.(path.edges),
+      },
+      groups: [{ label: "Courbe", rows: [patternCurveRow(path)] },
+               ...curvePatternGroups(state)],
+      values: (v) => curvePatternValues(v, state),
+      problem: () => "Valeurs invalides",
+    });
+  }
+
   /** Symétrie de corps fusionnée : son plan, re-choisi sur la pièce à
    *  son rang. */
   function editBodyMirror(feature) {
@@ -3489,6 +3515,7 @@ export function installTree(ctx) {
     rib: editRib,
     sketch_pattern: editSketchPattern,
     table_pattern: editTablePattern,
+    curve_pattern: editCurvePattern,
     body_mirror: editBodyMirror,
     reference: (feature) => editReference(feature),
     text: editText,
