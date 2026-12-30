@@ -13,7 +13,7 @@ import { t } from "./i18n.js";
 import { DISPLAY_STYLES } from "./display.js";
 import { ANGLE_STEP, SNAP_KINDS } from "./sketchsnap.js";
 
-export const REPO_URL = "https://github.com/Emilien-Etadam/Freesolid";
+export const REPO_URL = "https://github.com/cehaho/Freesolid";
 const RELEASES_URL = REPO_URL + "/releases";
 export const ISSUES_URL = REPO_URL + "/issues";
 const LICENSE_URL = REPO_URL + "/blob/main/LICENSE";

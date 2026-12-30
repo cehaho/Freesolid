@@ -88,7 +88,7 @@ l'accord de son auteur.
 
 | Source | Intégrable dans FreeSolid | Remontable à FreeCAD | Exemple |
 |---|---|---|---|
-| **Nos propres lignes** | oui | **oui** — l'auteur les cède sous LGPL | `engine/guard.py`, `engine/replay.py` ; [OpenSW](https://github.com/Emilien-Etadam/OpenSW), même auteur |
+| **Nos propres lignes** | oui | **oui** — l'auteur les cède sous LGPL | `engine/guard.py`, `engine/replay.py` ; [OpenSW](https://github.com/cehaho/OpenSW), même auteur |
 | **LGPL-2.1(-or-later)** | oui, sans effet de bord | **oui** | [`j8sr0230/Nodes`](https://github.com/j8sr0230/Nodes) et son modèle `awkward` |
 | **MIT / BSD** | oui, avec attribution | **oui** (relicenciable en LGPL) | [`pboyer/verb`](https://github.com/pboyer/verb) (NURBS), [`sandraschi/freecad-mcp`](https://github.com/sandraschi/freecad-mcp), [SolidNode](https://github.com/malandereideen/solidnode) (nœuds) |
 | **Apache-2.0** | oui — Apache-2.0 entre dans l'AGPL-3.0 | **non** | [`vcad`](https://github.com/ecto/vcad) |
