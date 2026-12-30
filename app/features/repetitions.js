@@ -2,7 +2,9 @@
 
 import { num } from "../num.js";
 import { occurrenceItem } from "../occurrences.js";
-import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
+import {
+  bodyZoneRow, bodyZoneValue, edgeParams, edgePick, sameEdge, zoneNames,
+} from "./commun.js";
 import { withSketchProfile } from "./volumes.js";
 
 // ---------- répétitions et symétrie ----------
@@ -163,7 +165,10 @@ export function patternFeaturesParams(v) {
   return items.length ? { features: items.map((i) => i.name) } : {};
 }
 
-export function patternDirectionRows(defaultAxis, { circular = false } = {}) {
+/** `otherBody(v)` : l'arête peut être celle d'un autre corps. Répéter des
+ *  corps le permet ; une répétition de fonctions reste dans le sien. */
+export function patternDirectionRows(defaultAxis, { circular = false,
+  otherBody = repeatsBodies } = {}) {
   return [
     { type: "select", key: "dirKind", value: "axis",
       options: [["axis", "Axe d'origine"], ["edge", "Arête"]] },
@@ -172,7 +177,8 @@ export function patternDirectionRows(defaultAxis, { circular = false } = {}) {
       showIf: (v) => v.dirKind !== "edge" },
     // Comme dans les modeleurs courants, cliquer une arête donne la
     // direction, même quand la liste est sur un axe d'origine.
-    { type: "selection", key: "edge", accepts: ["edges"],
+    { type: "selection", key: "edge", accepts: ["edges", "otheredge"],
+      takes: (kind, v) => kind !== "otheredge" || otherBody(v),
       hint: circular ? "Cliquez une arête droite ou circulaire"
         : "Cliquez une arête droite",
       reveal: { key: "dirKind", value: "edge" },
@@ -187,13 +193,9 @@ export function patternDirectionRows(defaultAxis, { circular = false } = {}) {
  *  dans la vue ou l'arbre (la liste passe alors sur « Face ou plan de
  *  référence »). `pick` : la face (numéro) ou le plan
  *  (`{ kind: "datum", name, label }`) déjà choisi. */
-export function mirrorPlaneRows(plane = "YZ", pick = null,
-                                { faces = true } = {}) {
+export function mirrorPlaneRows(plane = "YZ", pick = null) {
   const origin = [["YZ", "Plan de droite"], ["XZ", "Plan de face"],
                   ["XY", "Plan de dessus"]];
-  if (!faces) {
-    return [{ type: "select", key: "plane", value: plane, options: origin }];
-  }
   const value = Number.isInteger(pick) ? { kind: "face", face: pick }
     : pick?.kind === "datum" ? pick : null;
   return [
@@ -225,6 +227,24 @@ export function mirrorPlaneParams(v) {
   return Number.isInteger(face) ? { face } : null;
 }
 
+/** Symétrie d'un corps : à part, ou fondue avec sa source. */
+function mirrorMergeGroup() {
+  return {
+    label: "Résultat",
+    showIf: repeatsBodies,
+    rows: [
+      { type: "check", key: "merge", label: "Fusionner", value: false },
+      { type: "note", readonly: true,
+        text: "Le corps et sa copie, qui doivent se toucher, n'en font qu'un",
+        showIf: (v) => !!v.merge },
+    ],
+  };
+}
+
+const MERGE_ONE_BODY = "« Fusionner » : un seul corps à la fois";
+const mergesTooMany = (v) => repeatsBodies(v) && !!v.merge
+  && patternBodiesParams(v).length > 1;
+
 /** Deuxième direction d'un réseau linéaire → params, null si invalide. */
 export function linearSecondDirection(v) {
   const length2 = num(v.length2);
@@ -243,8 +263,8 @@ function patternModeRow(value) {
 
 export function patternDirectionParams(v) {
   const params = { reversed: !!v.reversed };
-  const edge = v.edge?.edges?.[0];
-  if (v.dirKind === "edge" && edge != null) params.edge = edge;
+  const edge = v.dirKind === "edge" ? edgeParams(v.edge) : null;
+  if (edge) Object.assign(params, edge);
   else params.axis = v.axis;
   return params;
 }
@@ -402,20 +422,16 @@ export const REPETITIONS = [
         label: "Plan de symétrie",
         rows: mirrorPlaneFromSelection(ctx),
       },
+      mirrorMergeGroup(),
     ]),
     build: (v, ctx) => {
-      // Un corps se symétrise par rapport à un plan d'origine seulement.
-      if (repeatsBodies(v)) {
-        return v.plane === "face" ? null
-          : patternBuild(v, ctx, "add_mirror", "mirror", { plane: v.plane });
-      }
       const plane = mirrorPlaneParams(v);
-      return plane ? patternBuild(v, ctx, "add_mirror", "mirror", plane) : null;
+      if (!plane || mergesTooMany(v)) return null;
+      return patternBuild(v, ctx, "add_mirror", "mirror",
+        repeatsBodies(v) && v.merge ? { ...plane, merge: true } : plane);
     },
     invalid: (v) => {
-      if (v.plane === "face" && repeatsBodies(v)) {
-        return "Un corps se symétrise par rapport à un plan d'origine";
-      }
+      if (mergesTooMany(v)) return MERGE_ONE_BODY;
       if (v.plane === "face" && !mirrorPlaneParams(v)) {
         return "Cliquez une face plane ou un plan de référence";
       }
@@ -492,8 +508,10 @@ const lostDirection = (pattern) => !pattern?.axis
 
 /** Rangées de la direction d'une répétition rééditée : axe d'origine ou
  *  arête (remplie de la sienne), et son sens. */
-function directionEditRows(pattern, { circular = false } = {}) {
-  const rows = patternDirectionRows(pattern?.axis ?? "X", { circular });
+function directionEditRows(pattern, { circular = false,
+                                      bodies = false } = {}) {
+  const rows = patternDirectionRows(pattern?.axis ?? "X",
+    { circular, otherBody: () => bodies });
   const edge = pattern?.edge;
   return rows.map((row) => {
     if (row.key === "dirKind") {
@@ -503,7 +521,7 @@ function directionEditRows(pattern, { circular = false } = {}) {
                  ? "edge" : "axis" };
     }
     if (row.key === "edge" && Number.isInteger(edge)) {
-      return { ...row, value: { kind: "edges", edges: [edge] } };
+      return { ...row, value: edgePick(pattern) };
     }
     if (row.key === "reversed") return { ...row, value: !!pattern?.reversed };
     return row;
@@ -519,22 +537,20 @@ export function patternEditGroups(pattern, typeKey, dims = [],
                                   { bodies = false, skips = true } = {}) {
   if (typeKey === "mirror") {
     // Une face qui n'est plus sur la pièce : « Face ou plan de
-    // référence », zone vide. Un corps se symétrise par rapport à un plan
-    // d'origine seulement.
-    const onFace = !bodies && !pattern?.plane;
+    // référence », zone vide.
+    const onFace = !pattern?.plane;
     const pick = pattern?.datum
       ? { kind: "datum", name: pattern.datum,
           label: pattern.datum_label ?? pattern.datum }
       : pattern?.face ?? null;
     return [{ label: "Plan de symétrie", rows: mirrorPlaneRows(
-      onFace ? "face" : pattern?.plane ?? "YZ", pick,
-      { faces: !bodies }) },
+      onFace ? "face" : pattern.plane, pick) },
     ...(dims.length ? [{ label: "Paramètres", rows: dims }] : [])];
   }
   const polar = typeKey === "polar_pattern";
   const linear = typeKey === "linear_pattern";
   const groups = [{ label: polar ? "Axe" : "Direction 1", rows: [
-    ...directionEditRows(pattern, { circular: polar }),
+    ...directionEditRows(pattern, { circular: polar, bodies }),
     ...(linear ? [patternModeRow(pattern?.mode ?? "extent")] : []),
     ...dims] }];
   if (linear) {
@@ -581,10 +597,10 @@ export function patternEditValues(v, pattern, typeKey) {
   }
   const values = {};
   if (v.dirKind === "edge") {
-    const edge = v.edge?.edges?.[0];
-    if (!Number.isInteger(edge)) {
+    const edge = edgeParams(v.edge);
+    if (!edge) {
       if (!lostDirection(pattern)) return null;
-    } else if (edge !== pattern?.edge) values.edge = edge;
+    } else if (!sameEdge(edge, pattern)) Object.assign(values, edge);
   } else if (v.axis !== pattern?.axis || Number.isInteger(pattern?.edge)) {
     values.axis = v.axis;
   }

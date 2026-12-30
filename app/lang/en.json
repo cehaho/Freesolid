@@ -353,7 +353,8 @@
  "Plan de droite": "Right Plane",
  "Face ou plan de référence": "Face or reference plane",
  "Cliquez une face plane ou un plan de référence": "Click a planar face or a reference plane",
- "Un corps se symétrise par rapport à un plan d'origine": "A body mirrors about an origin plane only",
+ "Le corps et sa copie, qui doivent se toucher, n'en font qu'un": "The body and its copy, which must touch, become one",
+ "« Fusionner » : un seul corps à la fois": "“Merge”: one body at a time",
  "Plan de face": "Front Plane",
  "Plan de référence": "Reference Plane",
  "Plan de référence — décalé d'un plan ou d'une face": "Reference Plane — offset from a plane or a face",
@@ -647,6 +648,11 @@
  "Cliquez les fonctions dans l'arbre": "Click the features in the tree",
  "Valeurs du perçage invalides": "Invalid hole values",
  "Lissage : au moins deux profils": "Loft: at least two profiles",
+ "Rond, sans esquisse": "Circular, no sketch",
+ "Torsion": "Twist",
+ "Balayage : choisissez la trajectoire": "Sweep: choose the path",
+ "Balayage : diamètre positif attendu": "Sweep: a positive diameter is required",
+ "Balayage : torsion invalide": "Sweep: invalid twist",
  "Balayage : un profil puis une trajectoire (différents)": "Sweep: a profile then a path (different)",
  "Pas et hauteur positifs, angle entre -90° et 90°": "Pitch and height positive, angle between -90° and 90°",
  "Paramètres du congé": "Fillet parameters",
@@ -1657,6 +1663,7 @@
  "Deux directions": "Two directions",
  "Cliquez une arête droite pour l'axe": "Click a straight edge for the axis",
  "Les deux angles dépassent un tour": "The two angles exceed one turn",
+ "Nouveau corps : la révolution se donne par son angle": "New body: the revolve is set by its angle",
  "Mouvement": "Motion",
  "Autour de": "About",
  "Centre de masse": "Center of mass",
@@ -1780,5 +1787,7 @@
  "Rayon primitif": "Pitch radius",
  "Cliquez une face de chaque composant": "Click a face of each component",
  "Distance : un nombre positif ou nul": "Distance: zero or a positive number",
- "Rayons et pas : des nombres positifs": "Radii and pitch: positive numbers"
+ "Rayons et pas : des nombres positifs": "Radii and pitch: positive numbers",
+ "corps masqués non exportés : {n}": "hidden bodies not exported: {n}",
+ "Terminez ou annulez d'abord la commande ouverte": "Finish or cancel the open command first"
 }

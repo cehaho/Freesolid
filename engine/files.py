@@ -79,18 +79,22 @@ class FilesMixin:
     def export_part(self, path):
         """Export STL (impression 3D) ou STEP (échange CAO), par extension.
 
-        Exports the body's current shape — what the viewport shows is what
-        the printer gets.
+        Exports every body of the part as it stands — what the viewport
+        shows is what the printer gets: a hidden body (or solid) stays out,
+        and ``hidden`` in the answer counts them.
         """
         import os
         from engine.kernel import (
             KernelError,
             _explain,
         )
-        body = self._require_body()
-        shape = getattr(body, "Shape", None)
-        if shape is None or not shape.Solids:
-            raise KernelError("rien à exporter — la pièce n'a pas de solide")
+        self._require_body()
+        bodies, solids, hidden = self._exported_solids()
+        if not solids:
+            raise KernelError(
+                "rien à exporter — tous les corps sont masqués" if hidden
+                else "rien à exporter — la pièce n'a pas de solide")
+        shape = self._exported_shape(bodies, solids)
         path = self._user_path(
             path, (".stl", ".step", ".3mf"), must_exist=False)
         ext = os.path.splitext(path)[1].lower()
@@ -101,7 +105,10 @@ class FilesMixin:
                 shape.exportStep(path)
             elif ext == ".3mf":
                 import Mesh
-                Mesh.export([body], path)
+                if bodies is None:
+                    Mesh.Mesh(shape.tessellate(0.1)).write(path)
+                else:
+                    Mesh.export(bodies, path)
             else:
                 raise KernelError("format inconnu « {} » — utilisez .stl, "
                                   ".step ou .3mf".format(
@@ -110,7 +117,42 @@ class FilesMixin:
             raise
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
-        return {"path": path, "size": os.path.getsize(path)}
+        return {"path": path, "size": os.path.getsize(path),
+                "bodies": len(solids), "hidden": hidden}
+
+    def _exported_solids(self):
+        """``(corps, solides, masqués)`` : les corps à exporter, leurs
+        solides, et le nombre de solides masqués laissés de côté. ``corps``
+        vaut None quand l'un d'eux n'y va pas en entier."""
+        removed = self._removed_names()
+        bodies, solids, hidden, whole = [], [], 0, True
+        for obj in self._require_doc().Objects:
+            if (obj.TypeId != "PartDesign::Body"
+                    or self._is_internal_tool(obj) or obj.Name in removed
+                    or not self._body_has_solid(obj)
+                    or self._emptied_by_suppression(obj)):
+                continue
+            own = list(obj.Shape.Solids)
+            if self._is_hidden(obj):
+                hidden += len(own)
+                continue
+            rows = self._body_solids(obj)
+            kept = [solid for i, solid in enumerate(own)
+                    if not (i < len(rows) and rows[i]["hidden"])]
+            hidden += len(own) - len(kept)
+            whole = whole and len(kept) == len(own)
+            if kept:
+                bodies.append(obj)
+                solids.extend(kept)
+        return bodies if whole else None, solids, hidden
+
+    @staticmethod
+    def _exported_shape(bodies, solids):
+        """Une seule forme pour STL et STEP."""
+        import Part
+        if bodies is not None and len(bodies) == 1:
+            return bodies[0].Shape
+        return solids[0] if len(solids) == 1 else Part.makeCompound(solids)
 
     #: Wire names for the body's origin planes — Dessus/Face/Droite in the
     #: client, following vocab.ORIGIN_PLANES (FreeCAD is Z-up).

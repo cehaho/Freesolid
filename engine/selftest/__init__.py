@@ -54,6 +54,7 @@ def _etapes():
     """Les étapes dans l'ordre d'exécution, celles des plugins comprises."""
     from engine.selftest import (
         assemblage,
+        balayage,
         conges,
         coques,
         corps,
@@ -63,6 +64,7 @@ def _etapes():
         mise_en_plan,
         noeuds,
         plans,
+        revolution,
         surfaces,
     )
     return (
@@ -331,6 +333,16 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        balayage.p320_balayage_profil_rond,
+        balayage.p321_torsion_du_balayage,
+        conges.p245_conge_prolonge_sur_un_bord_lisse,
+        corps.p246_exporter_tous_les_corps,
+        corps.p247_repeter_selon_un_autre_corps,
+        corps.p248_supprimer_ce_qu_une_repetition_repete,
+        corps.p250_symetrie_de_corps_par_une_face,
+        corps.p251_symetrie_de_corps_fusionnee,
+        revolution.p310_revolution_jusqu_a_la_face,
+        revolution.p311_revolution_a_paroi_mince,
         coques.p340_coque_plusieurs_epaisseurs,
         coques.p341_coque_plusieurs_epaisseurs_reeditee,
         coques.p342_coque_plusieurs_epaisseurs_suit,

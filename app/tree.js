@@ -20,10 +20,11 @@ import {
   holePositionValues, holePositions, holePositionsPick,
   holePositionsRow, holeProblem, textEditValues, textRows,
   revolutionGroups, revolutionEditValues, revolutionProblem,
+  revolvedLeaveProblem, thinEditInitial,
   extrudeEditInitial, extrudeEditProblem, extrudeEditValues, extrudeGroups,
   bodyChoiceGroups, bodyChoiceValues, extrudeMergeProblem,
   loftEndGroups, loftGuideGroup, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
-  sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
+  sweepEditValues, sweepOptionGroups, sweepProblem, sweepProfileRows, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
   shellEditValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
@@ -35,7 +36,7 @@ import {
   tableOffsetsValues, patternSourcesValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
-  bodyOpEditValues, bodyOpEditZone, bodyOpProblem,
+  bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
   COMBINE_TYPES, combineEditOptions, combineEditValues,
   cutOptionValues, extendPick, extendTargetValues, filletEdgesPick,
   filletEdgesValues, flattenEditValues, freeformEditValues,
@@ -143,6 +144,7 @@ export const PARAM_LABELS = {
   height: ["Hauteur", "mm"],
   radius: ["Rayon", "mm"],
   size: ["Distance", "mm"],
+  twist: ["Torsion", "°"],
   size2: ["Seconde distance", "mm"],
   angle: ["Angle", "°"],
   thinT: ["Épaisseur", "mm"],
@@ -907,6 +909,12 @@ export function installTree(ctx) {
   function moveBar(target) {
     const here = barState.slots[barState.current]?.target ?? null;
     if (!target || barMoving || sameBarTarget(target, here)) return;
+    // Une commande ouverte tient des arêtes et des faces de la pièce telle
+    // qu'elle est : la barre attend, la saisie n'est pas perdue.
+    if (panel.applicable) {
+      say("Terminez ou annulez d'abord la commande ouverte", true);
+      return;
+    }
     previousBarTarget = here;
     barMoving = true;
     Promise.resolve(refresh(target.op === "tip_to_end"
@@ -1738,6 +1746,7 @@ export function installTree(ctx) {
           : feature.rib ? "rib"
           : feature.sketch_pattern ? "sketch_pattern"
           : feature.table_pattern ? "table_pattern"
+          : feature.body_mirror ? "mirror"
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
@@ -2533,12 +2542,31 @@ export function installTree(ctx) {
     return values && { ...values, ...bodyChoiceValues(v, feature, tree) };
   }
 
-  function editRevolved(feature) {
+  /** Révolution, ajout ou enlèvement : le panneau de la création, rempli.
+   *  Quand une face peut l'arrêter, la pièce se montre à son rang
+   *  (`rank_view`) : la face d'arrivée et l'arête d'axe s'y cliquent. */
+  async function editRevolved(feature) {
     const spec = feature.revolution;
     const tree = ctx.lastTree;
     const sketch = findSketch(tree, spec.profile);
-    const build = (v) => withBodyChoices(
-      revolutionEditValues(v, spec, feature.params), v, feature, tree);
+    const toFace = !!spec.to_face || spec.cond === "face";
+    const atRank = toFace
+      ? await call("rank_view", { feature: feature.name }).catch(() => null)
+      : null;
+    if (atRank) await refresh(Promise.resolve(atRank));
+    const build = (v) => (revolvedLeaveProblem(v, feature, tree) ? null
+      : withBodyChoices(revolutionEditValues(v, spec, feature.params,
+        feature.thin), v, feature, tree));
+    const problem = (v) => revolvedLeaveProblem(v, feature, tree)
+      ?? revolutionProblem(v);
+    let applied = false;
+    const preview = (v, how) => {
+      const values = build(v);
+      schedulePreview(values
+        ? { op: "set_params",
+            params: { feature: feature.name, values } }
+        : null, how);
+    };
     panel.open({
       icon: TREE_ICONS[feature.type_key] ?? "revolve",
       title: feature.label,
@@ -2548,32 +2576,35 @@ export function installTree(ctx) {
         reversed: spec.reversed,
         midplane: spec.midplane,
         angle2: spec.angle2,
+        cond: spec.cond,
+        face: spec.face,
+        thin: thinEditInitial(feature),
+        toFace,
+        edit: true,
       }), ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
-      hint: (v) => (build(v) ? null : revolutionProblem(v)),
-      onChange: (v) => {
-        const values = build(v);
-        schedulePreview(values
-          ? { op: "set_params",
-              params: { feature: feature.name, values } }
-          : null);
-      },
+      hint: (v) => (build(v) ? null : problem(v)),
+      onChange: preview,
       // L'œil de l'en-tête, comme à la création.
-      onPreview: (on, v) => {
-        const values = on ? build(v) : null;
-        schedulePreview(values
-          ? { op: "set_params",
-              params: { feature: feature.name, values } }
-          : null);
+      onPreview: (on, v) => (on ? preview(v) : schedulePreview(null)),
+      onClose: () => {
+        // Fermé sans réédition : la barre revient (voir editAtRank).
+        setTimeout(() => {
+          if (atRank && !applied) refresh(call("rank_view_end"));
+        }, 0);
       },
       onApply: (v) => {
         const values = build(v);
         if (values === null) {
-          say(revolutionProblem(v), true);
+          say(problem(v), true);
           return;
         }
-        applyEdit(feature, v, values);
+        applied = applyEdit(feature, v, values);
       },
     });
+    // La face d'arrivée se surligne, et un clic la remplace.
+    if (atRank && spec.cond === "face" && Number.isInteger(spec.face)) {
+      ctx.selectFaceId?.(spec.face);
+    }
   }
 
   /** Extrusion ou enlèvement : le panneau de la création, rempli de ses
@@ -2685,25 +2716,24 @@ export function installTree(ctx) {
    *  zones. */
   function editSweep(feature) {
     const swept = feature.swept;
+    const problem = (v) => sweepProblem(v, feature.params);
     const tree = ctx.lastTree;
     return editAtRank(feature, {
       icon: TREE_ICONS[feature.type_key] ?? "sweep",
       zone: {
         label: "Profil",
-        row: { type: "selection", key: "profile", accepts: ["sketch"],
-               hint: "Cliquez l'esquisse du profil dans l'arbre",
-               value: sweptPick(swept.profile) },
-        changed: (v) => sweepEditValues(v, swept),
-        missing: sweepProblem,
+        rows: sweepProfileRows(swept, feature.params),
+        changed: (v) => sweepEditValues(v, swept, feature.params),
+        missing: problem,
       },
       groups: [{ label: "Trajectoire", rows: [
         { type: "selection", key: "spine", accepts: ["sketch", "surface"],
           hint: "Puis la trajectoire : une esquisse ou une spline 3D",
           value: sweptPick(swept.spine) }] },
-               ...sweepOptionGroups(swept),
+               ...sweepOptionGroups(swept, feature.params),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => withBodyChoices({}, v, feature, tree),
-      problem: sweepProblem,
+      problem,
     });
   }
 
@@ -2877,6 +2907,8 @@ export function installTree(ctx) {
    *  encore, et l'aperçu le montre réédité. Sans la vue au rang (refusée)
    *  ni zone, seuls ses réglages se rééditent, sur la pièce d'aujourd'hui.
    *
+   *  `zone` et `groups` peuvent être des fonctions : lues une fois la
+   *  pièce à son rang, elles y prennent les noms des corps.
    *  `zone` : `{ label, row, changed(v), missing, select?() }` — `changed`
    *  rend `{}` (inchangée), les valeurs `set_params` du re-choix, ou null
    *  (vide) ; `select` donne à la vue ce que la zone contient.
@@ -2888,7 +2920,9 @@ export function installTree(ctx) {
       ? await call("rank_view", { feature: feature.name }).catch(() => null)
       : null;
     if (atRank) await refresh(Promise.resolve(atRank));
-    const pick = atRank ? zone : null;
+    const read = (part) => (typeof part === "function" ? part() : part);
+    const pick = atRank ? read(zone) : null;
+    const ownGroups = read(groups);
     const build = (v) => {
       const own = values(v);
       if (own === null || !pick) return own;
@@ -2908,8 +2942,8 @@ export function installTree(ctx) {
       icon,
       title: title ?? feature.label,
       ...(note ? { note } : {}),
-      groups: pick?.after ? [...groups, ...zoneGroups]
-        : [...zoneGroups, ...groups],
+      groups: pick?.after ? [...ownGroups, ...zoneGroups]
+        : [...zoneGroups, ...ownGroups],
       hint: (v) => (build(v) ? null : missing(v)),
       onChange: (v, how) => {
         onValues?.(v);
@@ -3059,20 +3093,21 @@ export function installTree(ctx) {
     const { body_op: kind, op_state: state } = feature;
     return editAtRank(feature, {
       icon: BODY_OP_ICONS[kind],
-      ...(kind === "insert" ? {} : { zone: {
+      ...(kind === "insert" ? {} : { zone: () => ({
         label: "Corps",
         row: bodyOpEditZone(() => ctx.lastTree, state),
         changed: (v) => bodyOpBodiesValues(v, state),
         missing: (v) => (bodyOpBodiesValues(v, state) === null
           ? BODIES_MISSING : bodyOpProblem(kind, v)),
-      } }),
-      groups: bodyOpEditGroups(kind, state, { chooseFile: async () => {
-        const path = await ctx.pickFile?.("component");
-        if (!path) return;
-        panel.close({ silent: true });
-        refresh(call("set_params",
-          { feature: feature.name, values: { path } }));
-      } }),
+      }) }),
+      groups: () => bodyOpEditGroups(kind, edgeAtRank(state, ctx.lastTree), {
+        chooseFile: async () => {
+          const path = await ctx.pickFile?.("component");
+          if (!path) return;
+          panel.close({ silent: true });
+          refresh(call("set_params",
+            { feature: feature.name, values: { path } }));
+        } }),
       values: (v) => bodyOpEditValues(kind, v, state),
       problem: (v) => bodyOpProblem(kind, v),
     });
@@ -3193,6 +3228,23 @@ export function installTree(ctx) {
     });
   }
 
+  /** Symétrie de corps fusionnée : son plan, re-choisi sur la pièce à
+   *  son rang. */
+  function editBodyMirror(feature) {
+    const mirror = feature.body_mirror;
+    return editAtRank(feature, {
+      icon: "mirror",
+      zone: {
+        ...patternEditGroups(mirror, "mirror")[0],
+        changed: (v) => patternEditValues(v, mirror, "mirror"),
+        missing: "Cliquez une face plane ou un plan de référence",
+      },
+      groups: [],
+      values: () => ({}),
+      problem: () => "Cliquez une face plane ou un plan de référence",
+    });
+  }
+
   /** Nervure : épaisseur, direction et côté ; son esquisse se réédite
    *  à part (double-clic sur elle). */
   function editRib(feature) {
@@ -3305,15 +3357,15 @@ export function installTree(ctx) {
       }
       return values;
     };
-    const zone = kind ? {
+    const zone = kind ? () => ({
       label: "Corps à répéter",
       row: bodyZoneRow("sources", {
-        value: patternSourcesPick(pattern, tree),
+        value: patternSourcesPick(pattern, ctx.lastTree),
         allows: (pick) => (ctx.lastTree?.bodies ?? []).some(
           (body) => body.name === pick.name && body.has_solid === true) }),
       changed: (v) => patternSourcesValues(v.sources, pattern),
       missing: "Choisissez au moins un corps à répéter",
-    } : {
+    }) : {
       label: "Fonctions à répéter",
       row: { type: "selection", key: "features", accepts: ["feature"],
              multiple: true, hint: "Cliquez les fonctions dans l'arbre",
@@ -3331,10 +3383,10 @@ export function installTree(ctx) {
       zone,
       onValues: (v) => arrow?.update(v),
       onClosed: () => arrow?.close(),
-      groups: [...patternEditGroups(pattern, typeKey, dims,
-                                    { bodies: !!kind,
-                                      skips: tree?.can_skip !== false }),
-               ...bodyChoiceGroups(feature, tree)],
+      groups: () => [
+        ...patternEditGroups(edgeAtRank(pattern, ctx.lastTree), typeKey, dims,
+          { bodies: !!kind, skips: tree?.can_skip !== false }),
+        ...bodyChoiceGroups(feature, tree)],
       values: (v) => {
         const own = patternEditValues(v, pattern, typeKey);
         return own && withBodyChoices({ ...changedDims(v), ...own }, v,
@@ -3348,8 +3400,7 @@ export function installTree(ctx) {
       arrow.update({
         dirKind: Number.isInteger(pattern?.edge) ? "edge" : "axis",
         axis: pattern?.axis ?? "X",
-        edge: Number.isInteger(pattern?.edge)
-          ? { kind: "edges", edges: [pattern.edge] } : null,
+        edge: edgePick(pattern),
         reversed: !!pattern?.reversed,
         length: length ? String(length.expr ?? length.value) : null,
       });
@@ -3428,6 +3479,7 @@ export function installTree(ctx) {
     rib: editRib,
     sketch_pattern: editSketchPattern,
     table_pattern: editTablePattern,
+    body_mirror: editBodyMirror,
     reference: (feature) => editReference(feature),
     text: editText,
     surface_cut: (feature) => editSurfaceCut(feature),

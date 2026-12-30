@@ -183,12 +183,20 @@ describe("symétrie rééditée", () => {
       "mirror"), { mirror_face: 0 });
   });
 
-  it("une symétrie de corps ne propose que les plans d'origine", () => {
-    const groups = patternEditGroups({ plane: "XY" }, "mirror", [],
-                                     { bodies: true });
-    const rows = groups[0].rows;
-    assert.equal(rows.length, 1);
-    assert.ok(!rows[0].options.some(([value]) => value === "face"));
+  it("une symétrie de corps revient sur sa face", () => {
+    const pattern = { sources: ["Body"], plane: null, face: 3 };
+    const v = initial(patternEditGroups(pattern, "mirror", [],
+                                        { bodies: true }));
+    assert.equal(v.plane, "face");
+    assert.deepEqual(v.planeFace, { kind: "face", face: 3 });
+    assert.deepEqual(patternEditValues({ plane: "XY" }, pattern, "mirror"),
+                     { plane: "XY" });
+  });
+
+  it("fusionnée, elle a son éditeur", () => {
+    assert.equal(featureEditor({ type_key: "boolean",
+                                 body_mirror: { plane: "YZ", face: null } }),
+                 "body_mirror");
   });
 });
 

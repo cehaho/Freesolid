@@ -283,6 +283,7 @@ export function zoneTakes(row, kind, pick, values) {
     ? { ...values, [row.reveal.key]: row.reveal.value } : values;
   return row.type === "selection"
     && (row.accepts ?? ["face"]).includes(kind)
+    && (!row.takes || row.takes(kind, values))
     && (!row.showIf || row.showIf(seen))
     && (!pick || !row.allows || row.allows(pick) !== false);
 }

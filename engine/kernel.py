@@ -37,6 +37,7 @@ from engine.protocol import dangling_deps, visible_dep_subs, visible_deps  # noq
 from engine.scriptnode import evaluate as evaluate_graph  # noqa: E402
 from engine.i18n import label as _label_in       # noqa: E402
 from engine.i18n import translate as _translate  # noqa: E402
+from engine.revolvesides import stops_at_face     # noqa: E402
 from engine.vocab import label_for_type          # noqa: E402
 
 
@@ -82,9 +83,11 @@ from engine.threadlines import ThreadLinesMixin
 from engine.bodyfuse import BodyFuseMixin
 from engine.bodyscope import BodyScopeMixin
 from engine.bodyops import BODYOP_OF, BODYOP_PROP, BodyOpsMixin
+from engine.bodymirror import BodyMirrorMixin
 from engine.bodypattern import BodyPatternMixin
 from engine.loftends import LoftEndsMixin
 from engine.loftguides import LoftGuidesMixin
+from engine.sweepshape import SweepShapeMixin
 from engine.skipinstances import SkipInstancesMixin
 from engine.bodysolids import BodySolidsMixin
 from engine.removebodies import RemoveBodiesMixin
@@ -338,7 +341,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, LoftEndsMixin, LoftGuidesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, SkipInstancesMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -522,10 +525,12 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         for _ in range(8):
             changed = self._refresh_loft_sense(turned)
             changed = self._refresh_edge_axes() or changed
+            changed = self._refresh_circle_offsets() or changed
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
             changed = self._refresh_loft_guides() or changed
+            changed = self._refresh_sweeps() or changed
             changed = self._refresh_multi_fillets() or changed
             changed = self._refresh_multi_shells() or changed
             changed = self._refresh_removals() or changed
@@ -539,6 +544,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             self._report_progress("Reconstruction de l'arbre")
             self._plugins.run_after_recompute(self)
             doc.recompute()
+            self._check_face_stops()
         broken = [o for o in doc.Objects
                   if ("Invalid" in (o.State or ()) or self._frozen_failed(o))
                   and not self._is_internal_tool(o)
@@ -587,6 +593,10 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         if frozen is not None and (self._is_multi_fillet(obj)
                                    or self._is_multi_shell(obj)):
             return self._fillet_message(obj, frozen)
+        if frozen is not None and stops_at_face(obj):
+            return ("{} : En tournant, une partie du profil ne rencontre "
+                    "pas la face d'arrivée. Choisissez une face plus grande "
+                    "ou réduisez le profil.".format(obj.Label))
         if frozen is not None:
             return "{} : sa forme ne se recalcule plus ({})".format(
                 obj.Label, frozen)
@@ -1317,7 +1327,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             if made:
                 # Travail sur des corps : ceux qu'il change ou fait naître.
                 return self._bodies_mesh(self._body_op_ghost(made[-1]))
-            if op == "add_body_pattern":
+            if op == "add_body_pattern" and not params.get("merge"):
                 # Le fantôme : les corps qui apparaissent, pas le corps actif.
                 # Et où sont ses occurrences, pour celles qu'on saute.
                 mesh = self._bodies_mesh([
