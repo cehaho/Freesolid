@@ -81,7 +81,8 @@ class TreeMixin:
                 if order[dep.Name] > order[obj.Name]:
                     raise KernelError(
                         "réordonner : « {} » dépend de « {} », qui viendrait "
-                        "après".format(obj.Label, dep.Label))
+                        "après".format(self._thin_owner(obj).Label,
+                                       self._thin_owner(dep).Label))
         self._picks_strict = True
         try:
             # Les outils figés des étapes cachées suivent leur source.
@@ -154,7 +155,8 @@ class TreeMixin:
                 # Esquisse partagée : elle voyage avec sa première fonction.
                 consumed.setdefault(linked.Name, obj.Name)
             rib = (self._rib_state(obj)
-                   or self._sketch_pattern_state(obj))
+                   or self._sketch_pattern_state(obj)
+                   or self._curve_pattern_sketch(obj))
             if rib is not None:
                 # La nervure, la répétition pilotée par esquisse : leur
                 # esquisse se range sous elles.
@@ -480,7 +482,8 @@ class TreeMixin:
                 if named is not None:
                     used.add(named.Name)
             rib = (self._rib_state(obj)
-                   or self._sketch_pattern_state(obj))
+                   or self._sketch_pattern_state(obj)
+                   or self._curve_pattern_sketch(obj))
             if rib is not None:
                 used.add(rib["sketch"])
         return [o for o in body.Group
@@ -1104,7 +1107,9 @@ class TreeMixin:
             visible_dep_subs,
             visible_deps,
         )
-        outs = [o.Name for o in (getattr(obj, "OutList", None) or ())]
+        outs = [o.Name for o in map(
+            self._repeat_source, getattr(obj, "OutList", None) or ())
+            if o is not None]
         _, source = self._thin_chain(obj)
         if source is not None:
             # Paroi mince : l'arête va à l'esquisse, pas au profil caché.
@@ -1455,6 +1460,14 @@ class TreeMixin:
                 item["kind"] = label_for_type("PartDesign::Fillet", self.lang)
                 item["dressup"] = {"edges": fillet.pop("edges")}
                 item["multi_fillet"] = fillet
+            shell = (self._multi_shell_state(obj)
+                     if self._is_multi_shell(obj) else None)
+            if shell is not None:
+                # De même pour une coque à plusieurs épaisseurs.
+                item["type_key"] = type_key_for("PartDesign::Thickness")
+                item["kind"] = label_for_type("PartDesign::Thickness",
+                                              self.lang)
+                item["shell"] = shell
             vchamfer = getattr(obj, "FreeSolidVchamferspec", "")
             if vchamfer:
                 from engine.vertexchamfer import parse_spec
@@ -1472,6 +1485,10 @@ class TreeMixin:
                 # Répétition pilotée par esquisse : ses fonctions se
                 # re-choisissent ; l'esquisse se réédite à part.
                 item["sketch_pattern"] = driven
+            curve = self._curve_pattern_state(obj)
+            if curve is not None:
+                # Répétition le long d'une courbe : les mots de la création.
+                item["curve_pattern"] = curve
             table = self._table_pattern_state(obj)
             if table is not None:
                 # Répétition pilotée par table : décalages et fonctions.

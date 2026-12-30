@@ -277,6 +277,11 @@ class SurfaceSolidMixin:
             helper.addProperty("App::PropertyString", "FreeSolidThinOwner",
                                "FreeSolid", "Fonction propriétaire")
             helper.FreeSolidThinOwner = owner.Name
+        if features[:-1]:
+            # Avant ce rattachement, la deuxième forme prenait l'ajout pour
+            # sa base (``_rebase_frozen``) : les deux partent de ``tip``.
+            for frozen in created[::2]:
+                self._stamp(frozen, **stamps)
         return self.get_tree()
 
     def _frozen_steps(self, owner):
@@ -330,7 +335,8 @@ class SurfaceSolidMixin:
         if getattr(frozen, "FreeSolidSpatbase", ""):
             # Une répétition pilotée par esquisse ne numérote rien sur la
             # pièce : elle part seulement de la nouvelle fonction d'avant.
-            spec = frozen.FreeSolidSpat
+            # Le long d'arêtes, elle les retrouve.
+            spec = self._curve_pattern_rebased(frozen, before, new)
             stamps = {"spatbase": new.Name, "spat": spec}
             owned = {"spatspec": spec}
             result = {"spat": spec}
@@ -420,13 +426,20 @@ class SurfaceSolidMixin:
             stamps = {"replacebase": base.Name, "replaceface": face,
                       "replacesurface": surface}
             owned = {"replacedface": face + 1, "replacedby": surface}
-        result = self._frozen_result(stamps, base.Shape)
-        self._replace_frozen(
-            owner, base, result, stamps, owned,
+        return self._restamp_frozen(
+            owner, base.Shape, stamps, owned,
             "Supprimer la face" if deleting else "Remplacer la face")
+
+    def _restamp_frozen(self, owner, before, stamps, owned, label):
+        """La forme figée d'``owner`` recalculée sur ``before`` avec de
+        nouveaux tampons ; ceux de la fonction (``owned``) suivent. Tout ou
+        rien."""
+        self._replace_frozen(owner, before,
+                             self._frozen_result(stamps, before),
+                             stamps, owned, label)
         return self.get_tree()
 
-    def _replace_frozen(self, owner, base, result, stamps, owned, label,
+    def _replace_frozen(self, owner, before, result, stamps, owned, label,
                         follow=None, plan=None):
         """Range une nouvelle forme calculée dans une fonction figée
         existante : l'ajout, l'intersection ou les deux se choisissent à
@@ -435,7 +448,6 @@ class SurfaceSolidMixin:
         from engine.kernel import KernelError, _explain
         doc = self._require_doc()
         steps = self._frozen_steps(owner)
-        before = base.Shape
         tolerance = 1e-6 * max(before.Volume, 1.0)
         if plan is not None and len(steps) == 2 and len(plan) == 1:
             plan = None  # deux étapes déjà là : l'ajout, l'intersection

@@ -61,8 +61,10 @@ from engine.sketchlayers import SketchLayersMixin
 from engine.docprops import DocPropsMixin
 from engine.vertexchamfer import VertexChamferMixin
 from engine.multifillet import MultiFilletMixin
+from engine.multishell import MultiShellMixin
 from engine.rib import RibMixin
 from engine.pickrepair import PickRepairMixin
+from engine.curvepattern import CurvePatternMixin
 from engine.sketchpattern import SketchPatternMixin
 from engine.selectchain import SelectChainMixin
 from engine.materials import MaterialsMixin
@@ -89,6 +91,7 @@ from engine.loftends import LoftEndsMixin
 from engine.loftguides import LoftGuidesMixin
 from engine.sweepshape import SweepShapeMixin
 from engine.skipinstances import SkipInstancesMixin
+from engine.repeatpattern import RepeatPatternMixin
 from engine.bodysolids import BodySolidsMixin
 from engine.removebodies import RemoveBodiesMixin
 from engine.tree import TreeMixin
@@ -173,8 +176,8 @@ def resolve_pattern_originals(names, catalog):
         if not entry.get("is_addsub"):
             raise KernelError(
                 "{} n'est pas une fonction additive ou soustractive — "
-                "une répétition porte sur un bossage ou un enlèvement "
-                "de matière".format(label))
+                "une répétition porte sur un bossage, un enlèvement "
+                "de matière ou une autre répétition".format(label))
         if name in seen:
             continue
         seen.add(name)
@@ -341,7 +344,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -529,9 +532,11 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
+            changed = self._refresh_repeat_tools() or changed
             changed = self._refresh_loft_guides() or changed
             changed = self._refresh_sweeps() or changed
             changed = self._refresh_multi_fillets() or changed
+            changed = self._refresh_multi_shells() or changed
             changed = self._refresh_removals() or changed
             changed = self._refresh_body_ops() or changed
             changed = self._refresh_repetitions() or changed
@@ -589,7 +594,8 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         entre parenthèses. Sinon le texte brut, ou « en erreur ».
         """
         frozen = getattr(self, "_frozen_failures", {}).get(obj.Name)
-        if frozen is not None and self._is_multi_fillet(obj):
+        if frozen is not None and (self._is_multi_fillet(obj)
+                                   or self._is_multi_shell(obj)):
             return self._fillet_message(obj, frozen)
         if frozen is not None and stops_at_face(obj):
             return ("{} : En tournant, une partie du profil ne rencontre "
@@ -764,7 +770,7 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
             "PartDesign::Body",
         }
         for obj in body.Group:
-            if obj.TypeId in skip:
+            if obj.TypeId in skip or self._is_repeat_tool(obj):
                 continue
             feat_shape = getattr(obj, "Shape", None)
             if feat_shape is None:
@@ -841,7 +847,8 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         la face du Tip en est une copie (réseau, symétrie) : elle reste à
         la fonction qui l'a copiée."""
         order = {obj.Name: obj for obj in body.Group
-                 if obj.TypeId not in skip}
+                 if obj.TypeId not in skip
+                 and not self._is_repeat_tool(obj)}
         members = {obj.Name for obj in body.Group}
         try:
             reverse = tip.Shape.ElementReverseMap

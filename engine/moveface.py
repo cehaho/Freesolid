@@ -311,7 +311,7 @@ class MoveFaceMixin:
         stamps = {"movebase": base.Name, "move": text}
         result = self._frozen_result(stamps, base.Shape)
         self._refuse_unmoved(base.Shape, result)
-        self._replace_frozen(owner, base, result, stamps,
+        self._replace_frozen(owner, base.Shape, result, stamps,
                              {"movespec": text}, "Déplacer la face",
                              lambda shape: self._set_move_picks(shape, base,
                                                                 spec),

@@ -37,6 +37,7 @@ Périmètre complet et critère « fait » : [esquisse.md](esquisse.md).
 | Filetage réel | ✅ | fait (hélice) ; assistant filetages normalisés = données + UI |
 | Répétition pilotée par esquisse | ✅ **fait** | une copie des fonctions sur chaque point d'une esquisse, dans son plan ; forme calculée (outil de chaque fonction déplacé), recalculée quand l'esquisse ou les fonctions changent |
 | Répétition pilotée par table | ✅ **fait** | une ligne de décalages X, Y, Z par copie, depuis l'original ; même moteur que par esquisse |
+| Répétition le long d'une courbe | ✅ **fait** | depuis le 2026-12-30 (`engine/curvepattern.py`) : une esquisse, une courbe 3D ou des arêtes qui se suivent ; copies réparties ou à pas constant, tournées avec la courbe ou non ; départ au point de la courbe le plus proche de l'original. Restent : occurrences à sauter, corps entiers, cotes pilotées par une équation |
 
 ## Surfacique avancé
 
@@ -60,6 +61,7 @@ Périmètre complet et critère « fait » : [surfacique.md](surfacique.md).
 | Surface plane, balayée, décalée | ✅ **fait** | `Part::Face`, `Part::Sweep` (profil ouvert, trajectoire esquisse ou spline 3D), `Part::Offset` sans remplissage — paramétriques |
 | Esquisse 3D | ✅ **fait** (spline / polyligne 3D) | points cliqués sur la pièce (sommets et centres aimantés) ou sur un plan de clic passant par le dernier point (Tab) ; segments droits ou lisses ; règles par segment gardées dans la courbe — axe imposé X/Y/Z (Maj+clic le pose), angle avec le segment d'avant, longueur cotée — appliquées par un solveur en chaîne puis une relaxation globale (moteur et aperçu) qui fait tenir ensemble toutes les règles et les points liés, et refuse des règles incompatibles ; points liés (⛓) à un sommet ou un centre de la pièce par un clic aimanté, qui suivent quand la pièce change ; coordonnées corrigeables, réédition, aperçu exact |
 | Supprimer la face (defeaturing) | ✅ **fait** | `Shape.defeaturing` sur la fonction courante : forme figée recalculée à chaque reconstruction (elle suit les fonctions d'avant), combinée par un booléen (ajout si le trou se referme, intersection si un bossage part) ; aperçu ; pas d'objet `Part::Defeaturing` headless en 1.1.3 |
+| Déplacer la face | ✅ **fait** | la décaler, la glisser ou la tourner, surtout sur un STEP importé (`engine/facemove.py`, `engine/moveface.py`) ; les faces voisines se prolongent, les congés voisins suivent ou se refont ; une forme douteuse est refusée ; limites dans `docs/gestes-des-fonctions.md` |
 | Prolonger / ajuster la surface | ✅ **fait** | prolonger : `Surface::Extend` au-delà du bord cliqué (distance en mm → fractions de l'isocourbe) ; ajuster : découpe `BOPTools` + pièce gardée `CompoundTools`, choisie au clic, « garder l'autre partie » en réédition. La surface remplacée sort de la vue, reste dans l'arbre |
 
 ## Assemblages

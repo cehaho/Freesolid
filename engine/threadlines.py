@@ -256,7 +256,9 @@ class _Origins:
 
     def _originals(self, feature, seen=()):
         out = []
-        for source in getattr(feature, "Originals", None) or ():
+        if not self.kernel._repeats_features(feature):
+            return out
+        for source in self.kernel._repeat_sources(feature):
             if source.Name in seen:
                 continue
             out.append(source)

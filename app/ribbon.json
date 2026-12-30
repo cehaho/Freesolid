@@ -52,6 +52,7 @@
             {"id": "btn-mirror", "titre": "Symétrie des fonctions choisies (ou de la dernière) par rapport à un plan ou une face plane", "icon": "mirror", "libelle": "Symétrie"},
             {"id": "btn-sketch-pattern", "titre": "Répétition pilotée par esquisse — une copie des fonctions sur chaque point d'une esquisse", "icon": "sketch_pattern", "libelle": "Rép. par esquisse"},
             {"id": "btn-table-pattern", "titre": "Répétition pilotée par table — une copie des fonctions par ligne de décalages X, Y, Z", "icon": "table_pattern", "libelle": "Rép. par table"},
+            {"id": "btn-curve-pattern", "titre": "Répétition le long d'une courbe — des copies des fonctions le long d'une esquisse, d'une courbe 3D ou d'arêtes", "icon": "curve_pattern", "libelle": "Rép. sur courbe"},
             {"id": "btn-repeat-variable", "titre": "Réseau variable — rejoue un groupe avec des cotes différentes", "icon": "variable_pattern", "libelle": "Rés. variable"}
           ]
         },

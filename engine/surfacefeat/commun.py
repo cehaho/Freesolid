@@ -600,7 +600,7 @@ class SurfaceCommonMixin:
                 stamps = (self._merged_mirror_stamps(obj, base)
                           if base is not None else {})
             elif getattr(obj, "FreeSolidSpatbase", ""):
-                stamps = {"spat": obj.FreeSolidSpat}
+                stamps = {"spat": self._curve_pattern_followed(obj)}
             elif getattr(obj, "FreeSolidDefeatbase", ""):
                 stamps = {"defeatfaces": obj.FreeSolidDefeatfaces}
             else:

@@ -2,8 +2,8 @@
 
 ``Kernel`` en hérite. Les étapes sont rangées par domaine dans ce paquet
 (``document``, ``fonctions``, ``esquisse``, ``surfaces``, ``noeuds``,
-``assemblage``, ``mise_en_plan``, ``plans``) : une fonction par étape,
-appelée avec le noyau, ``mark``, ``report`` et ``etat``.
+``assemblage``, ``mise_en_plan``, ``plans``, ``repetitions``,
+``courbes``, ``faces``...) : une fonction par étape, appelée avec le noyau, ``mark``, ``report`` et ``etat``.
 
 La table ``_etapes()`` fixe l'ordre d'exécution, et il compte : une
 étape reprend souvent la pièce, l'arbre ou une aide qu'une précédente a
@@ -56,6 +56,8 @@ def _etapes():
         assemblage,
         balayage,
         conges,
+        coques,
+        courbes,
         corps,
         document,
         esquisse,
@@ -64,6 +66,7 @@ def _etapes():
         mise_en_plan,
         noeuds,
         plans,
+        repetitions,
         revolution,
         surfaces,
     )
@@ -333,6 +336,9 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        repetitions.p300_repeter_une_repetition,
+        repetitions.p301_repetition_de_bossages_et_trous,
+        repetitions.p302_repetitions_pilotees,
         balayage.p320_balayage_profil_rond,
         balayage.p321_torsion_du_balayage,
         conges.p245_conge_prolonge_sur_un_bord_lisse,
@@ -343,6 +349,15 @@ def _etapes():
         corps.p251_symetrie_de_corps_fusionnee,
         revolution.p310_revolution_jusqu_a_la_face,
         revolution.p311_revolution_a_paroi_mince,
+        coques.p340_coque_plusieurs_epaisseurs,
+        coques.p341_coque_plusieurs_epaisseurs_reeditee,
+        coques.p342_coque_plusieurs_epaisseurs_suit,
+        courbes.p330_repetition_le_long_d_une_courbe,
+        courbes.p331_repetition_le_long_du_bord,
+        courbes.p332_repetition_bossage_et_helice,
+        courbes.p333_aretes_suivies,
+        courbes.p334_repetition_change_de_matiere,
+        courbes.p335_repeter_une_repetition_sur_courbe,
         faces.p370_deplacer_une_face,
         faces.p371_deplacer_une_face_importee,
         faces.p372_deplacer_une_face_dans_l_historique,

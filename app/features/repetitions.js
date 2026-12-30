@@ -307,6 +307,106 @@ export function tableOffsetsValues(v, before) {
   return same ? {} : { offsets: rows };
 }
 
+// ---------- répétition le long d'une courbe ----------
+
+const CURVE_HINT =
+  "Cliquez une esquisse, une courbe 3D ou des arêtes qui se suivent";
+
+/** La courbe choisie, dans les mots du moteur : `{ edges }`, `{ curve }`,
+ *  ou null. */
+export function patternCurveParams(pick) {
+  if (pick?.kind === "edges") {
+    return pick.edges?.length ? { edges: [...pick.edges] } : null;
+  }
+  return pick?.name ? { curve: pick.name } : null;
+}
+
+/** La zone de la courbe ; `value` : celle qu'elle montre déjà. */
+export function patternCurveRow(value = null) {
+  return { type: "selection", key: "path",
+           accepts: ["edges", "sketch", "surface"], edgeSet: true,
+           hint: CURVE_HINT, value };
+}
+
+/** Nombre, pas, sens et orientation ; `state` : ceux d'une répétition
+ *  rééditée (`curve_pattern` de l'arbre). */
+export function curvePatternGroups(state = null) {
+  return [{ label: "Occurrences", rows: [
+    { type: "number", key: "count", label: "Nombre d'occurrences",
+      value: state?.count ?? 4, min: 2, step: 1 },
+    { type: "select", key: "mode",
+      value: state?.spacing ? "spacing" : "even",
+      options: [["even", "Réparties sur la courbe"],
+                ["spacing", "Pas entre occurrences"]] },
+    { type: "number", key: "spacing", label: "Distance",
+      value: state?.spacing ?? 20, unit: "mm", min: 0.01,
+      showIf: (v) => v.mode === "spacing" },
+    { type: "check", key: "reversed", label: "Inverser la direction",
+      value: !!state?.reversed },
+    { type: "select", key: "align", label: "Orientation",
+      value: state?.align ?? "follow",
+      options: [["follow", "Suivre la courbe"],
+                ["keep", "Garder celle de l'original"]] },
+  ] }];
+}
+
+/** Nombre, pas (null : réparties), sens et orientation ; null si l'un
+ *  d'eux est invalide. */
+function curvePatternOptions(v) {
+  const count = Number(v.count);
+  const spacing = v.mode === "spacing" ? num(v.spacing) : null;
+  if (!Number.isInteger(count) || count < 2
+      || (v.mode === "spacing" && !(spacing > 0))) return null;
+  return { count, spacing, reversed: !!v.reversed,
+           align: v.align ?? "follow" };
+}
+
+export function curvePatternBuild(v) {
+  const curve = patternCurveParams(v.path);
+  const options = curvePatternOptions(v);
+  if (!curve || !options) return null;
+  const { spacing, ...rest } = options;
+  return { op: "add_curve_pattern", params: {
+    ...curve, ...rest, ...(spacing ? { spacing } : {}),
+    ...patternFeaturesParams(v) } };
+}
+
+/** Ce qui manque à une répétition le long d'une courbe. */
+export function curvePatternProblem(v) {
+  return patternCurveParams(v.path) ? "Valeurs invalides"
+    : { text: CURVE_HINT, tone: "guide" };
+}
+
+/** La courbe d'une répétition rééditée, pour sa zone. */
+export function patternCurvePick(state) {
+  if (state?.edges) {
+    // Une arête disparue ne se montre pas.
+    return { kind: "edges", edges: state.edges.filter((id) => id >= 0) };
+  }
+  return state?.curve
+    ? { kind: state.curve.sketch ? "sketch" : "surface",
+        name: state.curve.name, label: state.curve.label } : null;
+}
+
+/** La courbe et les fonctions re-choisies : seulement ce qui change ;
+ *  null si l'une manque. */
+export function curvePatternPicks(v, state) {
+  const features = patternFeaturesValues(v.features, state);
+  const curve = patternCurveParams(v.path);
+  if (!features || !curve) return null;
+  const same = curve.edges ? sameNames(curve.edges, state?.edges)
+    : curve.curve === state?.curve?.name;
+  return { ...features, ...(same ? {} : curve) };
+}
+
+/** Les réglages changés ; null s'ils sont invalides. */
+export function curvePatternValues(v, state) {
+  const options = curvePatternOptions(v);
+  if (!options) return null;
+  return Object.fromEntries(Object.entries(options).filter(
+    ([key, value]) => value !== (state?.[key] ?? null)));
+}
+
 export const REPETITIONS = [
   {
     button: "btn-linpattern",
@@ -380,6 +480,26 @@ export const REPETITIONS = [
           "dans les axes de la pièce (mm).",
     build: (v) => tablePatternBuild(v),
     invalid: "Ajoutez au moins une copie",
+    refresh: "part",
+  },
+  {
+    button: "btn-curve-pattern",
+    op: "add_curve_pattern",
+    icon: "curve_pattern",
+    title: "Répétition le long d'une courbe",
+    groups: (ctx) => {
+      const sketch = ctx?.selectedSketch;
+      return [patternFeaturesGroup(ctx), {
+        label: "Courbe",
+        rows: [patternCurveRow(ctx?.selection?.(["edges", "surface"])
+          ?? (sketch?.name ? { kind: "sketch", name: sketch.name,
+                               label: sketch.label ?? sketch.name } : null))],
+      }, ...curvePatternGroups()];
+    },
+    note: "L'original compte pour la première occurrence. Les copies " +
+          "gardent son écart à la courbe.",
+    build: (v) => curvePatternBuild(v),
+    invalid: (v) => curvePatternProblem(v),
     refresh: "part",
   },
   {
