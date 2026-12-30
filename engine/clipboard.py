@@ -7,6 +7,8 @@ place par rapport à lui. La copie est indépendante : changer l'une ne
 change pas l'autre. Les imports FreeCAD restent dans les méthodes.
 """
 
+from engine.revolvesides import stops_at_face
+
 
 class ClipboardMixin:
     """Op : paste_feature."""
@@ -31,6 +33,11 @@ class ClipboardMixin:
         else:
             if self._thin_spec(source) is not None:
                 raise KernelError("une paroi mince ne se colle pas encore")
+            if (source.TypeId in ("PartDesign::Revolution",
+                                  "PartDesign::Groove")
+                    and stops_at_face(source)):
+                raise KernelError("une révolution arrêtée par une face ne "
+                                  "se colle pas encore")
             sketch, _ = self._profile_of(source)  # à travers un liant
             if sketch is None or sketch.TypeId != "Sketcher::SketchObject":
                 raise KernelError("seules une esquisse ou une fonction à "

@@ -13,9 +13,20 @@ par ici. Pur Python : pas d'import FreeCAD.
 #: remettre ``Midplane`` le change.
 SIDE_PROPS = ("SideType", "Midplane", "Type", "Type2", "Angle2")
 
+#: ``Type`` d'une révolution qui s'arrête sur une face.
+TO_FACE = "UpToFace"
+
 
 def _has_side_type(obj):
     return hasattr(obj, "SideType")
+
+
+def side_props(obj):
+    """``SIDE_PROPS`` de ``obj``. Depuis la 26.3, réécrire ``Midplane``,
+    même inchangé, remet ``SideType`` sur un seul côté : l'annulation d'un
+    refus fermerait la seconde direction. On n'y touche pas."""
+    return tuple(p for p in SIDE_PROPS
+                 if p != "Midplane" or not _has_side_type(obj))
 
 
 def has_second_angle(obj):
@@ -23,6 +34,34 @@ def has_second_angle(obj):
     if _has_side_type(obj):
         return str(obj.SideType) == "Two sides"
     return str(getattr(obj, "Type", "")) == "TwoAngles"
+
+
+def stops_at_face(obj):
+    """Vrai quand la révolution s'arrête sur une face (``UpToFace``)."""
+    return str(getattr(obj, "Type", "")) == TO_FACE
+
+
+def can_stop_at_face(obj):
+    """FreeCAD 1.1 vide la pièce, sans erreur, quand un enlèvement par
+    révolution s'arrête sur une face, et y donne à un ajout la forme de
+    toute la pièce : refusé avant la 26.3."""
+    return _has_side_type(obj)
+
+
+def circle_meets_plane(point, base, axis, origin, normal, slack=1e-6):
+    """Le cercle que décrit ``point`` autour de l'axe (``base``, ``axis``
+    unitaire) coupe-t-il le plan (``origin``, ``normal`` unitaire) ?
+    Des triplets."""
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+    arm = [p - b for p, b in zip(point, base)]
+    along = dot(arm, axis)
+    center = [b + along * a for b, a in zip(base, axis)]
+    radius = max(0.0, dot(arm, arm) - along * along) ** 0.5
+    tilt = dot(normal, axis)
+    reach = radius * max(0.0, 1.0 - tilt * tilt) ** 0.5
+    gap = dot([c - o for c, o in zip(center, origin)], normal)
+    return abs(gap) <= reach + slack
 
 
 def is_midplane(obj):

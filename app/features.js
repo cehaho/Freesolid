@@ -68,6 +68,8 @@ export {
   revolutionEditValues,
   revolutionGroups,
   revolutionProblem,
+  revolvedLeaveProblem,
+  thinEditInitial,
   ribBuild,
   ribEditValues,
   ribGroups,

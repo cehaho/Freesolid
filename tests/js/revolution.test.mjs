@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 
 import {
   revolutionAxisOptions, revolutionCreationParams, revolutionEditValues,
-  revolutionGroups, revolutionProblem,
+  revolutionGroups, revolutionProblem, revolvedLeaveProblem,
+  thinEditInitial,
   defaultRevolutionAxis, FEATURES,
 } from "../../app/features.js";
 
@@ -162,5 +163,102 @@ describe("révolution : deux directions et arête pour axe", () => {
     assert.deepEqual(revolutionEditValues({ ...base, angle2: 60,
       axisEdge: { kind: "edges", edges: [9] } }, spec, params),
     { axis: "edge:9" });
+  });
+});
+
+describe("révolution : jusqu'à la face, paroi mince", () => {
+  const face = { kind: "face", face: 5 };
+  const base = { cond: "face", face, angle: 360, axis: "vertical" };
+
+  it("la face remplace l'angle, et manque tant qu'elle n'est pas cliquée",
+    () => {
+      assert.deepEqual(revolutionCreationParams(
+        { ...base, reversed: true }, "add_groove"),
+      { op: "add_groove",
+        params: { cond: "face", face: 5, reversed: true } });
+      const missing = { ...base, face: null };
+      assert.equal(revolutionCreationParams(missing, "add_revolution"), null);
+      assert.equal(revolutionProblem(missing), "Cliquez la face d'arrivée");
+    });
+
+  it("« Jusqu'à la face » ne s'offre qu'avec une pièce qui peut l'arrêter",
+    () => {
+      const offered = (ctx) => FEATURES
+        .find((f) => f.button === "btn-revolution").groups(ctx)
+        .flatMap((g) => g.rows).find((r) => r.key === "cond")
+        .options.some(([value]) => value === "face");
+      const solid = [{ name: "Body", active: true, has_solid: true }];
+      const empty = [{ name: "Body", active: true, has_solid: false }];
+      const ctx = (bodies, engineInfo) => ({ lastTree: { features: [],
+        bodies }, selection: () => null, engineInfo });
+      assert.equal(offered(ctx(solid)), true);
+      assert.equal(offered(ctx(empty)), false);
+      assert.equal(offered(ctx(solid, { extrude_start: false })), false);
+    });
+
+  it("la paroi mince part avec la fonction, sans extrémités", () => {
+    const v = { cond: "one", angle: 90, axis: "vertical", thin: true,
+                thinType: "deux", thinT: 1, thinT2: 2, thinCaps: true,
+                thinCapT: 1 };
+    assert.deepEqual(revolutionCreationParams(v, "add_revolution").params, {
+      angle: 90, thin: { type: "deux", thickness: 1, thickness2: 2,
+                         reversed: false } });
+    assert.equal(revolutionProblem({ ...v, thinT: 0 }),
+      "Épaisseur de paroi invalide");
+    assert.ok(!revolutionGroups(sketch).flatMap((g) => g.rows)
+      .some((r) => r.key === "thinCaps"));
+  });
+
+  it("la réédition n'envoie que ce qui change", () => {
+    const spec = { cond: "face", face: 5, angle: 360, axis: "vertical" };
+    const edit = (v, thin) => revolutionEditValues({ ...base, ...v }, spec,
+      [], thin);
+    assert.deepEqual(edit({}), {});
+    assert.deepEqual(edit({ face: { kind: "face", face: 2 } }), { face: 2 });
+    assert.deepEqual(edit({ cond: "one", angle: 90 }),
+      { cond: "angle", angle: 90 });
+    assert.equal(edit({ face: null }), null);
+    const thin = { type: "un", thickness: 2, thickness2: 0, caps: 0,
+                   reversed: false };
+    const shown = { thin: true, thinType: "un", thinT: 2 };
+    assert.deepEqual(edit(shown, thin), {});
+    assert.deepEqual(edit({ ...shown, thinT: 3, thinReversed: true }, thin),
+      { thinT: 3, thinReversed: true });
+    assert.deepEqual(edit({}, thin), { thin: null });
+    assert.deepEqual(edit(shown), { thin: { type: "un", thickness: 2,
+                                            reversed: false } });
+    // Depuis deux directions : la face ferme la seconde.
+    assert.deepEqual(revolutionEditValues(base,
+      { angle: 30, angle2: 60, axis: "vertical", cond: "angle" }, []),
+    { cond: "face", face: 5 });
+  });
+
+  it("la réédition rouvre sur la face et la paroi, expressions comprises",
+    () => {
+      const thin = thinEditInitial({
+        thin: { type: "un", thickness: 2, thickness2: 0, caps: 0 },
+        params: [{ key: "thinT", value: 2, expr: "Mur" }] });
+      const rows = revolutionGroups(sketch, { cond: "face", face: 5, thin,
+        edit: true }).flatMap((g) => g.rows);
+      const row = (key) => rows.find((r) => r.key === key);
+      assert.equal(row("cond").value, "face");
+      assert.deepEqual(row("face").value, face);
+      assert.equal(row("thin").value, true);
+      assert.equal(row("thinT").value, "Mur");
+      assert.equal(row("angle").showIf({ cond: "face" }), false);
+    });
+
+  it("arrêtée par une face, elle reste dans son corps", () => {
+    const refusal = "Nouveau corps : la révolution se donne par son angle";
+    const bodies = [{ name: "Body", active: true, has_solid: true }];
+    const entry = FEATURES.find((f) => f.button === "btn-revolution");
+    const ctx = { lastTree: { features: [{ name: "S", type_key: "sketch" }],
+                              bodies }, selectedSketch: { name: "S" } };
+    assert.equal(entry.build({ ...base, merge: false }, ctx), null);
+    assert.equal(entry.invalid({ ...base, merge: false }, ctx), refusal);
+    assert.equal(revolvedLeaveProblem({ ...base, merge: false },
+      { type_key: "revolution" }, { bodies }), refusal);
+    assert.equal(revolvedLeaveProblem({ ...base, cond: "one", merge: false },
+      { type_key: "revolution" }, { bodies }), null);
   });
 });

@@ -430,6 +430,11 @@ class BodyFuseMixin:
                  if feature.TypeId == "PartDesign::Revolution" else None)
         swept = feature.TypeId in self._SWEPT_TYPES
         sketch, subs = (None, ()) if swept else self._profile_of(feature)
+        if token is not None:
+            from engine.revolvesides import stops_at_face
+            if stops_at_face(feature):
+                raise KernelError(self._NEW_BODY_BY_ANGLE)
+            sketch = self._profile_sketch(feature) or sketch
         # Le profil est l'esquisse même, pas un liant (paroi mince, autre
         # corps) qui part avec la fonction.
         direct = (getattr(sketch, "TypeId", "") == "Sketcher::SketchObject"

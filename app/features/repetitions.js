@@ -193,13 +193,9 @@ export function patternDirectionRows(defaultAxis, { circular = false,
  *  dans la vue ou l'arbre (la liste passe alors sur « Face ou plan de
  *  référence »). `pick` : la face (numéro) ou le plan
  *  (`{ kind: "datum", name, label }`) déjà choisi. */
-export function mirrorPlaneRows(plane = "YZ", pick = null,
-                                { faces = true } = {}) {
+export function mirrorPlaneRows(plane = "YZ", pick = null) {
   const origin = [["YZ", "Plan de droite"], ["XZ", "Plan de face"],
                   ["XY", "Plan de dessus"]];
-  if (!faces) {
-    return [{ type: "select", key: "plane", value: plane, options: origin }];
-  }
   const value = Number.isInteger(pick) ? { kind: "face", face: pick }
     : pick?.kind === "datum" ? pick : null;
   return [
@@ -230,6 +226,24 @@ export function mirrorPlaneParams(v) {
   const face = v.planeFace?.face;
   return Number.isInteger(face) ? { face } : null;
 }
+
+/** Symétrie d'un corps : à part, ou fondue avec sa source. */
+function mirrorMergeGroup() {
+  return {
+    label: "Résultat",
+    showIf: repeatsBodies,
+    rows: [
+      { type: "check", key: "merge", label: "Fusionner", value: false },
+      { type: "note", readonly: true,
+        text: "Le corps et sa copie, qui doivent se toucher, n'en font qu'un",
+        showIf: (v) => !!v.merge },
+    ],
+  };
+}
+
+const MERGE_ONE_BODY = "« Fusionner » : un seul corps à la fois";
+const mergesTooMany = (v) => repeatsBodies(v) && !!v.merge
+  && patternBodiesParams(v).length > 1;
 
 /** Deuxième direction d'un réseau linéaire → params, null si invalide. */
 export function linearSecondDirection(v) {
@@ -408,20 +422,16 @@ export const REPETITIONS = [
         label: "Plan de symétrie",
         rows: mirrorPlaneFromSelection(ctx),
       },
+      mirrorMergeGroup(),
     ]),
     build: (v, ctx) => {
-      // Un corps se symétrise par rapport à un plan d'origine seulement.
-      if (repeatsBodies(v)) {
-        return v.plane === "face" ? null
-          : patternBuild(v, ctx, "add_mirror", "mirror", { plane: v.plane });
-      }
       const plane = mirrorPlaneParams(v);
-      return plane ? patternBuild(v, ctx, "add_mirror", "mirror", plane) : null;
+      if (!plane || mergesTooMany(v)) return null;
+      return patternBuild(v, ctx, "add_mirror", "mirror",
+        repeatsBodies(v) && v.merge ? { ...plane, merge: true } : plane);
     },
     invalid: (v) => {
-      if (v.plane === "face" && repeatsBodies(v)) {
-        return "Un corps se symétrise par rapport à un plan d'origine";
-      }
+      if (mergesTooMany(v)) return MERGE_ONE_BODY;
       if (v.plane === "face" && !mirrorPlaneParams(v)) {
         return "Cliquez une face plane ou un plan de référence";
       }
@@ -527,16 +537,14 @@ export function patternEditGroups(pattern, typeKey, dims = [],
                                   { bodies = false, skips = true } = {}) {
   if (typeKey === "mirror") {
     // Une face qui n'est plus sur la pièce : « Face ou plan de
-    // référence », zone vide. Un corps se symétrise par rapport à un plan
-    // d'origine seulement.
-    const onFace = !bodies && !pattern?.plane;
+    // référence », zone vide.
+    const onFace = !pattern?.plane;
     const pick = pattern?.datum
       ? { kind: "datum", name: pattern.datum,
           label: pattern.datum_label ?? pattern.datum }
       : pattern?.face ?? null;
     return [{ label: "Plan de symétrie", rows: mirrorPlaneRows(
-      onFace ? "face" : pattern?.plane ?? "YZ", pick,
-      { faces: !bodies }) },
+      onFace ? "face" : pattern.plane, pick) },
     ...(dims.length ? [{ label: "Paramètres", rows: dims }] : [])];
   }
   const polar = typeKey === "polar_pattern";
