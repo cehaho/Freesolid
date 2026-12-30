@@ -4,6 +4,7 @@
 import { t } from "./i18n.js";
 import { iconSrc } from "./icons.js";
 import { num } from "./num.js";
+import { pendingHint } from "./panel.js";
 import { arcAngles } from "./geom2d.js";
 import {
   barSlots, barStepTarget, sameBarTarget, sketchTreeLabel,
@@ -165,6 +166,7 @@ export const PARAM_LABELS = {
  *  surface extrudée n'est pas une profondeur. */
 const PARAM_LABELS_BY_KIND = {
   surface_extrude: { length: ["Longueur", "mm"] },
+  polar_pattern: { angle: ["Angle total", "°"] },
   linear_pattern: { length: ["Distance", "mm"],
                     length2: ["Distance (direction 2)", "mm"] },
   body_pattern: { length: ["Distance", "mm"],
@@ -2547,6 +2549,7 @@ export function installTree(ctx) {
         midplane: spec.midplane,
         angle2: spec.angle2,
       }), ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
+      hint: (v) => (build(v) ? null : revolutionProblem(v)),
       onChange: (v) => {
         const values = build(v);
         schedulePreview(values
@@ -2610,13 +2613,17 @@ export function installTree(ctx) {
     // Comme à la création : la ligne « Profil » et l'œil de l'aperçu.
     const sketch = (feature.children ?? []).find(
       (child) => child.type_key === "sketch");
+    const groups = [
+      { label: "Profil", rows: [{ type: "note",
+        text: t("Profil : {p}", { p: sketch?.label ?? "—" }) }] },
+      ...extrudeGroups(kind, initial, abilities),
+      ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)];
     panel.open({
       icon: TREE_ICONS[feature.type_key] ?? "body",
       title: feature.label,
-      groups: [{ label: "Profil", rows: [{ type: "note",
-                 text: t("Profil : {p}", { p: sketch?.label ?? "—" }) }] },
-               ...extrudeGroups(kind, initial, abilities),
-               ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
+      groups,
+      hint: (v) => (build(v) ? null
+        : pendingHint(extrudeEditProblem(v, feature, tree), groups, v)),
       onChange: (v, how) => {
         const values = preview(v, how);
         depth?.update(values && sameWay(values) ? v : {});
@@ -2635,7 +2642,7 @@ export function installTree(ctx) {
           say(extrudeEditProblem(v, feature, tree), true);
           return;
         }
-        applied = applyEdit(feature, v, values, { atRank: !!atRank });
+        applied = applyEdit(feature, v, values);
       },
     });
     // La face d'arrivée se surligne, et un clic la remplace.
@@ -2928,18 +2935,8 @@ export function installTree(ctx) {
         }
         if (!Object.keys(changed).length) return;
         applied = true;
-        const edited = call("set_params",
-          { feature: feature.name, values: changed });
-        if (!atRank) {
-          refresh(edited);
-          return;
-        }
-        // Refusée, la pièce d'aujourd'hui revient quand même : le moteur a
-        // rendu la barre avant d'essayer. Le message reste affiché.
-        edited.then((tree) => refresh(Promise.resolve(tree)), async (error) => {
-          await refresh(call("get_tree"));
-          say(error.message, true);
-        });
+        settleEdit(feature, v, call("set_params",
+          { feature: feature.name, values: changed }));
       },
     });
     // La vue surligne ce que la zone contient, et Ctrl+clic part de là.
@@ -2955,10 +2952,8 @@ export function installTree(ctx) {
   }
 
   /** OK d'une réédition : les paramètres, puis les contours s'ils ont
-   *  changé — chacun son appel, l'arbre suit. Vrai si un appel part.
-   *  `atRank` : le panneau montrait la pièce au rang ; refusée, la
-   *  réédition rend quand même la pièce d'aujourd'hui. */
-  function applyEdit(feature, v, values, { atRank = false } = {}) {
+   *  changé — chacun son appel, l'arbre suit. Vrai si un appel part. */
+  function applyEdit(feature, v, values) {
     const profile = feature.profile;
     let contours = null;
     if (profile?.count > 1) {
@@ -2985,17 +2980,30 @@ export function installTree(ctx) {
       }
       return tree;
     })();
-    if (!atRank) {
-      refresh(edited);
-      return true;
-    }
-    // Le moteur a rendu la barre avant d'essayer : refusée, la pièce
-    // d'aujourd'hui revient, le message reste affiché.
-    edited.then((tree) => refresh(Promise.resolve(tree)), async (error) => {
+    settleEdit(feature, v, edited);
+    return true;
+  }
+
+  /** Suite d'une réédition envoyée (`edited`). Refusée, la pièce
+   *  d'aujourd'hui revient (le moteur a rendu la barre avant d'essayer) et
+   *  le panneau se rouvre avec la saisie `v`, comme à la création ; le
+   *  message reste affiché. */
+  function settleEdit(feature, v, edited) {
+    edited.catch(async (error) => {
       await refresh(call("get_tree"));
+      // Une autre commande s'est ouverte entre-temps : elle garde la main.
+      if (!panel.active) {
+        const { name } = feature;
+        const surface = (ctx.lastTree?.surfaces ?? [])
+          .find((s) => s.name === name);
+        const fresh = findSketch(ctx.lastTree, name);
+        if (surface) await editSurface(surface);
+        else if (fresh) await editFeature(fresh);
+        if (panel.active) panel.restore(v);
+      }
       say(error.message, true);
     });
-    return true;
+    refresh(edited);
   }
 
   /** Suppression de corps : le panneau de la création, sur les corps qui
@@ -3038,18 +3046,8 @@ export function installTree(ctx) {
           return;
         }
         applied = true;
-        const edited = call("edit_remove_bodies",
-          { feature: feature.name, ...params(v) });
-        if (!atRank) {
-          refresh(edited);
-          return;
-        }
-        // Refusée, la pièce d'aujourd'hui revient quand même : le moteur a
-        // rendu la barre avant d'essayer. Le message reste affiché.
-        edited.then((tree) => refresh(Promise.resolve(tree)), async (error) => {
-          await refresh(call("get_tree"));
-          say(error.message, true);
-        });
+        settleEdit(feature, v, call("edit_remove_bodies",
+          { feature: feature.name, ...params(v) }));
       },
     });
   }

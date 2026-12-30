@@ -59,8 +59,19 @@ class SketchMixin:
         if tip is None:
             raise KernelError("pas encore de solide pour accueillir "
                               "une esquisse sur face")
+        self._refuse_curved_face(face_id)
         self._attach_to_support(
             sketch, [(tip, ("Face{}".format(int(face_id) + 1),))])
+
+    def _refuse_curved_face(self, face_id):
+        """Une esquisse se pose sur une face plane. Le modeleur le dirait au
+        calcul seulement, dans ses mots ; une face inconnue lui est laissée."""
+        from engine.kernel import KernelError
+        tip = getattr(self._require_body(), "Tip", None)
+        faces = getattr(getattr(tip, "Shape", None), "Faces", [])
+        index = int(face_id)
+        if 0 <= index < len(faces) and faces[index].findPlane() is None:
+            raise KernelError("choisissez une face plane : celle-ci est courbe")
 
     def add_rect_sketch(self, width, height, face=None):
         """Centered, fully-constrained rectangle.
@@ -164,6 +175,8 @@ class SketchMixin:
         # La transaction de sketch_start est ouverte, pas encore validée :
         # UndoCount est encore celui d'avant l'esquisse.
         mark = doc.UndoCount
+        if face is not None:
+            self._refuse_curved_face(face)
         sketch = doc.addObject("Sketcher::SketchObject", "Sketch")
         body.addObject(sketch)
         self._open_session(sketch.Name, mark, None)

@@ -547,7 +547,7 @@ function addOtherEdges(body, edges) {
   geometry.setIndex(edges.indices);
   for (const g of edges.groups) geometry.addGroup(g.start, g.count, 0);
   const lines = new THREE.LineSegments(geometry,
-    [edgeBaseMaterial, edgeHoverMaterial]);
+    [edgeBaseMaterial, edgeHoverMaterial, edgeSelectedMaterial]);
   lines.userData.body = body;
   lines.userData.groups = edges.groups;
   lines.renderOrder = 2;
@@ -579,6 +579,9 @@ function setPickedBodies(items) {
     .map((i) => (Number.isInteger(i.solid) ? `${i.name}#${i.solid}` : i.name));
   const surfaces = (items ?? []).filter((i) => i.kind === "surface")
     .map((i) => i.name);
+  // Arête d'un autre corps (l'axe d'une rotation).
+  const edges = (items ?? []).filter((i) => i.kind === "otheredge")
+    .map((i) => boundaryKey(i.name, i.edges[0]));
   // Faces du corps actif retenues par une zone (les faces ouvertes d'une
   // coque…) : surlignées toutes, pas seulement la dernière cliquée.
   const faces = [
@@ -588,11 +591,13 @@ function setPickedBodies(items) {
     ...(items ?? []).filter((i) => i.kind === "edges"
       && Array.isArray(i.faces)).flatMap((i) => i.faces)];
   if (!picked.length && !surfaces.length && !faces.length
+      && !edges.length && !ctx.pickedOtherEdges?.size
       && !ctx.pickedBodies?.size && !ctx.pickedSurfaces?.size
       && !ctx.pickedFaces?.size) return;
   ctx.pickedBodies = new Set(picked);
   ctx.pickedSurfaces = new Set(surfaces);
   ctx.pickedFaces = new Set(faces);
+  ctx.pickedOtherEdges = new Set(edges);
   repaintGroups();
   repaintOtherBodies();
   repaintSurfaces();

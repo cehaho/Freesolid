@@ -267,6 +267,32 @@ concentrique retournée dans un assemblage.
 | 84 | Déplacer réédité : la zone « Corps » montre le nom d'aujourd'hui, pas celui à ce rang. | À discuter. |
 | 85 | Assemblage neuf enregistré dans un autre dossier que ses pièces : « Pièces introuvables » à la réouverture. | **Corrigé** : les liens partent du dossier de l'assemblage dès le premier enregistrement (selftest p239). |
 
-Non essayés : courbe guide, rotation de corps, contrainte passée en
-distance, plans par trois points, par une arête, normal et à mi-distance,
-répétition circulaire, arrêt au sommet, Windows.
+La courbe guide, la rotation de corps, la contrainte passée en distance,
+les plans par trois points, par une arête, normal et à mi-distance, la
+répétition circulaire et l'arrêt au sommet : section 15. Non essayé :
+Windows.
+
+## 15. Ce que le support moteur n'avait pas couvert
+
+Petites pièces dont l'esquisse est posée par script, chaque commande
+ensuite à la souris : création, réédition, puis cote changée en amont. Les
+quatre définitions de plan, l'arrêt sur un sommet, la répétition
+circulaire (axe d'origine et arête, occurrence sautée, angle partiel), la
+courbe guide du balayage, la rotation de corps (axe, arête, copies), la
+contrainte coïncidente passée en distance, le congé à plusieurs rayons, le
+taraudage à pas fin, la pièce insérée dont le fichier change, les
+extrémités du lissage, « Ouvrir la pièce » : les formes et les volumes
+relevés sont justes, les plans et l'arrêt suivent les cotes.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 85 | OK avec une valeur invalide ferme le panneau : tout ce qui était saisi est perdu, et à la réédition la barre d'état finit sur « À jour. » | **Corrigé** : le panneau reste ouvert et dit ce qui manque. |
+| 86 | Réédition refusée par le moteur (rayon trop grand, courbe guide née après) : le panneau se ferme, la saisie est perdue. À la création il se rouvrait déjà. | **Corrigé** : il se rouvre avec la saisie, à la réédition et pour les contraintes d'assemblage. |
+| 87 | Distance négative dans une contrainte : le message accuse les faces choisies. | **Corrigé** : il nomme la distance ; le panneau reste ouvert (moitié de l'accroc 68). |
+| 88 | Contrainte de distance : le champ s'appelle « Distance / rayon 1 / pas ». | **Corrigé** : un nom par type de contrainte. |
+| 89 | Perçage ou esquisse sur une face courbe : message anglais du modeleur (« No planar face in AttachEngine3D… »). | **Corrigé** : « choisissez une face plane » (selftest p240). |
+| 90 | Répétition circulaire : « Angle total » à la création, « Angle » à la réédition. | **Corrigé**. |
+| 91 | Rotation autour d'une arête : seules celles du corps actif se cliquent, un clic sur un autre corps ne fait rien et ne le dit pas. | **Corrigé** : l'arête d'un autre corps se survole et se clique, sans changer de corps actif ; la zone la montre sous le nom de son corps, à la réédition aussi (selftest p241). |
+| 92 | Plan de référence posé sur une face : la liste « Plan » affiche toujours « Plan de dessus », qui ne sert plus. | **Corrigé** : tant qu'une face est choisie, la liste n'affiche aucun plan ; y choisir un plan vide la zone. |
+
+Non essayé : Windows.
