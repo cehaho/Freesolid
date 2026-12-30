@@ -1,7 +1,7 @@
 """Travail sur les corps entiers : déplacer, tourner, copier, fractionner,
 mettre à l'échelle, insérer une pièce.
 
-Méthodes : bodyops.py.
+Méthodes : bodyops.py, insertfollow.py.
 """
 
 from engine.ops._base import Op, Req
@@ -29,8 +29,13 @@ OPS = (
         "bodies": list, "plane": str, "datum": str, "surface": str}),
        undo=True, preview=True, no_replay=_NO_REPLAY),
     # Les corps d'un autre fichier, posés à x, y, z. Leur géométrie est
-    # gardée dans la pièce ; set_params reload=True relit le fichier.
+    # gardée dans la pièce ; set_params reload=True relit le fichier,
+    # follow=False cesse de le suivre, path en prend un autre.
     Op("add_part", Req("path", optional={
         "x": float, "y": float, "z": float}),
        undo=True, preview=True, no_replay=_NO_REPLAY),
+    # Pièces insérées dont le fichier a changé (lecture), et la mise à
+    # jour de l'une d'elles.
+    Op("inserted_parts_check"),
+    Op("update_inserted_part", Req("feature"), undo=True),
 )

@@ -1678,7 +1678,6 @@
  "Déplacer/Copier": "Move/Copy",
  "Fractionner": "Split",
  "Les deux côtés restent, chacun dans son corps.": "Both sides remain, each in its own body.",
- "Ses corps rejoignent la pièce, qui garde leur géométrie : elle s'ouvre sans l'autre fichier.": "Its bodies join the part, which keeps their geometry: it opens without the other file.",
  "Déplacer, tourner ou copier des corps entiers": "Move, rotate or copy whole bodies",
  "Échelle — agrandir ou réduire des corps, d'un facteur ou par axe": "Scale — enlarge or shrink bodies, by one factor or per axis",
  "Fractionner — couper des corps en deux par un plan ou une surface, en gardant les deux côtés": "Split — cut bodies in two with a plane or a surface, keeping both sides",
@@ -1740,5 +1739,15 @@
  "Cotes de tête personnalisées": "Custom head sizes",
  "Prof. filetage": "Thread depth",
  "Profondeur du filetage": "Thread depth",
- "Le filetage dépasse la profondeur du trou": "The thread is deeper than the hole"
+ "Le filetage dépasse la profondeur du trou": "The thread is deeper than the hole",
+ "Mettre à jour une pièce insérée": "Update an inserted part",
+ "Mis à jour d'après leur fichier : {names}.": "Updated from their file: {names}.",
+ "Fichiers introuvables, la pièce garde ce qu'elle avait : {names}.": "Files not found, the part keeps what it had: {names}.",
+ "« {name} » n'a pas été mis à jour, la pièce garde ce qu'elle avait : {error}": "“{name}” was not updated, the part keeps what it had: {error}",
+ "Son fichier a changé : Reconstruire la met à jour": "Its file has changed: Rebuild updates it",
+ "Son fichier est introuvable, elle garde sa géométrie": "Its file cannot be found, it keeps its geometry",
+ "Elle ne suit plus son fichier": "It no longer follows its file",
+ "Suivre le fichier": "Follow the file",
+ "Choisir un autre fichier…": "Choose another file…",
+ "Ses corps rejoignent la pièce, qui les met à jour quand l'autre fichier change. Elle s'ouvre aussi sans lui.": "Its bodies join the part, which updates them when the other file changes. It also opens without it."
 }

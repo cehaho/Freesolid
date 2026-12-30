@@ -10,6 +10,7 @@ import {
 import { createPropertyPanel } from "./panel.js";
 import { displayDecimals, num, setDisplayDecimals } from "./num.js";
 import { insertPartEntry } from "./insertpart.js";
+import { followInserts, followMessage } from "./insertedparts.js";
 import { installDrawingSheet } from "./drawingsheet.js";
 import { ndcToScreen } from "./screen.js";
 import { readScene } from "./theme.js";
@@ -2012,6 +2013,20 @@ async function refresh(treePromise) {
   else if (ok) say("À jour.");
 }
 
+/** Reconstruire : les pièces insérées relisent d'abord leur fichier s'il
+ *  a changé, puis tout se recalcule. */
+async function rebuildAll() {
+  let followed = null;
+  await refresh((async () => {
+    if (!assemblyState) {
+      followed = await followInserts(call, await call("get_tree"));
+    }
+    return call("rebuild");
+  })());
+  const inserts = followed && followMessage(followed, t);
+  if (inserts?.text && !statusSticky) say(inserts.text, inserts.problem);
+}
+
 /** Le document en cours peut-il être abandonné (nouveau, ouvrir) ? S'il
  *  a des modifications non enregistrées, l'utilisateur confirme. */
 async function mayDiscard() {
@@ -2330,7 +2345,7 @@ document.getElementById("btn-redo").addEventListener("click", () =>
   (sketchMode.active ? sketchMode.redo() : refreshAny(call("redo"))));
 document.getElementById("btn-rebuild").addEventListener("click", () => {
   clearFeatureDims();
-  refresh(call("rebuild"));
+  rebuildAll();
 });
 
 // ---------- équations (variables globales) ----------
@@ -2520,7 +2535,10 @@ async function openDocument(path) {
       rememberRecent(localStore, path);
       return;
     }
-    renderTree(tree);
+    // Les pièces insérées dont le fichier a changé se relisent d'abord.
+    const followed = await followInserts(call, tree);
+    if (gen !== viewGen) return;
+    renderTree(followed.tree);
     await updateViewport(gen);
     if (gen !== viewGen) return;
     rememberRecent(localStore, path);
@@ -2541,7 +2559,13 @@ async function openDocument(path) {
     const fromPart = tree.from_part_workbench
       ? " " + t("Fichier de l'atelier Part : ses cotes et ses booléennes ne sont pas reprises.")
       : "";
-    say(opened + skipped + fromPart);
+    const inserts = followMessage(followed, t);
+    // Le fichier relu a pu ôter des arêtes à une fonction : on le dit.
+    const lost = newTreeProblem(tree, followed.tree);
+    const said = [opened + skipped + fromPart, inserts.text, lost]
+      .filter(Boolean).join(" ");
+    if (lost) sayUntilAck(said);
+    else say(said, inserts.problem);
   } catch (error) {
     if (gen !== viewGen) return;
     say(error.message, true);

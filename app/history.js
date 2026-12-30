@@ -31,6 +31,7 @@ export const STEP_LABELS = {
   add_scale_bodies: "Échelle",
   add_split_bodies: "Fractionner",
   add_part: "Insérer une pièce",
+  update_inserted_part: "Mettre à jour une pièce insérée",
   add_text: "Texte",
   set_body_color: "Couleur du corps",
   set_param: "Modifier la fonction",

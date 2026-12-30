@@ -310,6 +310,8 @@ def _etapes():
         corps.p193_fractionner,
         corps.p194_inserer_une_piece,
         corps.p195_travail_sur_corps_rouvert,
+        corps.p198_piece_inseree_suit_son_fichier,
+        corps.p199_corps_du_fichier_insere,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

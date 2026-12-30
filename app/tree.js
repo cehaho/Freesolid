@@ -51,6 +51,7 @@ import { isGraphFeature, isRepeatFeature } from "./graph.js";
 import {
   sketchFaceValues, sketchPlaneChoice, sketchPlaneOptions, sketchPlaneValues,
 } from "./sketchplane.js";
+import { FILE_STATES } from "./insertedparts.js";
 import { featureEditor, isFrozen, surfaceEditor } from "./editkind.js";
 import {
   REFERENCE_ICONS,
@@ -1591,6 +1592,14 @@ export function installTree(ctx) {
     row.appendChild(document.createTextNode(feature.label));
     row.title = `${feature.kind} — `
       + t("double-clic : modifier · clic droit : modifier, barre de retour, renommer, supprimer");
+    const fileState = feature.op_state?.file_state;
+    if (FILE_STATES[fileState]) {
+      const mark = document.createElement("span");
+      mark.className = "tree-note";
+      mark.textContent = { changed: " ⟳", missing: " ?", locked: " *" }[fileState];
+      row.appendChild(mark);
+      row.title = `${t(FILE_STATES[fileState])}\n\n${row.title}`;
+    }
     if (feature.copies?.length) {
       row.title += "\n" + t("Corps créés : {b}",
                              { b: feature.copies.join(", ") });
@@ -3057,7 +3066,13 @@ export function installTree(ctx) {
         missing: (v) => (bodyOpBodiesValues(v, state) === null
           ? BODIES_MISSING : bodyOpProblem(kind, v)),
       } }),
-      groups: bodyOpEditGroups(kind, state),
+      groups: bodyOpEditGroups(kind, state, { chooseFile: async () => {
+        const path = await ctx.pickFile?.("component");
+        if (!path) return;
+        panel.close({ silent: true });
+        refresh(call("set_params",
+          { feature: feature.name, values: { path } }));
+      } }),
       values: (v) => bodyOpEditValues(kind, v, state),
       problem: (v) => bodyOpProblem(kind, v),
     });
