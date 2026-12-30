@@ -992,6 +992,23 @@ export const HOLE_SIZES = [
   "M16", "M18", "M20", "M22", "M24", "M27", "M30", "M33", "M36",
 ];
 
+/** Pas fins usuels, à la suite du pas gros de leur diamètre. */
+const FINE_SIZES = {
+  M3: ["M3x0.35"], M4: ["M4x0.5"], M5: ["M5x0.5"], M6: ["M6x0.75"],
+  M8: ["M8x1"], M10: ["M10x1.25", "M10x1"], M12: ["M12x1.5", "M12x1.25"],
+  M14: ["M14x1.5"], M16: ["M16x1.5"], M18: ["M18x1.5"],
+  M20: ["M20x2", "M20x1.5"], M22: ["M22x1.5"], M24: ["M24x2", "M24x1.5"],
+  M27: ["M27x2"], M30: ["M30x2", "M30x1.5"], M33: ["M33x2"],
+  M36: ["M36x3", "M36x1.5"],
+};
+
+/** Tailles d'un trou taraudé : chaque diamètre, puis ses pas fins. */
+export const THREAD_SIZES = HOLE_SIZES.flatMap(
+  (size) => [size, ...(FINE_SIZES[size] ?? [])]);
+
+/** « M8x1 » → « M8 » : le pas ne compte pas pour un jeu de passage. */
+const withoutPitch = (size) => String(size ?? "").split("x")[0];
+
 /** Une norme donne-t-elle le diamètre du perçage ? */
 const normed = (v) => v?.std === "passage" || v?.std === "taraude";
 /** La tête a-t-elle des cotes saisies ? */
@@ -1001,7 +1018,7 @@ const ownThread = (v) => v.std === "taraude" && v.cond === "borgne";
 
 /** Diamètre saisi, ou diamètre nominal d'une taille (« M6 » : 6). */
 function holeDiameter(v) {
-  return normed(v) ? Number(String(v.size ?? "").slice(1)) || null
+  return normed(v) ? Number(withoutPitch(v.size).slice(1)) || null
     : num(v?.diameter);
 }
 
@@ -1025,8 +1042,8 @@ export function holeGroups(edit = null) {
     return row;
   };
   // Une taille que la liste n'a pas (fichier d'ailleurs) reste choisie.
-  const sizes = HOLE_SIZES.includes(v0.size) ? HOLE_SIZES
-    : [v0.size, ...HOLE_SIZES];
+  const options = (size, list) => (list.includes(size) ? list
+    : [size, ...list]).map((name) => [name, name.replace("x", "×")]);
   return [
     {
       label: "Type de perçage",
@@ -1038,8 +1055,14 @@ export function holeGroups(edit = null) {
           options: [["libre", "Diamètre libre"],
                     ["passage", "Jeu de passage"],
                     ["taraude", "Trou taraudé"]] },
+        // Une seule des deux rangées se voit : les pas fins ne servent
+        // qu'au filetage.
         { type: "select", key: "size", label: "Taille", value: v0.size,
-          options: sizes.map((size) => [size, size]), showIf: normed },
+          options: options(withoutPitch(v0.size), HOLE_SIZES),
+          adopt: withoutPitch, showIf: (v) => v.std === "passage" },
+        { type: "select", key: "size", label: "Taille", value: v0.size,
+          options: options(v0.size, THREAD_SIZES),
+          showIf: (v) => v.std === "taraude" },
         { type: "select", key: "fit", label: "Ajustement", value: v0.fit,
           options: [["etroit", "Étroit"], ["normal", "Normal"],
                     ["large", "Large"]],
@@ -1076,7 +1099,7 @@ export function holeParams(v) {
   if (!(diameter > 0)) return null;
   const params = { diameter, cut: v.cut };
   if (normed(v)) {
-    params.size = v.size;
+    params.size = v.std === "taraude" ? v.size : withoutPitch(v.size);
     params.tapped = v.std === "taraude";
     if (!params.tapped) params.fit = v.fit;
   }
@@ -1141,7 +1164,8 @@ export function holeEditValues(v, feature) {
   const respec = v.std !== initial.std;
   if (respec) values.std = v.std;
   if (normed(v)) {
-    if (respec || v.size !== initial.size) values.size = v.size;
+    const size = v.std === "taraude" ? v.size : withoutPitch(v.size);
+    if (respec || size !== initial.size) values.size = size;
     if (v.std === "passage" && (respec || v.fit !== initial.fit)) {
       values.fit = v.fit;
     }

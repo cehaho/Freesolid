@@ -347,6 +347,34 @@ function facedBodyMesh(packed, color) {
   return { mesh: new THREE.Mesh(geometry, materials), base, faceMaterials };
 }
 
+/** Filets des trous taraudés : des traits qui ne se cliquent pas. */
+const threadMaterial = new THREE.LineBasicMaterial({
+  color: sceneTheme.edge, transparent: true, opacity: 0.45,
+});
+let threadLines = null;
+
+function buildThreadLines(data) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position",
+    new THREE.Float32BufferAttribute(data.positions, 3));
+  geometry.setIndex(data.indices);
+  const lines = new THREE.LineSegments(geometry, threadMaterial);
+  lines.raycast = () => {};
+  lines.renderOrder = 2;
+  lines.userData.threads = true;
+  lines.visible = displayEffects(displayState).threads;
+  return lines;
+}
+
+function showThreadLines(data) {
+  threadLines?.removeFromParent();
+  threadLines?.geometry.dispose();
+  threadLines = null;
+  if (!data?.indices?.length) return;
+  threadLines = buildThreadLines(data);
+  volumesGroup.add(threadLines);
+}
+
 function showMesh(mesh) {
   ctx.handles?.hide(); // la géométrie change : la poignée ne vaut plus
   detachMesh(partMesh);
@@ -385,6 +413,7 @@ function showMesh(mesh) {
   for (const lines of sketchLineMeshes) detachMesh(lines);
   sketchLineMeshes = [];
   hoveredSketch = null;
+  showThreadLines(mesh.threads);
   for (const extra of mesh.other_bodies ?? []) {
     if (!extra.indices.length) continue;
     const body = { name: extra.name, label: extra.label };
@@ -647,6 +676,12 @@ function applyDisplay() {
       fx.faces && !fx.mask ? sceneTheme.edge : sceneTheme.edgeOnBg);
   }
   for (const lines of othersEdges) lines.visible = fx.edges;
+  if (threadLines) threadLines.visible = fx.threads;
+  ctx.asmGroup?.traverse((o) => {
+    if (o.userData.threads) o.visible = fx.threads;
+  });
+  threadMaterial.color.setHex(
+    fx.faces && !fx.mask ? sceneTheme.edge : sceneTheme.edgeOnBg);
   if (hiddenEdgeLines) {
     hiddenEdgeLines.removeFromParent();
     hiddenEdgeLines = null;
@@ -1995,7 +2030,7 @@ expose("viewGen", () => viewGen, (v) => { viewGen = v; });
 expose("lastClearedSelections", () => lastClearedSelections, (v) => { lastClearedSelections = v; });
 expose("welcomeApi", () => welcomeApi, (v) => { welcomeApi = v; });
 Object.assign(ctx, {
-  THREE, scene, sceneTheme, showMesh, showEdgeLines,
+  THREE, scene, sceneTheme, showMesh, showEdgeLines, buildThreadLines,
   selectedMaterial, baseMaterial,
   call, say, sayUntilAck, panel, prompt,
   startProgressWatch, stopProgressWatch,

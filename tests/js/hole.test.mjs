@@ -285,4 +285,31 @@ describe("perçage normalisé", () => {
     assert.equal(row.value, "M7");
     assert.deepEqual(row.options[0], ["M7", "M7"]);
   });
+
+  it("les pas fins ne se proposent que pour un trou taraudé", () => {
+    const rows = holeGroups().flatMap((g) => g.rows)
+      .filter((r) => r.key === "size");
+    const list = (std) => rows.filter((r) => r.showIf({ std }))
+      .map((r) => r.options.map(([value]) => value));
+    assert.equal(list("libre").length, 0);
+    const [threads] = list("taraude"), [clearances] = list("passage");
+    assert.deepEqual(threads.slice(threads.indexOf("M10"),
+                                   threads.indexOf("M12")),
+                     ["M10", "M10x1.25", "M10x1"]);
+    assert.ok(!clearances.some((size) => size.includes("x")));
+    const passage = rows.find((r) => r.showIf({ std: "passage" }));
+    assert.equal(passage.adopt("M10x1.25"), "M10");
+  });
+
+  it("un pas fin part tel quel ; en jeu de passage, sans son pas", () => {
+    const v = { ...open(), size: "M10x1.25" };
+    assert.deepEqual(holeParams({ ...v, std: "taraude" }),
+      { diameter: 10, cut: "none", size: "M10x1.25", tapped: true,
+        through: true });
+    assert.equal(holeParams({ ...v, std: "passage" }).size, "M10");
+    const fine = { ...tapped, hole: { ...tapped.hole, size: "M8x1" } };
+    assert.deepEqual(holeEditValues(open(fine), fine), {});
+    assert.deepEqual(holeEditValues({ ...open(fine), std: "passage" }, fine),
+      { std: "passage", size: "M8", fit: "normal" });
+  });
 });

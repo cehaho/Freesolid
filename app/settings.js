@@ -273,6 +273,8 @@ export function settingsFields(navigatorLang = "") {
       inObject("display", "sketches")),
     check("display.edges", "display", "Montrer", "Aperçu des arêtes", true,
       inObject("display", "edges")),
+    check("display.threads", "display", "Montrer", "Filetages", true,
+      inObject("display", "threads")),
     ...[["faces", "Faces"], ["edges", "Arêtes"], ["sketches", "Esquisses"],
       ["surfaces", "Surfaces et courbes"]].map(([key, label]) => ({
       ...check("select." + key, "selection", "Sélectionnables", label, true,

@@ -1700,6 +1700,10 @@ class TreeMixin:
                 faces.append(packed)
                 splines.append(spline)
         mesh = protocol.pack_mesh(faces)
+        # Filets des trous taraudés, tous corps confondus : des traits à
+        # voir, qui ne se cliquent pas.
+        threads = (self._thread_lines(body, skip=hidden_faces)
+                   if shape is not None else [])
         producers = self._face_producers()
         face_colors = self._face_colors(body)
         solid_of = self._face_solids(body) if shape is not None else None
@@ -1747,6 +1751,7 @@ class TreeMixin:
             if not other_faces:
                 continue
             packed = protocol.pack_mesh(other_faces)
+            threads.extend(self._thread_lines(obj, skip=hidden_faces))
             tints = {**solid_tints, **self._face_colors(obj)}
             solid_of = self._face_solids(obj)
             for group in packed["groups"]:
@@ -1766,6 +1771,10 @@ class TreeMixin:
                     obj.Shape, edge_deviation or float(deviation) / 2,
                     skip=hidden_edges)),
             })
+        if threads:
+            packed = protocol.pack_edges(threads)
+            mesh["threads"] = {"positions": packed["positions"],
+                               "indices": packed["indices"]}
         if other_bodies:
             mesh["other_bodies"] = other_bodies
             positions = []

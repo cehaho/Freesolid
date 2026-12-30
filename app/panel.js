@@ -895,6 +895,11 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       rowEl.append(el("label", "", row.label), input);
       if (row.unit) rowEl.append(el("span", "punit", row.unit));
     } else if (row.type === "select") {
+      // `adopt` : la valeur d'une autre rangée de même clé, ramenée à une
+      // option de celle-ci.
+      if (row.adopt && !row.options.some(([v]) => v === values[row.key])) {
+        values[row.key] = row.adopt(values[row.key]);
+      }
       const select = document.createElement("select");
       for (const [value, label, disabled] of row.options) {
         const option = document.createElement("option");

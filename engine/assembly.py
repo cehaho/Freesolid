@@ -844,6 +844,7 @@ class AssemblyMixin:
         composant, pas par face (v1). Sans ``deviation``, celle de la
         qualité d'image de l'assemblage."""
         from . import protocol
+        App = self._app()
         doc = self._require_assembly()
         angle = None
         if deviation is None:
@@ -863,8 +864,15 @@ class AssemblyMixin:
                 vertices, triangles = face.tessellate(float(deviation))
                 faces.append(
                     (i, [(v.x, v.y, v.z) for v in vertices], triangles))
-            components.append({"name": obj.Name, "label": obj.Label,
-                               "mesh": protocol.pack_mesh(faces)})
+            component = {"name": obj.Name, "label": obj.Label,
+                         "mesh": protocol.pack_mesh(faces)}
+            threads = protocol.pack_edges(
+                (i, [obj.Placement.multVec(App.Vector(*p)) for p in points])
+                for i, points in self._thread_lines(linked))
+            if threads["indices"]:
+                component["threads"] = {"positions": threads["positions"],
+                                        "indices": threads["indices"]}
+            components.append(component)
         return {"components": components}
 
     def check_interference(self):
