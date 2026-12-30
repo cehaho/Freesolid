@@ -333,6 +333,7 @@ def _etapes():
         conges.p245_conge_prolonge_sur_un_bord_lisse,
         corps.p246_exporter_tous_les_corps,
         corps.p247_repeter_selon_un_autre_corps,
+        corps.p248_supprimer_ce_qu_une_repetition_repete,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

@@ -691,3 +691,66 @@ def p199_corps_du_fichier_insere(self, mark, report, etat):
     report["p199_corps_utilise_garde"] = (
         not reply["ok"] and "confirm" not in reply and len(second) == 1
         and _near(self._doc.getObject(pins[1]).Shape.Volume, volume))
+
+
+def p248_supprimer_ce_qu_une_repetition_repete(self, mark, report, etat):
+    mark("p248: supprimer la fonction d'origine d'une répétition")
+    from engine.kernel import dispatch
+
+    def start(kind, both=False):
+        """Une plaque, deux plots, le premier (ou les deux) répété."""
+        self.new_part("Répétition")
+        _box(self, 0, 0, 100, 20, 5)
+        first = _box(self, 2, 2, 4, 4, 10)
+        second = _box(self, 2, 12, 4, 4, 8)
+        names = [first, second] if both else [first]
+        points = None
+        if kind == "linear":
+            self.add_linear_pattern(length=20, count=3, axis="X",
+                                    spacing=True, features=names)
+        elif kind == "table":
+            self.add_table_pattern([[20, 0, 0]], features=names)
+        elif kind == "points":
+            points = self.sketch_start(plane="XY")["sketch"]
+            self.sketch_add_point(points, 24, 4)
+            self.sketch_finish(points)
+            self.add_sketch_pattern(sketch=points, features=names)
+        else:
+            self.add_repeat_feature(names, instances=[{"offset": [20, 0, 0]}])
+        return first, second, points
+
+    def volume():
+        return round(self._require_body().Shape.Volume, 3)
+
+    def refused(name):
+        before = volume()
+        answer = dispatch(self, "delete_feature", {"feature": name})
+        return (answer.get("ok") is False
+                and "supprimez d'abord" in answer["error"]
+                and self._doc.getObject(name) is not None
+                and volume() == before)
+
+    # Sa seule fonction, ou son esquisse de points : refusé, rien ne bouge.
+    kept = {}
+    for kind in ("linear", "table", "points", "variable"):
+        first, _, points = start(kind)
+        kept[kind] = refused(first) and (points is None or refused(points))
+    # La répétition partie, la fonction se supprime.
+    first, _, _ = start("linear")
+    row = self.get_tree()["features"][-1]["name"]
+    both_gone = [dispatch(self, "delete_feature", {"feature": n}).get("ok")
+                 for n in (row, first)]
+    kept["ordre"] = both_gone == [True, True] and volume() == 10048
+    report["p248_refus"] = all(kept.values()) or kept
+
+    # Une fonction sur deux : la répétition continue avec l'autre.
+    going = {}
+    for kind, left in (("linear", 10144), ("table", 10096)):
+        first, second, _ = start(kind, both=True)
+        done = dispatch(self, "delete_feature", {"feature": first})
+        after = volume()
+        dispatch(self, "undo", {})
+        going[kind] = (done.get("ok") is True and after == left
+                       and self._doc.getObject(first) is not None
+                       and volume() > left)
+    report["p248_une_sur_deux"] = all(going.values()) or going
