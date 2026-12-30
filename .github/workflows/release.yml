@@ -60,6 +60,16 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Release $tag depuis $GITHUB_SHA"
+      # Avant les constructions, qui y déposent leurs fichiers : deux qui
+      # finissent ensemble en créeraient chacune une, comme à la 0.13.0.
+      - name: Créer la release, une seule fois
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --target "$GITHUB_SHA" \
+                 --title "FreeSolid $TAG" --notes "Construction en cours."
 
   build:
     needs: version
