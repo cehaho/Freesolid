@@ -3126,8 +3126,9 @@ class SolidsMixin:
     def add_fillet(self, radius, face=None, edges=None, faces=None,
                    radii=None):
         """Congé. ``radii`` : le rayon propre de certains éléments choisis,
-        ``[{"edge": id, "radius": r}, {"face": id, "radius": r}]`` ; les
-        autres prennent ``radius`` (multifillet.py)."""
+        ``[{"edge": id, "radius": r}, {"face": id, "radius": r}]`` ; une
+        arête peut finir sur un autre rayon (``radius2``). Les autres
+        prennent ``radius`` (multifillet.py)."""
         if radii:
             picked = list(faces or []) + ([] if face is None else [face])
             tree, radius = self._add_multi_fillet(radius, edges, picked,

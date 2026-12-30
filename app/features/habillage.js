@@ -268,11 +268,12 @@ export function draftFacesValues(zone, before) {
 }
 
 /** Rayon commun, puis un rayon par élément si la case est cochée.
- *  `radii` : `{ e3: "5" }`, les éléments qui ont le leur. */
+ *  `radii` : `{ e3: "5", "e3-end": "8" }`, les éléments qui ont le leur,
+ *  et le rayon de fin d'une arête où il varie. */
 export function filletRows(radiusRow, radii = {}) {
   return [
     radiusRow,
-    { type: "check", key: "multi", label: "Plusieurs rayons",
+    { type: "check", key: "multi", label: "Rayons multiples ou variables",
       value: Object.keys(radii).length > 0 },
     { type: "radii", key: "radii", of: "sel", base: "radius", value: radii,
       showIf: (v) => !!v.multi },
@@ -280,16 +281,21 @@ export function filletRows(radiusRow, radii = {}) {
 }
 
 /** Les rayons propres du panneau, tels que le moteur les prend :
- *  `[{ edge | face, radius }]` ; null si l'un d'eux est invalide. */
+ *  `[{ edge | face, radius, radius2? }]` ; null si l'un d'eux est
+ *  invalide. Sans début, un rayon variable part du rayon commun. */
 export function filletRadii(v) {
   if (!v.multi) return [];
   const out = [];
   for (const { key, kind, id } of pickedElements(v.sel)) {
     const text = String(v.radii?.[key] ?? "").trim();
-    if (!text) continue;
-    const radius = plainNumber(text);
+    const end = String(v.radii?.[`${key}-end`] ?? "").trim();
+    if (!text && !end) continue;
+    const radius = plainNumber(text || String(v.radius ?? ""));
     if (!(radius > 0)) return null;
-    out.push({ [kind]: id, radius });
+    const radius2 = end ? plainNumber(end) : radius;
+    if (!(radius2 > 0)) return null;
+    out.push({ [kind]: id, radius,
+               ...(radius2 !== radius ? { radius2 } : {}) });
   }
   return out;
 }
@@ -303,8 +309,11 @@ function filletStored(feature) {
 /** Congé qu'on réédite : son rayon, et ceux de ses éléments. */
 export function filletEditRows(feature) {
   const spec = feature.multi_fillet;
-  const radii = Object.fromEntries((spec?.radii ?? []).map(
-    (item) => [`e${item.edge}`, String(item.radius)]));
+  const radii = Object.fromEntries((spec?.radii ?? []).flatMap((item) => [
+    [`e${item.edge}`, String(item.radius)],
+    ...(item.radius2 != null
+      ? [[`e${item.edge}-end`, String(item.radius2)]] : []),
+  ]));
   return filletRows(measureRow("radius", "Rayon", spec ? spec.radius
     : chamferFieldValue(feature.params, "radius", 3), "mm"), radii);
 }
@@ -321,7 +330,8 @@ export function filletEditValues(v, feature) {
   const radii = filletRadii(v);
   if (radii === null) return null;
   const text = (list) => JSON.stringify(list.map((item) => [
-    item.edge ?? null, item.face ?? null, item.radius]).sort());
+    item.edge ?? null, item.face ?? null, item.radius,
+    item.radius2 ?? item.radius]).sort());
   if (text(radii) !== text(feature.multi_fillet?.radii ?? [])) {
     values.radii = radii;
   }

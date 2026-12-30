@@ -1,4 +1,5 @@
-"""Congé à plusieurs rayons : chaque arête choisie peut avoir le sien.
+"""Congé à plusieurs rayons : chaque arête choisie peut avoir le sien, ou
+deux : un à chaque bout, l'arrondi passant de l'un à l'autre.
 
 ``PartDesign::Fillet`` n'a qu'un rayon. L'enchaîner avec d'autres ne donne
 pas la même pièce : le premier arrondi crée des arêtes tangentes que le
@@ -19,8 +20,14 @@ n'en reste aucune, la ligne passe en erreur et la pièce se calcule sans
 elle. L'arrondi s'appuie alors sur une cale (un petit bloc interne) : en
 échec, il empêcherait FreeCAD de recalculer la suite.
 
-Les imports FreeCAD restent dans les méthodes ; ``radii_by_pick`` et
-``common_radius`` sont testées en CI.
+Un rayon est un nombre ou, quand il varie, un couple ``(début, fin)``. Le
+début d'une arête est celui de sa courbe (son premier paramètre), pas son
+premier sommet : c'est là que ``Part::Fillet`` met le premier rayon, et que
+commence son tracé dans la vue. Une seule arête varie par suite d'arêtes
+tangentes ; les voisines gardent le rayon du bout qu'elles touchent.
+
+Les imports FreeCAD restent dans les méthodes ; les fonctions du module
+sont testées en CI.
 """
 
 #: Écart d'angle (cosinus) en dessous duquel deux directions se confondent.
@@ -28,13 +35,16 @@ _ALIGNED = 1 - 1e-6
 
 #: Le rayon de chaque arête perdue (``LOST_PROP`` de pickrepair.py).
 _LOST_RADII = "FreeSolidLostRadii"
+#: Leur rayon de fin ; absent des fichiers d'avant le rayon variable.
+_LOST_ENDS = "FreeSolidLostRadii2"
 #: Sur la cale d'un arrondi qui n'a plus d'arête.
 _SEAT = "FreeSolidFilletSeat"
 
 
 def radii_by_pick(radii):
     """``[{"edge": 3, "radius": 5}, {"face": 2, "radius": 4}]`` ->
-    ``({3: 5.0}, {2: 4.0})``. ``ValueError`` avec le refus à afficher."""
+    ``({3: 5.0}, {2: 4.0})`` ; avec ``radius2``, le rayon de fin d'une
+    arête, ``{3: (5.0, 8.0)}``. ``ValueError`` avec le refus à afficher."""
     from engine.kernel import parse_user_number
     if not isinstance(radii, (list, tuple)):
         raise ValueError("rayons par élément : liste attendue")
@@ -46,8 +56,14 @@ def radii_by_pick(radii):
             raise ValueError("rayons par élément : une arête ou une face, "
                              "et son rayon")
         found = edges if kinds[0] == "edge" else faces
-        found[item[kinds[0]]] = radius_number(item.get("radius"),
-                                              parse_user_number)
+        radius = radius_number(item.get("radius"), parse_user_number)
+        if item.get("radius2") is not None:
+            if found is faces:
+                raise ValueError("un rayon variable se donne à une arête, "
+                                 "pas à une face")
+            radius = one_or_two(radius, radius_number(item["radius2"],
+                                                      parse_user_number))
+        found[item[kinds[0]]] = radius
     return edges, faces
 
 
@@ -67,8 +83,57 @@ def common_radius(plan):
     """Le rayon unique de ``{arête: rayon}``, ou None s'il y en a
     plusieurs."""
     values = list(plan.values())
-    return values[0] if values and all(
-        abs(v - values[0]) < 1e-9 for v in values) else None
+    return values[0] if (
+        values and not isinstance(values[0], tuple)
+        and all(same_radius(v, values[0]) for v in values)) else None
+
+
+def ends_of(radius):
+    """``(début, fin)`` d'un rayon, constant ou variable."""
+    return radius if isinstance(radius, tuple) else (radius, radius)
+
+
+def one_or_two(start, end):
+    """Un rayon constant si les deux bouts ont le même, sinon le couple."""
+    start, end = float(start), float(end)
+    return start if abs(start - end) < 1e-9 else (start, end)
+
+
+def same_radius(left, right):
+    return all(abs(a - b) < 1e-9
+               for a, b in zip(ends_of(left), ends_of(right)))
+
+
+def _along(line, point):
+    """Position de ``point`` dans la direction de ``line`` (deux points)."""
+    start, end = line
+    return sum((e - s) * (p - s) for s, e, p in zip(start, end, point))
+
+
+def split_radius(line, radius, pieces):
+    """Le rayon de chaque morceau d'une arête ``line`` (ses deux bouts).
+
+    Ensemble, ils vont du rayon de début à celui de fin, même si l'arête a
+    raccourci ; un morceau tracé dans l'autre sens a ses rayons échangés."""
+    if not isinstance(radius, tuple):
+        return [radius] * len(pieces)
+    spots = [[_along(line, point) for point in piece] for piece in pieces]
+    low, high = min(map(min, spots)), max(map(max, spots))
+
+    def at(spot):
+        t = (spot - low) / (high - low) if high > low else 0.0
+        # Départ et arrivée sans pente, comme l'arrondi de FreeCAD.
+        return radius[0] + (radius[1] - radius[0]) * t * t * (3 - 2 * t)
+    return [one_or_two(at(a), at(b)) for a, b in spots]
+
+
+def joined_radius(line, parts):
+    """Le rayon d'une arête ``line`` qui réunit ``[(bouts, rayon)]`` : ceux
+    des deux bouts les plus éloignés."""
+    spots = [(_along(line, point), value) for ends, radius in parts
+             for point, value in zip(ends, ends_of(radius))]
+    return one_or_two(min(spots, key=lambda s: s[0])[1],
+                      max(spots, key=lambda s: s[0])[1])
 
 
 class MultiFilletMixin:
@@ -105,10 +170,18 @@ class MultiFilletMixin:
             return None
         radius = float(owner.FreeSolidMultifillet)
         picked = ([] if self._is_seated(fillet) else
-                  [(int(e[0]) - 1, float(e[1])) for e in fillet.Edges])
+                  [(e, ends_of(r)) for e, r in self._fillet_edges(fillet)])
         return {"radius": radius, "edges": [e for e, _ in picked],
-                "radii": [{"edge": e, "radius": r} for e, r in picked
-                          if abs(r - radius) > 1e-9]}
+                "radii": [{"edge": e, "radius": r1,
+                           **({} if r1 == r2 else {"radius2": r2})}
+                          for e, (r1, r2) in picked
+                          if not same_radius((r1, r2), radius)]}
+
+    @staticmethod
+    def _fillet_edges(fillet):
+        """``[(arête, rayon)]`` d'un ``Part::Fillet`` (base 0)."""
+        return [(int(n) - 1, one_or_two(r1, r2))
+                for n, r1, r2 in fillet.Edges]
 
     # ---------- arêtes et rayons ----------
 
@@ -170,6 +243,33 @@ class MultiFilletMixin:
                         stack.append(index)
         return run
 
+    @staticmethod
+    def _edge_ends(edge):
+        """Le début et la fin de l'arête, dans le sens de sa courbe."""
+        return tuple(tuple(edge.valueAt(at)) for at in
+                     (edge.FirstParameter, edge.LastParameter))
+
+    def _check_tapers(self, shape, find, plan):
+        """Refuse un rayon variable là où il n'a pas deux bouts à lui."""
+        from engine.kernel import KernelError
+        for edge, radius in plan.items():
+            if not isinstance(radius, tuple):
+                continue
+            run = self._smooth_run(shape, find, edge)
+            if len(run & set(plan)) > 1:
+                raise KernelError(
+                    "dans une suite d'arêtes sans angle, une seule peut être "
+                    "choisie quand son rayon varie : les autres suivent")
+            # Une boucle : chacun de ses sommets touche deux de ses arêtes.
+            touched = {}
+            for index in run:
+                for at in self._edge_ends(shape.Edges[index]):
+                    key = tuple(round(c, 5) for c in at)
+                    touched[key] = touched.get(key, 0) + 1
+            if all(count == 2 for count in touched.values()):
+                raise KernelError("un rayon variable demande une arête avec "
+                                  "deux bouts : celle-ci fait une boucle")
+
     def _fillet_plan(self, shape, radius, edges=None, faces=None, radii=None):
         """``{arête: rayon}`` de ce qui est choisi. Une face vaut toutes ses
         arêtes ; une arête choisie elle-même garde son rayon à elle."""
@@ -214,11 +314,14 @@ class MultiFilletMixin:
             raise KernelError(
                 "deux faces voisines ont des rayons différents : donnez le "
                 "sien à leur arête commune, en la choisissant aussi")
+        self._check_tapers(shape, find, plan)
         if common_radius(plan) is None:
             seen = set()
             for edge in plan:
                 if edge in seen:
                     continue
+                if isinstance(plan[edge], tuple):
+                    continue  # seule dans sa suite
                 run = self._smooth_run(shape, find, edge)
                 seen |= run
                 if common_radius({e: plan[e] for e in run
@@ -234,7 +337,7 @@ class MultiFilletMixin:
         """Pose ``{arête: rayon}`` et calcule la forme ; refus clair."""
         from engine.guard import failure_message, invalid_dressup_message
         from engine.kernel import KernelError
-        fillet.Edges = [(e + 1, r, r) for e, r in sorted(plan.items())]
+        fillet.Edges = [(e + 1, *ends_of(plan[e])) for e in sorted(plan)]
         fillet.recompute()
         kind = "PartDesign::Fillet"
         shape = fillet.Shape
@@ -391,7 +494,7 @@ class MultiFilletMixin:
         missing = self._missing_edges(owner)
         still = [] if chosen else [
             (edge, self._checked_radius(radius)
-             if abs(own - state["radius"]) < 1e-9 else own)
+             if same_radius(own, state["radius"]) else own)
             for edge, own in missing]
         if seated and not chosen and not values.get("radii"):
             owner.FreeSolidMultifillet = self._checked_radius(radius)
@@ -525,16 +628,15 @@ class MultiFilletMixin:
             if (base is None or self._is_seated(fillet)
                     or self._fillet_lost(fillet) or base.Shape.isNull()):
                 continue
-            edges = [tuple(e) for e in fillet.Edges]
+            edges = self._fillet_edges(fillet)
             key = (base.Shape.hashCode(), edges)
             if self._fillet_picks.get(owner.Name, (None,))[0] == key:
                 continue
             shapes = base.Shape.Edges
             self._fillet_picks[owner.Name] = (
-                key, len(shapes), [(shapes[int(n) - 1], r)
-                                   for n, r, _ in edges
-                                   if 0 < int(n) <= len(shapes)],
-                [(int(n), r) for n, r, _ in edges])
+                key, len(shapes), [(shapes[e], r) for e, r in edges
+                                   if 0 <= e < len(shapes)],
+                [(e + 1, r) for e, r in edges])
 
     @staticmethod
     def _fillet_lost(fillet):
@@ -548,20 +650,24 @@ class MultiFilletMixin:
     def _missing_edges(self, owner):
         """Les arêtes que le congé a perdues : ``[(arête, rayon)]``."""
         edges = [shape for _, shape in self._lost_elements(owner)]
-        return list(zip(edges, getattr(owner, _LOST_RADII, ())))
+        starts = getattr(owner, _LOST_RADII, ())
+        ends = getattr(owner, _LOST_ENDS, None) or starts
+        return [(edge, one_or_two(*radii))
+                for edge, *radii in zip(edges, starts, ends)]
 
     def _set_missing(self, owner, missing, everything=False):
         """Retient les arêtes perdues, avec leur rayon ; ``everything`` : il
         n'en reste pas d'autre, la pièce se passe du congé."""
         self._set_lost(owner, [("Edge", edge) for edge, _ in missing],
                        everything)
-        if _LOST_RADII not in owner.PropertiesList:
-            if not missing:
-                return
-            owner.addProperty("App::PropertyFloatList", _LOST_RADII,
-                              "FreeSolid", "Rayons des arêtes disparues")
-            owner.setEditorMode(_LOST_RADII, 2)
-        setattr(owner, _LOST_RADII, [radius for _, radius in missing])
+        for side, name in enumerate((_LOST_RADII, _LOST_ENDS)):
+            if name not in owner.PropertiesList:
+                if not missing:
+                    continue
+                owner.addProperty("App::PropertyFloatList", name,
+                                  "FreeSolid", "Rayons des arêtes disparues")
+                owner.setEditorMode(name, 2)
+            setattr(owner, name, [ends_of(r)[side] for _, r in missing])
 
     @staticmethod
     def _is_seated(fillet):
@@ -596,12 +702,28 @@ class MultiFilletMixin:
     def _sort_edges(self, picks, shape):
         """``({arête: rayon} sur shape, retrouvées, perdues)``."""
         from engine.pickrepair import match_pick
-        plan, kept, lost = {}, [], []
+        parts, kept, lost = {}, [], []
+        news = shape.Edges
         for edge, radius in picks:
-            names = match_pick(("Edge", edge), shape, self._picks_exact)
-            (kept if names else lost).append((edge, radius))
-            for name in names:
-                plan.setdefault(int(name[4:]) - 1, radius)
+            found = [int(name[4:]) - 1 for name in match_pick(
+                ("Edge", edge), shape, self._picks_exact)]
+            (kept if found else lost).append((edge, radius))
+            if not found:
+                continue
+            line = self._edge_ends(edge)
+            shares = split_radius(line, radius, [
+                self._edge_ends(news[index]) for index in found])
+            for index, share in zip(found, shares):
+                # Un morceau d'arête compte pour lui ; une arête réunie,
+                # pour chacun des siens.
+                parts.setdefault(index, []).append(
+                    (line, radius) if len(found) == 1
+                    else (self._edge_ends(news[index]), share))
+        plan = {}
+        for index, own in parts.items():
+            plan[index] = (joined_radius(self._edge_ends(news[index]), own)
+                           if any(isinstance(r, tuple) for _, r in own)
+                           else own[0][1])
         return plan, kept, lost
 
     def _found_edges(self, owner, shape, same_base):
@@ -636,8 +758,12 @@ class MultiFilletMixin:
             carried = []
             for edge, radius in picks:
                 names = match_picks([("Edge", edge)], old)
-                carried.append((new.Edges[int(names[0][4:]) - 1]
-                                if names else edge, radius))
+                if names:
+                    index = int(names[0][4:]) - 1
+                    radius = split_radius(self._edge_ends(edge), radius, [
+                        self._edge_ends(old.Edges[index])])[0]
+                    edge = new.Edges[index]
+                carried.append((edge, radius))
             # Sans empreinte : relevé de nouveau dès que le congé est sain,
             # aussi quand l'opération est refusée.
             self._fillet_picks[owner.Name] = (None, count, carried, numbers)
@@ -714,12 +840,14 @@ class MultiFilletMixin:
         elif not found and (not seated or self._lost_all(owner)):
             return False
         elif not seated:
-            plan = {int(n) - 1: r for n, r, _ in fillet.Edges}
+            plan = dict(self._fillet_edges(fillet))
             kept = [(base.Shape.Edges[e], r) for e, r in plan.items()]
         for edge, radius in back.items():
             plan.setdefault(edge, radius)
         try:
             if plan:
+                self._check_tapers(base.Shape, self._edge_ids(base.Shape),
+                                   plan)
                 self._seat_on(fillet, base)
                 self._round_edges(fillet, plan, owner.Label)
                 self._fit_fillet_steps(owner, fillet)

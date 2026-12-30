@@ -919,6 +919,9 @@
  "un rayon vise un élément qui n'est pas choisi": "a radius targets an element that is not picked",
  "deux faces voisines ont des rayons différents : donnez le sien à leur arête commune, en la choisissant aussi": "two adjacent faces have different radii: pick their shared edge too, and give it its own radius",
  "des arêtes qui se suivent sans angle prennent le même rayon": "edges that run smoothly into each other take the same radius",
+ "un rayon variable se donne à une arête, pas à une face": "a variable radius goes on an edge, not on a face",
+ "dans une suite d'arêtes sans angle, une seule peut être choisie quand son rayon varie : les autres suivent": "in a run of smooth edges, only one can be picked when its radius varies: the others follow",
+ "un rayon variable demande une arête avec deux bouts : celle-ci fait une boucle": "a variable radius needs an edge with two ends: this one is a loop",
  "Congé — ajout": "Fillet — add",
  "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved"
 }
