@@ -68,7 +68,8 @@ def _rejouer_depouille(kernel, feat, sketch, cote):
 
 
 OPS = (
-    # radii : le rayon propre de certains éléments, [{edge|face, radius}].
+    # radii : le rayon propre de certains éléments, [{edge|face, radius}] ;
+    # radius2 : celui de l'autre bout d'une arête.
     Op("add_fillet", Req(("radius", float), optional={"radii": list}),
        undo=True, preview=True, creates="PartDesign::Fillet", indexed=True,
        replay=_rejouer_conge),  # edges et faces (listes d'ids), ou face

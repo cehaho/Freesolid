@@ -329,6 +329,7 @@ def _etapes():
         corps.p199_corps_du_fichier_insere,
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
+        conges.p242_conge_rayon_variable,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

@@ -959,7 +959,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   }
 
   // Congé à plusieurs rayons : une ligne par arête ou face choisie, avec
-  // son rayon. Vide, elle prend le rayon commun, écrit en gris.
+  // son rayon. Vide, elle prend le rayon commun, écrit en gris. Une arête
+  // a aussi un rayon de fin : rempli, l'arrondi varie d'un bout à l'autre.
   function renderRadii(row) {
     const wrap = el("div", "plist ppoints");
     const items = pickedElements(active.values[row.of]);
@@ -971,21 +972,32 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       const name = el("span", "ppoint-name");
       name.textContent = t(item.kind === "face" ? "Face {n}" : "Arête {n}",
                            { n: item.id });
-      const input = document.createElement("input");
-      input.type = "text";
-      input.inputMode = "decimal";
-      input.className = "ppoint-coord";
-      input.dataset.key = `${row.key}:${item.key}`;
-      input.dataset.base = row.base;
-      input.placeholder = String(active.values[row.base] ?? "");
-      input.value = active.values[row.key]?.[item.key] ?? "";
-      input.title = t("Vide : le rayon commun");
-      input.addEventListener("input", () => {
-        active.values[row.key] = { ...active.values[row.key],
-                                   [item.key]: input.value };
-        changed();
-      });
-      line.append(name, input, el("span", "punit", "mm"));
+      const field = (key, placeholder, title) => {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.inputMode = "decimal";
+        input.className = "ppoint-coord";
+        input.dataset.key = `${row.key}:${key}`;
+        input.placeholder = placeholder;
+        input.value = active.values[row.key]?.[key] ?? "";
+        input.title = title;
+        input.addEventListener("input", () => {
+          active.values[row.key] = { ...active.values[row.key],
+                                     [key]: input.value };
+          changed();
+        });
+        return input;
+      };
+      const start = field(item.key, String(active.values[row.base] ?? ""),
+                          t("Vide : le rayon commun"));
+      start.dataset.base = row.base;
+      line.append(name, start);
+      if (item.kind === "edge") {
+        line.append(el("span", "punit", "→"),
+                    field(`${item.key}-end`, t("Fin"),
+                          t("Vide : le même rayon jusqu'au bout")));
+      }
+      line.append(el("span", "punit", "mm"));
       wrap.append(line);
     }
     return wrap;

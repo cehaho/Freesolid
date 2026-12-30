@@ -428,3 +428,129 @@ def p230_conge_plusieurs_rayons_perd_des_aretes(self, mark, report, etat):
     moved = call("reorder_feature", feature=fillet, target=pocket)
     report["p230_reordonner_refuse"] = (
         ok and moved.get("ok") is False and sound(before))
+
+
+def _rayon(self, x):
+    """Rayon de l'arrondi de l'arête du dessus y=0, mesuré en ``x``."""
+    import FreeCAD
+    import Part
+    slab = Part.makeBox(0.01, 10, 10, FreeCAD.Vector(x - 0.005, 0, 10))
+    gone = slab.Volume - slab.common(self._require_body().Shape).Volume
+    return math.sqrt(max(gone, 0) / 0.01 / _COIN)
+
+
+def p242_conge_rayon_variable(self, mark, report, etat):
+    mark("p242: un congé à rayon variable")
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    def row():
+        return next(f for f in self.get_tree()["features"]
+                    if "multi_fillet" in f)
+
+    def clean():
+        return (self._require_body().Shape.isValid()
+                and not self.rebuild_errors()["errors"])
+
+    def runs(*wanted):
+        """Le rayon mesuré en quelques points : ``(x, rayon)``."""
+        return clean() and all(abs(_rayon(self, x) - r) < 0.03
+                               for x, r in wanted)
+
+    def top():
+        return _at(self._require_body().Tip.Shape, 20, 0, 20)
+
+    def notch(x0, x1):
+        """Une entaille dans l'arête, insérée avant le congé."""
+        self.set_tip(pad.Name)
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, x0, -5, x1, 12)
+        self.sketch_finish(sketch)
+        reply = call("add_pocket", through=True, reversed=True, sketch=sketch)
+        name = self._require_body().Tip.Name
+        self.tip_to_end()
+        return bool(reply.get("ok")), name
+
+    # Une seule arête, 2 au début et 6 à la fin, là où la vue les montre.
+    pad = _bloc(self, "Rayon variable")
+    edge = top()
+    start = self._edge_ends(pad.Shape.Edges[edge])[0][0]
+    along = (2, 6) if start < 1 else (6, 2)
+    ends = (0.01, along[0]), (20, 4), (39.99, along[1])
+    made = call("add_fillet", radius=3, edges=[edge], radii=[
+        {"edge": edge, "radius": 2, "radius2": 6}])
+    fillet = self._require_body().Tip.Name
+    report["p242_un_rayon_a_chaque_bout"] = (
+        bool(made.get("ok")) and runs(*ends)
+        and len(self.get_tree()["features"]) == 2)
+    report["p242_relu"] = row()["multi_fillet"] == {"radius": 3.0, "radii": [
+        {"edge": edge, "radius": 2.0, "radius2": 6.0}]}
+
+    # Réédité, annulé ; un rayon commun qui change ne le touche pas.
+    call("set_params", feature=fillet, values={"radii": [
+        {"edge": edge, "radius": 6, "radius2": 2}]})
+    turned = runs((0.01, along[1]), (39.99, along[0]))
+    self.undo()
+    back = runs(*ends)
+    call("set_params", feature=fillet, values={"radius": 5})
+    report["p242_reedition"] = turned and back and runs(*ends)
+
+    # Une cote de la pièce change, puis une entaille coupe l'arête en deux :
+    # les morceaux se partagent la variation, l'arête réunie la retrouve.
+    self.set_params(pad.Name, {"length": 30})
+    self.set_params(pad.Name, {"length": 20})
+    grown = runs(*ends)
+    ok, pocket = notch(15, 25)
+    pieces = [r for item in row()["multi_fillet"]["radii"]
+              for r in (item["radius"], item.get("radius2"))]
+    cut = (ok and len(pieces) == 4 and {2.0, 6.0} <= set(pieces)
+           and runs(ends[0], ends[2]))
+    call("delete_feature", feature=pocket)
+    report["p242_suit_la_piece"] = grown and cut and runs(*ends)
+    # Le bout coupé : le rayon de fin vient au nouveau bout, puis repart.
+    ok, pocket = notch(30, 45)
+    short = ok and runs(ends[0], (29.99, along[1]))
+    call("delete_feature", feature=pocket)
+    report["p242_arete_raccourcie"] = short and runs(*ends)
+    # L'arête disparaît, le fichier se rouvre, elle revient.
+    ok, pocket = notch(-5, 45)
+    lost = ok and row()["error"] is True
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "variable.FCStd")
+        self.save_part(path)
+        self.open_part(path)
+    call("delete_feature", feature=pocket)
+    report["p242_perdu_rouvert_revenu"] = lost and runs(*ends)
+
+    # Avec d'autres arêtes : un coin, un rayon à elles.
+    pad = _bloc(self, "Coin variable")
+    edges = [_at(pad.Shape, *p) for p in
+             ((20, 0, 20), (0, 15, 20), (0, 0, 10))]
+    made = call("add_fillet", radius=3, edges=edges, radii=[
+        {"edge": edges[0], "radius": 2, "radius2": 5}])
+    report["p242_coin"] = bool(made.get("ok")) and clean()
+
+    # Refus : une boucle, deux arêtes de la même suite. Une seule arête
+    # d'une suite ouverte varie, ses voisines gardent le rayon du bout.
+    pad = _bloc(self, "Suite")
+    self.add_fillet(radius=8, edges=[_at(pad.Shape, x, 0, 10)
+                                     for x in (0, 40)])
+    tip = self._require_body().Tip
+    edge, side = top(), _at(tip.Shape, 0, 20, 20)
+    both = call("add_fillet", radius=2, edges=[edge, side], radii=[
+        {"edge": edge, "radius": 2, "radius2": 5}])
+    one = call("add_fillet", radius=2, edges=[edge], radii=[
+        {"edge": edge, "radius": 2, "radius2": 5}])
+    report["p242_suite_tangente"] = (
+        "les autres suivent" in str(both.get("error"))
+        and bool(one.get("ok")) and runs((20, 3.5)))
+    pad = _bloc(self, "Boucle")
+    self.add_fillet(radius=8, edges=[_at(pad.Shape, x, y, 10)
+                                     for x in (0, 40) for y in (0, 30)])
+    edge = top()
+    loop = call("add_fillet", radius=2, edges=[edge], radii=[
+        {"edge": edge, "radius": 2, "radius2": 5}])
+    report["p242_boucle_refusee"] = (
+        "fait une boucle" in str(loop.get("error")) and clean())

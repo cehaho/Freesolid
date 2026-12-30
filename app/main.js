@@ -996,6 +996,17 @@ function selectedEdgeCenter(edgeId) {
   return count ? new THREE.Vector3(x / count, y / count, z / count) : null;
 }
 
+/** Les deux bouts d'une arête, dans le sens de son tracé. */
+function edgeEnds(edgeId) {
+  const position = partEdges?.geometry.getAttribute("position");
+  const index = partEdges?.geometry.index;
+  const group = partEdges?.geometry.groups.find(
+    (_, i) => edgeGroups[i]?.edgeId === edgeId);
+  if (!position || !index || !group?.count) return null;
+  return [group.start, group.start + group.count - 1].map(
+    (k) => new THREE.Vector3().fromBufferAttribute(position, index.getX(k)));
+}
+
 function filletBubbleAnchor(sel) {
   if (sel?.kind === "edges" && sel.edges?.length) {
     return selectedEdgeCenter(sel.edges[0]);
@@ -1025,6 +1036,17 @@ function updateFilletRadiusBubble(values, { chamfer = false } = {}) {
     // Plusieurs rayons : une bulle par élément, qui mène à son champ.
     for (const { key, kind, id } of pickedElements(values.sel).slice(0, 40)) {
       const own = String(values.radii?.[key] ?? "").trim();
+      const end = String(values.radii?.[`${key}-end`] ?? "").trim();
+      const ends = end && kind === "edge" ? edgeEnds(id) : null;
+      if (ends) {
+        // Rayon variable : une bulle à chaque bout, qui dit lequel.
+        const start = filletRadiusLabel(own || values.radius);
+        addFilletBubble(start && `${t("Début")} ${start}`, ends[0],
+          `radii:${key}`);
+        addFilletBubble(`${t("Fin")} ${filletRadiusLabel(end)}`, ends[1],
+          `radii:${key}-end`);
+        continue;
+      }
       addFilletBubble(filletRadiusLabel(own || values.radius),
         filletBubbleAnchor(kind === "edge" ? { kind: "edges", edges: [id] }
           : { kind: "face", face: id }),

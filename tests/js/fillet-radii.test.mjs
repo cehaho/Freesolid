@@ -56,3 +56,28 @@ test("réédition : les rayons reviennent, seul le changement part", () => {
   assert.deepEqual(filletEditValues({ ...v, sel: undefined, radius: "5" },
     feature), { radius: 5 });
 });
+
+test("rayon variable : un rayon de fin par arête", () => {
+  const v = { sel, radius: "3", multi: true,
+              radii: { e3: "2", "e3-end": "6,5", "e7-end": "4" } };
+  assert.deepEqual(filletRadii(v),
+    [{ edge: 3, radius: 2, radius2: 6.5 }, { edge: 7, radius: 3, radius2: 4 }]);
+  assert.deepEqual(filletRadii({ ...v, radii: { e3: "2", "e3-end": "2" } }),
+    [{ edge: 3, radius: 2 }]);
+  assert.equal(filletRadii({ ...v, radii: { "e3-end": "0" } }), null);
+  assert.equal(filletRadii({ ...v, radius: "2*L" }), null);
+});
+
+test("réédition d'un rayon variable", () => {
+  const feature = { multi_fillet: { radius: 4,
+    radii: [{ edge: 7, radius: 2, radius2: 6 }] } };
+  const v = Object.fromEntries(filletEditRows(feature).map(
+    (row) => [row.key, row.value]));
+  assert.deepEqual(v.radii, { e7: "2", "e7-end": "6" });
+  v.sel = sel;
+  assert.deepEqual(filletEditValues(v, feature), {});
+  assert.deepEqual(filletEditValues({ ...v, radii: { e7: "2", "e7-end": "5" } },
+    feature), { radii: [{ edge: 7, radius: 2, radius2: 5 }] });
+  assert.deepEqual(filletEditValues({ ...v, radii: { e7: "2" } }, feature),
+    { radii: [{ edge: 7, radius: 2 }] });
+});
