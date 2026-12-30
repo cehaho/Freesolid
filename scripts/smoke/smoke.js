@@ -134,6 +134,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { id: "btn-shell", tab: "features" },
     { id: "btn-draft", tab: "features" },
     { id: "btn-vertex-chamfer", tab: "features" },
+    { id: "btn-move-face", tab: "features" },
     { id: "btn-linpattern", tab: "features" },
     { id: "btn-polpattern", tab: "features" },
     { id: "btn-mirror", tab: "features" },

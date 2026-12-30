@@ -181,6 +181,7 @@ export const ICONS = {
   scale_bodies: "fs_scale_bodies.svg",
   split_bodies: "fs_split_bodies.svg",
   replace_face: "fs_replace_face.svg",
+  move_face: "fs_move_face.svg",
   revolve: "PartDesign_Revolution.svg",
   rollback: "fs_rollback.svg",
   save: "document-save.svg",

@@ -1490,6 +1490,10 @@ class TreeMixin:
                 item["replace_face"] = {
                     "face": int(obj.FreeSolidReplacedface) - 1,
                     "surface": replaced}
+            moved = self._move_face_state(obj)
+            if moved is not None:
+                item["kind"] = self._t("Déplacer la face")
+                item["move_face"] = moved
             cut = self._surface_cut_spec(obj)
             if cut is not None:
                 item["surface_cut"] = cut

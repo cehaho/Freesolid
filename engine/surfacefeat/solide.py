@@ -5,6 +5,10 @@ Sous-mixin de ``SurfaceMixin`` (voir ``__init__.py``). Pas d'import
 FreeCAD au niveau du module : les méthodes importent le noyau à l'appel.
 """
 
+import json
+
+from engine.moveface import PICKS_PROP
+
 
 class SurfaceSolidMixin:
     @staticmethod
@@ -147,6 +151,8 @@ class SurfaceSolidMixin:
             return self._vertex_chamfered(base_shape, stamps["vchamfer"])
         if "rib" in stamps:
             return self._rib_shape(base_shape, stamps["rib"])
+        if "move" in stamps:
+            return self._faces_moved(base_shape, stamps["move"])
         if "mir" in stamps:
             return self._mirrored_whole(base_shape, stamps["mir"])
         if "spat" in stamps:
@@ -189,23 +195,34 @@ class SurfaceSolidMixin:
             result = max(result.Solids, key=lambda solid: solid.Volume)
         return result
 
-    def _commit_frozen(self, tip, result, stamps, label, feature_stamps):
+    def _commit_frozen(self, tip, result, stamps, label, feature_stamps,
+                       plan=None):
         """Range une forme calculée dans l'historique : un booléen d'ajout
         (la matière ne fait que croître), d'intersection (elle ne fait que
-        diminuer) — ou les deux à la suite, quand elle fait les deux."""
+        diminuer) — ou les deux à la suite, quand elle fait les deux.
+        ``plan`` : ``[(opération, forme)]`` quand on sait déjà ce qu'il
+        suffit d'ajouter ou d'ôter, bien plus vite calculé qu'avec la pièce
+        entière."""
         from engine.kernel import KernelError
         body = self._require_body()
         doc = self._require_doc()
         before = tip.Shape
         tolerance = 1e-6 * max(before.Volume, 1.0)
-        if before.cut(result).Volume < tolerance:
-            steps = ["fuse"]
+        if plan is not None:
+            steps = [(kind.lower(), tool) for kind, tool in plan]
+        elif before.cut(result).Volume < tolerance:
+            steps = [("fuse", result)]
         elif result.cut(before).Volume < tolerance:
-            steps = ["common"]
+            steps = [("common", result)]
         else:
-            steps = ["fuse", "common"]
+            steps = [("fuse", result), ("common", result)]
         created = []
         features = []
+        # Tant que ses étapes ne sont pas toutes rangées, un déplacement de
+        # face ne se recalcule pas : la seconde croirait partir de la
+        # première, où ses faces ne sont plus.
+        if "move" in stamps:
+            self._frozen_pending = created
 
         def discard():
             for feature in reversed(features):
@@ -223,10 +240,10 @@ class SurfaceSolidMixin:
                         pass
 
         try:
-            for step in steps:
+            for step, tool in steps:
                 frozen = doc.addObject("Part::Feature", "FrozenShape")
                 self._mark_internal(frozen)
-                frozen.Shape = result
+                frozen.Shape = tool
                 self._stamp(frozen, **stamps)
                 tool_body = doc.addObject("PartDesign::Body", "FrozenBody")
                 self._mark_internal(tool_body)
@@ -236,9 +253,12 @@ class SurfaceSolidMixin:
                 self.add_boolean(tool=tool_body.Name, type=step)
                 features.append(body.Tip)
         except KernelError:
+            self._frozen_pending = ()
             discard()
             self._recompute()
             raise
+        finally:
+            self._frozen_pending = ()
         if abs(body.Shape.Volume - result.Volume) > tolerance:
             discard()
             self._recompute()
@@ -319,6 +339,16 @@ class SurfaceSolidMixin:
             stamps = {"mirbase": new.Name}
             owned = {}
             result = self._merged_mirror_stamps(frozen, new)
+        elif getattr(frozen, "FreeSolidMovebase", ""):
+            spec = self._rebased_move(frozen, old, new)
+            text = json.dumps(spec)
+            stamps = {"movebase": new.Name, "move": text}
+            owned = {"movespec": text}
+            result = {"move": text}
+            for _, shape in (self._frozen_steps(owner) if owner is not None
+                             else [(None, frozen)]):
+                if shape is not None:
+                    self._set_move_picks(shape, new, spec)
         elif getattr(frozen, "FreeSolidRibbase", ""):
             # Une nervure ne numérote rien sur la pièce : elle part
             # seulement de la nouvelle fonction d'avant.
@@ -363,15 +393,14 @@ class SurfaceSolidMixin:
         sur la pièce à son rang. La forme se recalcule sur la fonction
         d'avant ; le booléen suit : un ajout, une intersection, ou les deux
         à la suite quand elle fait les deux. Tout ou rien."""
-        from engine.kernel import KernelError, _explain
+        from engine.kernel import KernelError
         deleting = bool(getattr(owner, "FreeSolidDeletefaces", ""))
         allowed = ("faces",) if deleting else ("face", "surface")
         for key in values:
             if key not in allowed:
                 raise KernelError("propriété non éditable : {}".format(key))
         doc = self._require_doc()
-        steps = self._frozen_steps(owner)
-        frozen = steps[-1][1]
+        frozen = self._frozen_steps(owner)[-1][1]
         base = doc.getObject(frozen.FreeSolidDefeatbase if deleting
                              else frozen.FreeSolidReplacebase)
         if deleting:
@@ -392,13 +421,33 @@ class SurfaceSolidMixin:
                       "replacesurface": surface}
             owned = {"replacedface": face + 1, "replacedby": surface}
         result = self._frozen_result(stamps, base.Shape)
+        self._replace_frozen(
+            owner, base, result, stamps, owned,
+            "Supprimer la face" if deleting else "Remplacer la face")
+        return self.get_tree()
+
+    def _replace_frozen(self, owner, base, result, stamps, owned, label,
+                        follow=None, plan=None):
+        """Range une nouvelle forme calculée dans une fonction figée
+        existante : l'ajout, l'intersection ou les deux se choisissent à
+        nouveau. ``follow(forme)`` : ce qui reste à poser sur chaque forme.
+        ``plan`` : comme pour ``_commit_frozen``. Tout ou rien."""
+        from engine.kernel import KernelError, _explain
+        doc = self._require_doc()
+        steps = self._frozen_steps(owner)
         before = base.Shape
         tolerance = 1e-6 * max(before.Volume, 1.0)
-        mixed = (before.cut(result).Volume >= tolerance
-                 and result.cut(before).Volume >= tolerance)
-        kind = ("Fuse" if before.cut(result).Volume < tolerance
-                else "Common")
-        saved = [(owner, "Type", owner.Type)] + [
+        if plan is not None and len(steps) == 2 and len(plan) == 1:
+            plan = None  # deux étapes déjà là : l'ajout, l'intersection
+        if len(steps) == 1 and plan is None:
+            lost = before.cut(result).Volume >= tolerance
+            gained = result.cut(before).Volume >= tolerance
+            plan = ([("Fuse", result), ("Common", result)]
+                    if lost and gained
+                    else [("Common" if lost else "Fuse", result)])
+        elif plan is None:
+            plan = [("Fuse", result), ("Common", result)]
+        saved = [(boolean, "Type", boolean.Type) for boolean, _ in steps] + [
             (owner, "FreeSolid" + key.capitalize(),
              getattr(owner, "FreeSolid" + key.capitalize()))
             for key in owned]
@@ -407,21 +456,23 @@ class SurfaceSolidMixin:
             saved += [(shape, "FreeSolid" + key.capitalize(),
                        getattr(shape, "FreeSolid" + key.capitalize()))
                       for key in stamps]
+            if PICKS_PROP in shape.PropertiesList:
+                saved.append((shape, PICKS_PROP, getattr(shape, PICKS_PROP)))
         made = []
         try:
-            if len(steps) == 1 and mixed:
+            if len(steps) < len(plan):
                 # Elle ajoute et retire de la matière : un ajout auxiliaire
                 # se pose avant elle, qui devient l'intersection.
                 made = self._insert_frozen_fuse(
-                    owner, result, stamps,
-                    "Supprimer la face" if deleting else "Remplacer la face")
+                    owner, result, stamps, label)
                 steps.insert(0, (made[0], made[2]))
-                owner.Type = "Common"
-            elif len(steps) == 1:
-                owner.Type = kind
-            for _, shape in steps:
-                shape.Shape = result
+            for (boolean, shape), (kind, tool) in zip(steps, plan):
+                if boolean.Type != kind:
+                    boolean.Type = kind
+                shape.Shape = tool
                 self._stamp(shape, **stamps)
+                if follow is not None:
+                    follow(shape)
             self._stamp(owner, **owned)
             self._recompute()
             if abs(owner.Shape.Volume - result.Volume) > tolerance:
@@ -449,7 +500,6 @@ class SurfaceSolidMixin:
                        else _explain(exc))
             raise KernelError(
                 "{} — la pièce n'a pas été modifiée".format(message))
-        return self.get_tree()
 
     def _insert_frozen_fuse(self, owner, result, stamps, label):
         """L'ajout auxiliaire d'une forme figée, posé juste avant
