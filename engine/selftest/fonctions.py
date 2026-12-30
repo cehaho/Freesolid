@@ -5761,8 +5761,12 @@ def p126_combiner_rechoisit(self, mark, report, etat):
     self.set_active_body(plate.Name)
     self.add_boolean(small.Name, "cut")
     combine = plate.Tip
-    listed = spec(combine) == {"type": "cut", "tool": small.Name,
-                               "tool_label": self._body_title(small)}
+    listed = spec(combine) == {"type": "cut", "tools": [
+        {"name": small.Name, "label": self._body_title(small)}]}
+
+    def tool():
+        return [t["name"] for t in spec(combine)["tools"]]
+
     fused = edit(combine, type="fuse")
     fused_volume = plate.Shape.Volume
     swapped = edit(combine, tool=large.Name)
@@ -5771,10 +5775,10 @@ def p126_combiner_rechoisit(self, mark, report, etat):
         and abs(fused_volume - 18000) < 1e-3
         and swapped.get("ok") is True
         and abs(plate.Shape.Volume - 24000) < 1e-3
-        and spec(combine)["tool"] == large.Name
+        and tool() == [large.Name]
         and small.Name in present() and large.Name not in present()
         and edit(combine, tool=plate.Name).get("ok") is False
-        and spec(combine)["tool"] == large.Name
+        and tool() == [large.Name]
         and clean())
 
 

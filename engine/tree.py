@@ -1495,7 +1495,7 @@ class TreeMixin:
                 item["surface_cut"] = cut
             combine = self._combine_spec(obj)
             if combine is not None:
-                # « Combiner » : son opération et son corps outil.
+                # « Combiner » : son opération et ses corps outils.
                 item["combine"] = combine
             if "FreeSolidGraphJson" in obj.PropertiesList:
                 graph = self._tree_graph_payload(obj)

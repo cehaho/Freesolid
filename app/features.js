@@ -135,7 +135,8 @@ export {
 export {
   REMOVE_BODIES_NOTE, removalCandidates, removalItem, removalMatch,
   removeBodiesGroups, removeBodiesParams,
-  COMBINE_TYPES, combineEditOptions, combineEditValues,
+  COMBINE_MISSING, COMBINE_NOTE, COMBINE_TYPES, combineEditValues,
+  combineToolRows, combineTools,
 } from "./features/combiner.js";
 export {
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,

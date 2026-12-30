@@ -129,7 +129,7 @@ export function installFeaturePanel(ctx) {
         const started = Date.now();
         const promise = call(built.op, built.params).then((tree) => {
           if (built.op === "add_boolean") {
-            combineFinished(before, built.params?.tool,
+            combineFinished(before, built.params?.tools ?? [],
                             (Date.now() - started) / 1000);
           }
           return tree;

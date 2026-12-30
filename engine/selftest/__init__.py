@@ -340,6 +340,7 @@ def _etapes():
         corps.p248_supprimer_ce_qu_une_repetition_repete,
         corps.p250_symetrie_de_corps_par_une_face,
         corps.p251_symetrie_de_corps_fusionnee,
+        corps.p360_combiner_plusieurs_corps,
         revolution.p310_revolution_jusqu_a_la_face,
         revolution.p311_revolution_a_paroi_mince,
         _etapes_des_plugins,

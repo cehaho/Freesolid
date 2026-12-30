@@ -98,9 +98,11 @@ OPS = (
     Op("set_active_body", Req(("body", str))),
     Op("set_body_color", Req(("body", str), "color", optional={"solid": int}),
        undo=True),                     # "#rrggbb" | null | "" (défaut)
-    Op("add_boolean", Req(("tool", str)), undo=True, preview=True,
-       no_replay="corps outil, pas un profil"),
-                                       # optional: type (cut|fuse|common)
+    Op("add_boolean", Req(optional={"tool": str, "tools": list,
+                                    "type": str}),
+       undo=True, preview=True, no_replay="corps outil, pas un profil"),
+                                       # tools (ou tool, un seul) ;
+                                       # type (cut|fuse|common)
     Op("add_remove_bodies", Req(("targets", list), optional={"keep": bool}),
        undo=True, creates="App::DocumentObject",
        no_replay="des corps choisis, pas des cotes"),

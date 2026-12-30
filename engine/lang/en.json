@@ -148,6 +148,8 @@
  "bodies : une liste de corps attendue": "bodies: a list of bodies is expected",
  "un solide se règle dans un seul corps": "a solid is set within a single body",
  "corps outil inconnu : {}": "unknown tool body: {}",
+ "combiner : choisissez au moins un corps outil": "combine: choose at least one tool body",
+ "tools : une liste de corps attendue": "tools: a list of bodies expected",
  "cote inconnue : {}": "unknown dimension: {}",
  "cote non gérée entre ces deux entités — deux points, un point et une ligne, ou deux lignes": "dimension not supported between these two entities — two points, a point and a line, or two lines",
  "cote non gérée sur ce type de géométrie": "dimension not supported on this geometry type",

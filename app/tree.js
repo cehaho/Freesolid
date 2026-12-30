@@ -37,7 +37,8 @@ import {
   BODY_PATTERN_TYPES, bodyZoneRow,
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
-  COMBINE_TYPES, combineEditOptions, combineEditValues,
+  COMBINE_MISSING, COMBINE_NOTE, COMBINE_TYPES, combineEditValues,
+  combineToolRows,
   cutOptionValues, extendPick, extendTargetValues, filletEdgesPick,
   filletEdgesValues, flattenEditValues, freeformEditValues,
   helixCurveEditValues, helixCurveRows, intersectionEditValues,
@@ -2244,29 +2245,28 @@ export function installTree(ctx) {
     });
   }
 
-  // Combiner : son opération et son corps outil, comme à la création,
-  // sur la pièce à son rang (le corps outil y reparaît). Sans aperçu,
+  // Combiner : son opération et ses corps outils, comme à la création,
+  // sur la pièce à son rang (les corps outils y reparaissent). Sans aperçu,
   // comme à la création.
   function editCombine(feature) {
     const spec = feature.combine;
     return editAtRank(feature, {
       icon: "boolean",
       preview: false,
-      zone: {
-        label: "Opération",
-        rows: [
-          { type: "select", key: "type", value: spec.type,
-            options: COMBINE_TYPES },
-          ...(spec.tool ? [{ type: "select", key: "tool", value: spec.tool,
-            label: "Corps outil",
-            options: combineEditOptions(ctx.lastTree, spec) }] : []),
-        ],
+      note: COMBINE_NOTE,
+      // Un outil venu d'un module ne se re-choisit pas : l'opération seule.
+      zone: spec.tools ? () => ({
+        label: "Corps outils",
+        after: true,
+        rows: combineToolRows(ctx.lastTree, spec.tools),
         changed: (v) => combineEditValues(v, spec),
-        missing: "Combiner : créez d'abord un second corps",
-      },
-      groups: [],
-      values: () => ({}),
-      problem: () => "Combiner : créez d'abord un second corps",
+        missing: COMBINE_MISSING,
+      }) : null,
+      groups: [{ label: "Opération", rows: [
+        { type: "select", key: "type", value: spec.type,
+          options: COMBINE_TYPES }] }],
+      values: (v) => combineEditValues(v, { ...spec, tools: null }),
+      problem: () => COMBINE_MISSING,
     });
   }
 
