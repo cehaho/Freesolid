@@ -15,6 +15,7 @@ import {
   bodyZoneValue,
   zoneNames,
 } from "./commun.js";
+import { axisOfPick, pickOfAxis } from "../refpicks.js";
 
 /** Perçage : les centres cliqués (sélection « point ») → { face, points }
  *  pour le moteur, null s'il n'y en a pas (la dernière esquisse sert),
@@ -288,7 +289,7 @@ export function revolutionAxisOptions(sketch, current = "vertical") {
     ["X", "Axe X de l'origine"],
     ["Y", "Axe Y de l'origine"],
     ["Z", "Axe Z de l'origine"],
-    ["edge", "Arête de la pièce"],
+    ["edge", "Arête ou axe de référence"],
   );
   if (current && !options.some(([value]) => value === current)) {
     const id = Number(String(current).replace(/^line:/, ""));
@@ -315,9 +316,11 @@ function edgeOfAxis(axis) {
 }
 
 /** Jeton d'axe des valeurs du panneau : `edge:<n>` pour l'arête cliquée,
- *  null si « Arête de la pièce » n'a pas encore d'arête. */
+ *  `datum:<nom>` pour un axe de référence, null si la zone est vide. */
 function axisToken(v) {
   if (v.axis !== "edge") return v.axis || "vertical";
+  const datum = axisOfPick(v.axisEdge);
+  if (datum) return datum;
   const edge = v.axisEdge?.edges?.[0];
   return Number.isInteger(edge) ? "edge:" + edge : null;
 }
@@ -329,13 +332,15 @@ function axisToken(v) {
  *  pièce peut l'arrêter. `edit` : une réédition ; `thin` : sa paroi
  *  mince, dans les mots du panneau. */
 export function revolutionGroups(sketch, {
-  angle = 360, axis = "vertical", reversed = false, midplane = false,
+  angle = 360, axis = "vertical", axisLabel = null, reversed = false, midplane = false,
   angle2 = null, cond = "angle", face = null, thin = null, toFace = true,
   edit = false,
 } = {}) {
   const twoWay = angle2 != null && !midplane;
   const edge = edgeOfAxis(axis);
-  const choice = edge != null ? "edge" : axis;
+  const pick = edge != null ? { kind: "edges", edges: [edge] }
+    : pickOfAxis(axis, axisLabel);
+  const choice = pick ? "edge" : axis;
   return [
     { label: "Direction 1", rows: [
       { type: "select", key: "cond",
@@ -364,10 +369,10 @@ export function revolutionGroups(sketch, {
         options: revolutionAxisOptions(sketch, choice) },
       // Comme dans les modeleurs courants : cliquer une arête droite de
       // la pièce la prend pour axe, même si la liste est ailleurs.
-      { type: "selection", key: "axisEdge", accepts: ["edges"],
-        hint: "Cliquez une arête droite",
+      { type: "selection", key: "axisEdge", accepts: ["edges", "refaxis"],
+        hint: "Cliquez une arête droite ou un axe de référence",
         reveal: { key: "axis", value: "edge" },
-        ...(edge != null ? { value: { kind: "edges", edges: [edge] } } : {}),
+        ...(pick ? { value: pick } : {}),
         showIf: (v) => v.axis === "edge" },
     ] },
     thinGroup("revolution", edit ? { thin } : null),
@@ -406,7 +411,7 @@ export function revolutionCreationParams(v, op) {
 /** Pourquoi le panneau refuse ses valeurs. */
 export function revolutionProblem(v = {}) {
   if (v.axis === "edge" && axisToken(v) == null) {
-    return "Cliquez une arête droite pour l'axe";
+    return "Cliquez une arête droite ou un axe de référence";
   }
   if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
     return "Cliquez la face d'arrivée";
@@ -475,8 +480,10 @@ function revolved({ button, op, icon, title, merge = false }) {
       // L'entrée de l'arbre porte les lignes ; une esquisse cliquée
       // dans l'arbre n'a parfois que son nom.
       const sketch = profileSketchEntry(ctx) ?? resolveProfileSketch(ctx);
+      const datum = ctx?.selection?.(["refaxis"]);
       return [...revolutionGroups(sketch,
-        { axis: defaultRevolutionAxis(sketch),
+        { axis: axisOfPick(datum) ?? defaultRevolutionAxis(sketch),
+          axisLabel: datum?.label,
           toFace: ctx?.engineInfo?.extrude_start !== false
             && !!activeSolidBody(ctx?.lastTree?.bodies) }),
         ...(merge ? mergeGroups(ctx?.lastTree?.bodies)

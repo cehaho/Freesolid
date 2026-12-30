@@ -168,6 +168,53 @@ describe("géométrie de référence", () => {
       .value, "edge");
   });
 
+  // Un axe et un point à plusieurs appuis : ce que l'arbre en dit.
+  const SUPPORTS = [
+    ["axis", { points: [[0, 0, 1], { datum: "DatumPoint", label: "P1" }] }],
+    ["axis", { planes: [3, "XY"] }],
+    ["axis", { planes: [{ datum: "DatumPlane", label: "Plan1" }, 0] }],
+    ["axis", { normal: ["YZ", [1, 2, 3]] }],
+    ["axis", { cylinder: 0 }],
+    ["point", { face: 0 }],
+  ];
+  const openedReference = (kind, spec) => Object.fromEntries(
+    referenceGroups(kind, referenceSpecValues(spec))[0].rows
+      .map((r) => [r.key, r.value]));
+
+  it("construit et rouvre un axe et un point à plusieurs appuis", () => {
+    for (const [kind, params] of SUPPORTS) {
+      const spec = { kind, ...params };
+      const v = openedReference(kind, spec);
+      assert.deepEqual(referenceEditValues(kind, v, spec), {});
+      const built = referenceBuild(kind, v).params;
+      const [key] = Object.keys(params);
+      assert.deepEqual(Object.keys(built), [key]);
+      // Un élément de référence part sous son nom seul.
+      assert.deepEqual(built[key], JSON.parse(JSON.stringify(params[key],
+        (k, value) => (k === "label" ? undefined : value))));
+      // D'un autre genre : tout part.
+      const other = kind === "axis" ? { kind, axis: "Z" }
+        : { kind, vertex: [0, 0, 0] };
+      assert.deepEqual(referenceEditValues(kind, v, other), built);
+    }
+    const lost = { kind: "axis", planes: [null, 2] };
+    assert.equal(referenceBuild("axis", openedReference("axis", lost)), null);
+  });
+
+  it("ne montre que les zones de la définition choisie", () => {
+    const shown = (by) => referenceGroups("axis")[0].rows
+      .filter((r) => r.showIf?.({ by })).map((r) => r.key);
+    assert.deepEqual(shown("points"), ["point1", "point2"]);
+    assert.deepEqual(shown("planes"), ["plane1", "plane2"]);
+    assert.deepEqual(shown("normal"), ["plane", "through"]);
+    assert.deepEqual(shown("cylinder"), ["face"]);
+    assert.deepEqual(shown("Z"), []);
+    const ways = (kind) => referenceGroups(kind)[0].rows[0].options
+      .map(([way]) => way);
+    assert.deepEqual(ways("point"), ["vertex", "center", "face", "xyz"]);
+    assert.deepEqual(ways("cs"), ["vertex", "xyz"]);
+  });
+
   it("n'envoie d'un axe, d'un point, d'un repère que l'appui qui change", () => {
     const axis = { kind: "axis", edge: 4 };
     assert.deepEqual(referenceEditValues("axis",

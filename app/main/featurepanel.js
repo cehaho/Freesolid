@@ -8,6 +8,7 @@ import {
   holePositions, resolveProfileSketch, NO_SKETCH_AVAILABLE,
 } from "../features.js";
 import { edgeParams } from "../features/commun.js";
+import { referencePick } from "../refpicks.js";
 import { combineFinished } from "../combine.js";
 import { latestGraphOrRepeat } from "../graph.js";
 
@@ -48,6 +49,13 @@ export function installFeaturePanel(ctx) {
       const datum = findFeatureInTree(app.lastTree, name);
       return { kind: "datum", name, label: datum?.label ?? name };
     }
+    // Axe de référence cliqué dans l'arbre avant la commande : la
+    // direction d'une répétition, l'axe d'une révolution.
+    if (accepts.includes("refaxis")) {
+      const axis = referencePick(
+        findFeatureInTree(app.lastTree, app.selectedFeatureName));
+      if (axis?.kind === "refaxis") return axis;
+    }
     // Surface cliquée avant la commande (décaler, prolonger, ajuster).
     if (accepts.includes("surface") && app.selectedSurface) {
       return { kind: "surface", name: app.selectedSurface.name,
@@ -59,7 +67,7 @@ export function installFeaturePanel(ctx) {
     // venu d'un autre corps (`edits`) : ils ne se répètent pas.
     const feature = accepts.includes("feature")
       && findFeatureInTree(app.lastTree, app.selectedFeatureName);
-    if (feature && feature.type_key !== "sketch"
+    if (feature && !referencePick(feature) && feature.type_key !== "sketch"
         && feature.type_key !== "body_pattern"
         && feature.type_key !== "body_op" && !feature.edits) {
       return { kind: "feature", items: [
@@ -358,7 +366,7 @@ export function installFeaturePanel(ctx) {
       if (v.dirKind === "edge") {
         const edge = edgeParams(v.edge);
         return edge
-          ? { key: `edge:${edge.edge}:${edge.edge_body ?? ""}:${reversed}`,
+          ? { key: `edge:${edge.axis ?? edge.edge}:${edge.edge_body ?? ""}:${reversed}`,
               params: { ...edge, reversed: !!v.reversed } } : null;
       }
       const axis = v.axis ?? "X";

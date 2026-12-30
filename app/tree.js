@@ -64,7 +64,9 @@ import {
   referenceEditValues,
   referenceGroups,
   referenceSpecValues,
+  originPick,
 } from "./refgeom.js";
+import { referencePick } from "./refpicks.js";
 import { solidParam } from "./contextmenu.js";
 import { readScene } from "./theme.js";
 
@@ -611,6 +613,8 @@ export function installTree(ctx) {
 
   function onPlaneRow(id) {
     if (ctx.planePicking) { pickPlane(id); return; }
+    // Un panneau qui prend un plan d'origine (l'axe de deux plans).
+    if (panel.notifyPick("origin", originPick(id))) return;
     cancelPendingSurfaceClick();
     clearSketchSelection({ quiet: true });
     clearSurfaceSelection({ quiet: true });
@@ -1531,6 +1535,9 @@ export function installTree(ctx) {
    *  de corps — le double-clic qui suit ne doit pas perdre sa ligne. */
   function markForeignRow(event, row, feature) {
     if (consumeTreeRenameClick(event, row, feature)) return;
+    // L'axe de référence d'un autre corps sert aussi de direction.
+    const axis = referencePick(feature);
+    if (axis?.kind === "refaxis" && panel.notifyPick("refaxis", axis)) return;
     ctx.selectedFeatureName = feature.name;
   }
 
@@ -1813,6 +1820,8 @@ export function installTree(ctx) {
     } else if (!feature.body && feature.type_key !== "datum_plane") {
       row.addEventListener("click", (event) => {
         if (consumeTreeRenameClick(event, row, feature)) return;
+        const reference = referencePick(feature);
+        if (reference && panel.notifyPick(reference.kind, reference)) return;
         ctx.selectedFeatureName = feature.name;
         panel.notifyPick("feature", {
           kind: "feature", name: feature.name, label: feature.label,
@@ -2573,6 +2582,7 @@ export function installTree(ctx) {
       groups: [...revolutionGroups(sketch, {
         angle: chamferFieldValue(feature.params, "angle", spec.angle),
         axis: spec.axis,
+        axisLabel: spec.axis_label,
         reversed: spec.reversed,
         midplane: spec.midplane,
         angle2: spec.angle2,
@@ -3398,7 +3408,7 @@ export function installTree(ctx) {
       await opened;
       const length = params.find((p) => p.key === "length");
       arrow.update({
-        dirKind: Number.isInteger(pattern?.edge) ? "edge" : "axis",
+        dirKind: edgePick(pattern) ? "edge" : "axis",
         axis: pattern?.axis ?? "X",
         edge: edgePick(pattern),
         reversed: !!pattern?.reversed,
