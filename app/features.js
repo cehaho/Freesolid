@@ -98,6 +98,7 @@ export {
   shellEditValues,
   shellFacesPick,
   shellFacesValues,
+  shellThicknesses,
   vertexChamferDistances,
   vertexChamferEditValues,
   vertexChamferPick,

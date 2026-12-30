@@ -923,5 +923,15 @@
  "dans une suite d'arêtes sans angle, une seule peut être choisie quand son rayon varie : les autres suivent": "in a run of smooth edges, only one can be picked when its radius varies: the others follow",
  "un rayon variable demande une arête avec deux bouts : celle-ci fait une boucle": "a variable radius needs an edge with two ends: this one is a loop",
  "Congé — ajout": "Fillet — add",
+ "Coque — ajout": "Shell — add",
+ "coque à plusieurs épaisseurs : des valeurs numériques, pas d'équation": "multiple-thickness shell: numeric values only, no equations",
+ "épaisseurs par face : liste attendue": "thicknesses per face: a list is expected",
+ "épaisseurs par face : une face, et son épaisseur": "thicknesses per face: one face, and its thickness",
+ "des faces qui se suivent sans angle prennent la même épaisseur": "faces that meet without an angle take the same thickness",
+ "cette face suit toutes les autres sans angle : elles ont la même épaisseur. Faites le congé après la coque": "this face meets all the others without an angle: they share one thickness. Make the fillet after the shell",
+ "une face ouverte n'a pas d'épaisseur": "an open face has no thickness",
+ "coque : le modeleur ne sait pas donner ces épaisseurs à cette pièce — essayez une épaisseur plus faible, ou faites les congés après la coque": "shell: the modeler cannot give this part these thicknesses — try a smaller one, or make the fillets after the shell",
+ "coque incomplète — la forme est absente": "incomplete shell — its shape is missing",
+ "Une face qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses faces.": "A face it used is gone. Edit the feature to pick its faces again.",
  "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved"
 }

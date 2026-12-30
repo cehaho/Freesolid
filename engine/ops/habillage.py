@@ -1,6 +1,6 @@
 """Habillage : congé, chanfrein, coque, dépouille, chanfrein de sommet.
 
-Méthodes : solids.py, multifillet.py, vertexchamfer.py.
+Méthodes : solids.py, multifillet.py, multishell.py, vertexchamfer.py.
 """
 
 from engine.ops._base import Op, Req
@@ -81,10 +81,13 @@ OPS = (
     }),
        undo=True, preview=True, creates="PartDesign::Chamfer", indexed=True,
        replay=_rejouer_chanfrein),  # edges et faces, ou face
-    # face (une) ou faces (plusieurs) ; outward : coque vers l'extérieur.
+    # face (une) ou faces (plusieurs) ; outward : coque vers l'extérieur ;
+    # thicknesses : l'épaisseur propre de certaines faces,
+    # [{face, thickness}].
     Op("add_thickness", Req(("thickness", float),
                             optional={"face": int, "faces": list,
-                                      "outward": bool}),
+                                      "outward": bool,
+                                      "thicknesses": list}),
        undo=True, preview=True, creates="PartDesign::Thickness", indexed=True,
        replay=_rejouer_coque),
     # face (une) ou faces (plusieurs) ; plan neutre : un plan d'origine

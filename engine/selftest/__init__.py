@@ -55,6 +55,7 @@ def _etapes():
     from engine.selftest import (
         assemblage,
         conges,
+        coques,
         corps,
         document,
         esquisse,
@@ -330,6 +331,9 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        coques.p340_coque_plusieurs_epaisseurs,
+        coques.p341_coque_plusieurs_epaisseurs_reeditee,
+        coques.p342_coque_plusieurs_epaisseurs_suit,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

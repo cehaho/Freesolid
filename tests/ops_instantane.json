@@ -41,7 +41,7 @@
   "add_sweep": {"requis": ["profile", "spine"], "types": [["profile", "str"], ["spine", "str"]], "optionnels": [["merge", "bool"], ["body", "str"], ["bodies", "list"], ["orientation", "str"], ["guide", "str"], ["corner", "str"]]},
   "add_table_pattern": {"requis": ["offsets"], "types": [["offsets", "list"]], "optionnels": [["features", "list"]]},
   "add_text": {"requis": ["text", "face"], "types": [["text", "str"], ["face", "int"]], "optionnels": []},
-  "add_thickness": {"requis": ["thickness"], "types": [["thickness", "float"]], "optionnels": [["face", "int"], ["faces", "list"], ["outward", "bool"]]},
+  "add_thickness": {"requis": ["thickness"], "types": [["thickness", "float"]], "optionnels": [["face", "int"], ["faces", "list"], ["outward", "bool"], ["thicknesses", "list"]]},
   "add_vertex_chamfer": {"requis": ["distances"], "types": [["distances", "list"]], "optionnels": [["point", "list"], ["vertex", "int"]]},
   "array_component": {"requis": ["component", "count"], "types": [["component", "str"], ["count", "int"]], "optionnels": []},
   "assembly_tree": {"requis": [], "types": [], "optionnels": []},

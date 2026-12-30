@@ -24,32 +24,82 @@ export function shellBuild(v) {
   const faces = (v.faces?.items ?? []).map((item) => item.face)
     .filter((face) => face != null);
   const thickness = num(v.thickness);
-  if (!faces.length || !(thickness > 0)) return null;
+  const own = shellThicknesses(v);
+  if (!faces.length || !(thickness > 0) || !own) return null;
   return { op: "add_thickness",
-           params: { faces, thickness, outward: !!v.outward } };
+           params: { faces, thickness, outward: !!v.outward,
+                     ...(own.length ? { thicknesses: own } : {}) } };
 }
 
-/** Coque qu'on réédite : son épaisseur et son sens (les faces ouvertes
- *  restent celles de la création). */
+/** Coque : les faces qui ont leur épaisseur, et cette épaisseur.
+ *  `own` : `[{ face, thickness }]`. */
+export function shellThicknessGroup(own = []) {
+  return {
+    label: "Autres épaisseurs",
+    // À la réédition, sans la pièce à son rang, il n'y a rien à cliquer.
+    showIf: (v) => v.faces !== undefined,
+    rows: [
+      { type: "selection", key: "thick", accepts: ["face"], multiple: true,
+        optional: true,
+        hint: "Cliquez ici, puis les faces qui ont une autre épaisseur",
+        value: { kind: "face",
+                 items: own.map(({ face }) => ({ kind: "face", face })) } },
+      { type: "radii", key: "thicks", of: "thick", base: "thickness",
+        empty: "Aucune : toutes les parois ont la même",
+        common: "Vide : l'épaisseur commune",
+        value: Object.fromEntries(own.map(({ face, thickness }) => [
+          `f${face}`, String(thickness)])) },
+    ],
+  };
+}
+
+/** Les épaisseurs par face du panneau, telles que le moteur les prend ;
+ *  null si l'une d'elles est invalide. Une face ouverte n'en a pas. */
+export function shellThicknesses(v) {
+  const opened = new Set(zoneFaces(v.faces));
+  const out = [];
+  for (const { key, id } of pickedElements(v.thick)) {
+    const text = String(v.thicks?.[key] ?? "").trim();
+    if (!text || opened.has(id)) continue;
+    const thickness = plainNumber(text);
+    if (!(thickness > 0)) return null;
+    out.push({ face: id, thickness });
+  }
+  return out;
+}
+
+/** Coque qu'on réédite : son épaisseur, son sens et les épaisseurs par
+ *  face (les faces ouvertes passent par la zone de la réédition). */
 export function shellEditGroups(feature) {
   return [{ label: "Paramètres", rows: [
     measureRow("thickness", "Épaisseur",
-               chamferFieldValue(feature.params, "thickness", 2), "mm"),
+               feature.shell?.thickness
+                 ?? chamferFieldValue(feature.params, "thickness", 2), "mm"),
     { type: "check", key: "outward", label: "Coque vers l'extérieur",
       value: !!feature.shell?.outward },
-  ] }];
+  ] }, shellThicknessGroup(feature.shell?.thicknesses)];
 }
 
 /** Valeurs `set_params` d'une coque rééditée : `{}` si rien n'a changé,
  *  null si l'épaisseur est invalide. */
 export function shellEditValues(v, feature) {
-  const stored = storedMeasure(feature.params, "thickness", 2);
+  const stored = feature.shell?.thickness != null
+    ? { numeric: feature.shell.thickness }
+    : storedMeasure(feature.params, "thickness", 2);
   const thickness = readMeasure(v.thickness, stored,
                                 { min: 0, max: Infinity });
   if (thickness == null) return null;
   const values = {};
   if (!sameMeasure(thickness, stored)) values.thickness = thickness;
   if (!!v.outward !== !!feature.shell?.outward) values.outward = !!v.outward;
+  if (v.faces === undefined) return values;
+  const own = shellThicknesses(v);
+  if (!own) return null;
+  const text = (list) => JSON.stringify(
+    list.map((item) => [item.face, item.thickness]).sort());
+  if (text(own) !== text(feature.shell?.thicknesses ?? [])) {
+    values.thicknesses = own;
+  }
   return values;
 }
 
@@ -563,6 +613,7 @@ export const HABILLAGE = [
             { type: "check", key: "outward", label: "Coque vers l'extérieur",
               value: false },
           ] },
+        shellThicknessGroup(),
       ];
     },
     build: (v) => shellBuild(v),
