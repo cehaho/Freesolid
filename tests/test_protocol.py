@@ -301,7 +301,7 @@ def test_parametric_ops_declared():
 def test_phase_b_ops_declared():
     assert protocol.OPS["add_datum_plane"] == ()
     assert protocol.OPS["add_loft"] == ("sketches",)
-    assert protocol.OPS["add_sweep"] == ("profile", "spine")
+    assert protocol.OPS["add_sweep"] == ("spine",)
     assert protocol.OPS["add_helix"] == ("pitch", "height")
     protocol.validate_request(
         {"op": "add_loft",

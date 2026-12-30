@@ -298,5 +298,6 @@ relevés sont justes, les plans et l'arrêt suivent les cotes.
 | 94 | Réseau circulaire de corps : le panneau propose une arête circulaire, le moteur la refuse. | **Corrigé** : son axe est pris (selftest p247). |
 | 95 | Congé sur le bord rond d'un lissage carré vers rond : deux des cinq arcs, choisis seuls, sont refusés. | **Corrigé** : quand un arc seul échoue, tout le cercle s'arrondit (selftest p245). Un chanfrein trop grand sur ce bord reste refusé par le modeleur. |
 | 96 | Congé sur une arête où deux faces se prolongent sans angle : message anglais du modeleur. | **Corrigé** : « rien à arrondir ici » (selftest p245). |
+| 97 | Fonction d'origine d'une répétition supprimée : les copies restent, figées, sans message. | **Corrigé** : refusé tant que la répétition n'a qu'elle ; sinon elle continue avec les autres (selftest p248). |
 
 Non essayé : Windows.

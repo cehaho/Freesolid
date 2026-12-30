@@ -416,7 +416,8 @@ class DocPropsMixin:
 
     def _broken_names(self, doc):
         return {o.Name for o in doc.Objects
-                if "Invalid" in (o.State or ()) or self._fillet_failed(o)}
+                if "Invalid" in (o.State or ()) or self._fillet_failed(o)
+                or self._merged_mirror_failed(o)}
 
     def _recompute_quiet(self):
         from engine.kernel import KernelError
@@ -566,8 +567,10 @@ class DocPropsMixin:
 
     def _t_kind(self, obj):
         from engine.vocab import label_for_type
-        return label_for_type("PartDesign::Fillet" if self._is_multi_fillet(
-            obj) else obj.TypeId, self.lang)
+        type_id = ("PartDesign::Fillet" if self._is_multi_fillet(obj)
+                   else "PartDesign::Thickness" if self._is_multi_shell(obj)
+                   else obj.TypeId)
+        return label_for_type(type_id, self.lang)
 
     def undo_history(self, sketch=None):
         """Ce que Ctrl+Z et Ctrl+Y défont, du plus proche au plus loin ;

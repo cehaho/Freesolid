@@ -62,9 +62,26 @@ describe("répéter des corps", () => {
     assert.deepEqual(mirror.build({ ...v, planeFace:
       { kind: "datum", name: "DatumPlane", label: "Plan de référence1" } }, CTX),
                      { op: "add_mirror", params: { datum: "DatumPlane" } });
-    // Un corps : plan d'origine seulement.
-    assert.equal(mirror.build({ ...v, target: "bodies",
-                                sources: zone("Body001") }, CTX), null);
+  });
+
+  it("symétrie d'un corps par une face ou un plan, fusionnée ou non", () => {
+    const mirror = entry("btn-mirror");
+    const v = { target: "bodies", plane: "face", sources: zone("Body"),
+                planeFace: { kind: "face", face: 5 } };
+    assert.deepEqual(mirror.build(v, CTX), { op: "add_body_pattern",
+      params: { kind: "mirror", bodies: ["Body"], face: 5 } });
+    assert.deepEqual(mirror.build({ ...v, merge: true, planeFace:
+      { kind: "datum", name: "DatumPlane", label: "Plan1" } }, CTX),
+      { op: "add_body_pattern", params: { kind: "mirror", bodies: ["Body"],
+                                          datum: "DatumPlane", merge: true } });
+    assert.equal(mirror.build({ ...v, planeFace: null }, CTX), null);
+    // Fusionner : un corps à la fois ; des fonctions n'ont pas la case.
+    const two = { ...v, merge: true, sources: zone("Body", "Body001") };
+    assert.equal(mirror.build(two, CTX), null);
+    assert.equal(mirror.invalid(two), "« Fusionner » : un seul corps à la fois");
+    assert.deepEqual(mirror.build({ ...v, target: "features", merge: true },
+                                  CTX),
+                     { op: "add_mirror", params: { face: 5 } });
   });
 
   it("zone vide : pas d'op, le panneau dit pourquoi", () => {

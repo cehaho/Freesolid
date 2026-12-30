@@ -325,10 +325,13 @@ function axisToken(v) {
 /** Groupes du panneau révolution / gorge, à la création comme à la
  *  réédition. Comme dans les modeleurs courants : une direction, plan
  *  milieu ou deux directions (`angle2`) ; l'axe peut être une arête
- *  droite de la pièce, cliquée dans la vue. */
+ *  droite de la pièce, cliquée dans la vue. `toFace` : une face de la
+ *  pièce peut l'arrêter. `edit` : une réédition ; `thin` : sa paroi
+ *  mince, dans les mots du panneau. */
 export function revolutionGroups(sketch, {
   angle = 360, axis = "vertical", reversed = false, midplane = false,
-  angle2 = null,
+  angle2 = null, cond = "angle", face = null, thin = null, toFace = true,
+  edit = false,
 } = {}) {
   const twoWay = angle2 != null && !midplane;
   const edge = edgeOfAxis(axis);
@@ -336,10 +339,16 @@ export function revolutionGroups(sketch, {
   return [
     { label: "Direction 1", rows: [
       { type: "select", key: "cond",
-        value: midplane ? "milieu" : twoWay ? "deux" : "one",
+        value: cond === "face" ? "face"
+          : midplane ? "milieu" : twoWay ? "deux" : "one",
         options: [["one", "Une direction"], ["milieu", "Plan milieu"],
-                  ["deux", "Deux directions"]] },
-      measureRow("angle", "Angle", angle, "°"),
+                  ["deux", "Deux directions"],
+                  ...(toFace ? [["face", "Jusqu'à la face"]] : [])] },
+      measureRow("angle", "Angle", angle, "°", (v) => v.cond !== "face"),
+      { type: "selection", key: "face", accepts: ["face"],
+        label: "Face d'arrivée", hint: "Cliquez la face d'arrivée",
+        ...(Number.isInteger(face) ? { value: { kind: "face", face } } : {}),
+        showIf: (v) => v.cond === "face" },
       { type: "check", key: "reversed", label: "Inverser la direction",
         value: !!reversed && !midplane,
         showIf: (v) => v.cond !== "milieu" },
@@ -361,15 +370,23 @@ export function revolutionGroups(sketch, {
         ...(edge != null ? { value: { kind: "edges", edges: [edge] } } : {}),
         showIf: (v) => v.axis === "edge" },
     ] },
+    thinGroup("revolution", edit ? { thin } : null),
   ];
 }
 
 /** Params `add_revolution` / `add_groove`, ou null si une valeur manque
  *  ou ne va pas (`revolutionProblem` dit laquelle). */
 export function revolutionCreationParams(v, op) {
+  const params = {};
   const angle = plainNumber(v.angle);
-  if (!(angle > 0) || angle > 360) return null;
-  const params = { angle };
+  if (v.cond === "face") {
+    if (!Number.isInteger(v.face?.face)) return null;
+    params.cond = "face";
+    params.face = v.face.face;
+  } else {
+    if (!(angle > 0) || angle > 360) return null;
+    params.angle = angle;
+  }
   const axis = axisToken(v);
   if (axis == null) return null;
   if (axis !== "vertical") params.axis = axis;
@@ -380,6 +397,9 @@ export function revolutionCreationParams(v, op) {
   }
   if (v.cond === "milieu") params.midplane = true;
   else if (v.reversed) params.reversed = true;
+  const thin = thinParams(v, op);
+  if (thin === null) return null;
+  if (thin) params.thin = thin;
   return { op, params };
 }
 
@@ -388,6 +408,10 @@ export function revolutionProblem(v = {}) {
   if (v.axis === "edge" && axisToken(v) == null) {
     return "Cliquez une arête droite pour l'axe";
   }
+  if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
+    return "Cliquez la face d'arrivée";
+  }
+  if (thinParams(v) === null) return "Épaisseur de paroi invalide";
   const angle = plainNumber(v.angle);
   const angle2 = plainNumber(v.angle2);
   if (v.cond === "deux" && angle > 0 && angle2 > 0 && angle + angle2 > 360) {
@@ -400,17 +424,31 @@ export function revolutionProblem(v = {}) {
  * Valeurs `set_params` pour rééditer une révolution ou une gorge.
  * `{}` si rien n'a changé, `null` si l'angle est invalide.
  */
-export function revolutionEditValues(v, revolution, params) {
+export function revolutionEditValues(v, revolution, params, thin = null) {
+  const toFace = v.cond === "face";
   const stored = storedMeasure(params, "angle", revolution.angle);
-  const angle = readMeasure(v.angle, stored, { min: 0, max: 360.0001 });
+  const angle = toFace ? stored
+    : readMeasure(v.angle, stored, { min: 0, max: 360.0001 });
   if (angle == null) return null;
   const axis = axisToken(v);
   if (axis == null) return null;
   const midplane = v.cond === "milieu";
   const reversed = midplane ? false : !!v.reversed;
   const values = {};
-  if (!sameMeasure(angle, stored)) values.angle = angle;
+  if (!toFace && !sameMeasure(angle, stored)) values.angle = angle;
   if (axis !== (revolution.axis || "vertical")) values.axis = axis;
+  if (!thinEditValues(v, thin, params, values)) return null;
+  if (toFace) {
+    // La face d'arrivée, cliquée sur la pièce au rang de la fonction ;
+    // elle ferme la seconde direction et le plan milieu.
+    const face = v.face?.face;
+    if (!Number.isInteger(face)) return null;
+    if (revolution.cond !== "face") values.cond = "face";
+    if (face !== revolution.face) values.face = face;
+    if (reversed !== !!revolution.reversed) values.reversed = reversed;
+    return values;
+  }
+  if (revolution.cond === "face") values.cond = "angle";
   // Deux directions : l'angle de la seconde ; 0 la ferme.
   const before = revolution.angle2 ?? null;
   if (v.cond === "deux") {
@@ -438,21 +476,40 @@ function revolved({ button, op, icon, title, merge = false }) {
       // dans l'arbre n'a parfois que son nom.
       const sketch = profileSketchEntry(ctx) ?? resolveProfileSketch(ctx);
       return [...revolutionGroups(sketch,
-        { axis: defaultRevolutionAxis(sketch) }),
+        { axis: defaultRevolutionAxis(sketch),
+          toFace: ctx?.engineInfo?.extrude_start !== false
+            && !!activeSolidBody(ctx?.lastTree?.bodies) }),
         ...(merge ? mergeGroups(ctx?.lastTree?.bodies)
           : cutGroups(ctx?.lastTree?.bodies))];
     },
     build: (v, ctx) => {
       const built = revolutionCreationParams(v, op);
-      if (!built) return built;
       const bodies = ctx?.lastTree?.bodies;
+      if (!built || (merge && revolvedMergeProblem(v, bodies))) return null;
       built.params = { ...built.params, ...(merge
         ? mergeParams(v, bodies) : cutParams(v, bodies)) };
       return built;
     },
-    invalid: (v) => revolutionProblem(v),
+    invalid: (v, ctx) => (merge
+      && revolvedMergeProblem(v, ctx?.lastTree?.bodies))
+      || revolutionProblem(v),
     refresh: "part",
   });
+}
+
+const NEW_BODY_BY_ANGLE =
+  "Nouveau corps : la révolution se donne par son angle";
+
+/** Une face n'arrête une révolution que dans le corps actif. */
+const revolvedMergeProblem = (v, bodies) => {
+  if (v.cond !== "face") return null;
+  return v.merge === false ? NEW_BODY_BY_ANGLE : mergeProblem(v, bodies);
+};
+
+/** Ce qui empêche une révolution rééditée de sortir de son corps. */
+export function revolvedLeaveProblem(v, feature, tree) {
+  return v.cond === "face" && leavesBody(v, feature, tree)
+    ? NEW_BODY_BY_ANGLE : null;
 }
 
 // ---------- conditions de fin d'extrusion (bossage, enlèvement) ----------
@@ -675,11 +732,7 @@ function thinGroup(kind, edit) {
  *  paroi mince (`thin`). */
 export function extrudeEditInitial(feature) {
   const state = feature.extrude;
-  const value = (key, fallback) => {
-    const found = (feature.params ?? []).find((p) => p.key === key);
-    return found?.expr ?? found?.value ?? fallback;
-  };
-  const thin = feature.thin;
+  const value = (key, fallback) => shownValue(feature, key, fallback);
   return {
     cond: state.midplane ? "milieu" : state.cond,
     alone: !!state.alone,
@@ -698,13 +751,26 @@ export function extrudeEditInitial(feature) {
     cond2: state.cond2 ?? undefined,
     length2: value("length2", 10),
     taper2: state.taper2,
-    thin: thin ? {
-      type: thin.type, reversed: thin.reversed, caps: thin.caps,
-      thinT: value("thinT", thin.thickness),
-      thinT2: value("thinT2", thin.thickness2),
-      thinCapT: value("thinCapT", thin.caps),
-    } : null,
+    thin: thinEditInitial(feature),
   };
+}
+
+/** Une cote d'une fonction qu'on réédite : son expression, ou sa valeur. */
+function shownValue(feature, key, fallback) {
+  const found = (feature.params ?? []).find((p) => p.key === key);
+  return found?.expr ?? found?.value ?? fallback;
+}
+
+/** La paroi mince d'une fonction qu'on réédite, dans les mots du panneau ;
+ *  null sans paroi mince. */
+export function thinEditInitial(feature) {
+  const thin = feature.thin;
+  return thin ? {
+    type: thin.type, reversed: thin.reversed, caps: thin.caps,
+    thinT: shownValue(feature, "thinT", thin.thickness),
+    thinT2: shownValue(feature, "thinT2", thin.thickness2),
+    thinCapT: shownValue(feature, "thinCapT", thin.caps),
+  } : null;
 }
 
 /**
@@ -769,8 +835,20 @@ export function extrudeEditValues(v, feature) {
   // Côté 2 ouvert ici : sa profondeur part, même telle qu'affichée.
   if (cond2 === "borgne"
       && !measure("length2", 10, state.cond2 !== "borgne")) return null;
-  const thin = feature.thin;
-  const pad = feature.type_key !== "pocket";
+  return thinEditValues(v, feature.thin, params, values,
+    feature.type_key !== "pocket") ? values : null;
+}
+
+/** Ajoute à `values` ce qui a changé dans la paroi mince ; faux si une de
+ *  ses cotes est invalide. `pad` : une extrusion, qui a des extrémités. */
+function thinEditValues(v, thin, params, values, pad = false) {
+  const measure = (key, fallback) => {
+    const stored = storedMeasure(params, key, fallback);
+    const read = readMeasure(v[key], stored, { min: 0, max: Infinity });
+    if (read == null) return false;
+    if (!sameMeasure(read, stored)) values[key] = read;
+    return true;
+  };
   const on = !!v.thin;
   const type = v.thinType ?? "un";
   const caps = pad && on && !!v.thinCaps && capsAllowed(v);
@@ -782,20 +860,20 @@ export function extrudeEditValues(v, feature) {
       values.thin = null;
     } else {
       const rebuilt = thinParams(v, pad ? "add_pad" : "add_pocket");
-      if (!rebuilt) return null;
+      if (!rebuilt) return false;
       values.thin = rebuilt;
     }
   } else if (thin) {
-    if (!measure("thinT", thin.thickness)) return null;
+    if (!measure("thinT", thin.thickness)) return false;
     if (thin.type === "deux" && !measure("thinT2", thin.thickness2)) {
-      return null;
+      return false;
     }
-    if (thin.caps > 0 && !measure("thinCapT", thin.caps)) return null;
+    if (thin.caps > 0 && !measure("thinCapT", thin.caps)) return false;
     if (thin.type !== "milieu" && !!v.thinReversed !== !!thin.reversed) {
       values.thinReversed = !!v.thinReversed;
     }
   }
-  return values;
+  return true;
 }
 
 // ---------- lissage, balayage rééditées ----------
@@ -907,14 +985,58 @@ export function sweptPick(entry) {
            label: entry.label ?? entry.name };
 }
 
+/** Un profil rond, sans esquisse ? */
+const roundSweep = (v) => v.profileKind === "round";
+/** La torsion se règle : un profil dessiné, qui suit la trajectoire. */
+const takesTwist = (v) => !roundSweep(v) && v.orientation === "follow";
+
+/** Une cote pour son champ : son équation, sinon sa valeur. */
+function sizeField(params, key, fallback) {
+  const stored = storedMeasure(params, key, fallback);
+  return stored.expr ?? stored.numeric;
+}
+
+/** Lignes du profil d'un balayage : une esquisse, ou un rond de tel
+ *  diamètre. `swept`, `params` : ceux de l'arbre, à la réédition. */
+export function sweepProfileRows(swept = null, params = null) {
+  return [
+    { type: "select", key: "profileKind",
+      value: swept?.diameter == null ? "sketch" : "round",
+      options: [["sketch", "Esquisse"], ["round", "Rond, sans esquisse"]] },
+    { type: "selection", key: "profile", accepts: ["sketch"],
+      hint: "Cliquez l'esquisse du profil dans l'arbre",
+      value: sweptPick(swept?.profile), showIf: (v) => !roundSweep(v) },
+    measureRow("diameter", "Diamètre",
+      sizeField(params, "diameter", swept?.diameter ?? 10), "mm",
+      roundSweep),
+  ];
+}
+
+/** Torsion saisie, en degrés (un nombre ou une équation) : 0 quand elle ne
+ *  s'applique pas, null si elle est illisible. */
+function sweepTwist(v, params = null) {
+  if (!takesTwist(v)) return 0;
+  if (v.twist == null || v.twist === "") return 0;
+  return readMeasure(v.twist, storedMeasure(params, "twist", 0),
+                     { min: -Infinity, max: Infinity });
+}
+
+/** Diamètre saisi d'un profil rond, null s'il ne va pas. */
+const sweepDiameter = (v, params = null) => readMeasure(
+  v.diameter, storedMeasure(params, "diameter", 10), { min: 0, max: Infinity });
+
 /** Options d'un balayage : l'orientation du profil le long de la
- *  trajectoire, sa courbe guide, ses coins vifs. `swept` : ceux de l'arbre,
+ *  trajectoire, sa torsion, sa courbe guide, ses coins vifs. `swept` : ceux de l'arbre,
  *  à la réédition ; un réglage que la création n'offre pas (balayage
  *  d'avant, fichier fait ailleurs) y a sa ligne, pour rester tel quel. */
-export function sweepOptionGroups(swept = null) {
+export function sweepOptionGroups(swept = null, params = null) {
   const orientation = swept ? swept.orientation ?? "file" : "follow";
   const corner = swept?.corner ?? "miter";
-  return [{ label: "Orientation du profil", rows: [
+  const twist = measureRow("twist", "Torsion",
+    sizeField(params, "twist", swept?.twist ?? 0), "°", takesTwist);
+  delete twist.min;   // l'autre sens
+  return [{ label: "Orientation du profil", showIf: (v) => !roundSweep(v),
+            rows: [
     { type: "select", key: "orientation", value: orientation,
       options: [["follow", "Suivre la trajectoire"],
                 ["fixed", "Garder la normale constante"],
@@ -922,6 +1044,7 @@ export function sweepOptionGroups(swept = null) {
                 ["guide", "Suivre une courbe guide"],
                 ...(orientation === "file"
                   ? [["file", "Celle du fichier"]] : [])] },
+    twist,
     { type: "selection", key: "guide", accepts: ["sketch", "surface"],
       hint: "Cliquez la courbe guide : une esquisse ou une courbe 3D",
       value: sweptPick(swept?.guide),
@@ -938,12 +1061,18 @@ export function sweepOptionGroups(swept = null) {
 }
 
 /** Ce qui manque à un balayage, ou null. */
-export function sweepProblem(v) {
+export function sweepProblem(v, params = null) {
   const profile = v.profile?.name;
   const spine = v.spine?.name;
+  if (roundSweep(v)) {
+    if (!spine) return "Balayage : choisissez la trajectoire";
+    return sweepDiameter(v, params) == null
+      ? "Balayage : diamètre positif attendu" : null;
+  }
   if (!profile || !spine || profile === spine) {
     return "Balayage : un profil puis une trajectoire (différents)";
   }
+  if (sweepTwist(v, params) == null) return "Balayage : torsion invalide";
   const guide = v.guide?.name;
   if (v.orientation === "guide"
       && (!guide || guide === profile || guide === spine)) {
@@ -954,11 +1083,29 @@ export function sweepProblem(v) {
 
 /** Balayage réédité : son profil, sa trajectoire et ses options, seulement
  *  ce qui change ; null s'il en manque un, ou si c'est le même. */
-export function sweepEditValues(v, swept) {
-  if (sweepProblem(v)) return null;
-  const profile = v.profile.name;
+export function sweepEditValues(v, swept, params = null) {
+  if (sweepProblem(v, params)) return null;
   const spine = v.spine.name;
   const out = {};
+  const twist = sweepTwist(v, params);
+  if (swept?.twist != null ? !twist
+      || !sameMeasure(twist, storedMeasure(params, "twist", swept.twist))
+    : twist) out.twist = twist;
+  if (roundSweep(v)) {
+    // Un rond n'a pas d'orientation à régler : il suit la trajectoire.
+    if (swept?.diameter == null && swept?.orientation !== "follow") {
+      out.orientation = "follow";
+    }
+    if (v.corner && v.corner !== swept?.corner) out.corner = v.corner;
+    const diameter = sweepDiameter(v, params);
+    if (swept?.diameter == null || !sameMeasure(
+      diameter, storedMeasure(params, "diameter", swept.diameter))) {
+      out.diameter = diameter;
+    }
+    if (spine !== swept?.spine?.name) out.spine = spine;
+    return out;
+  }
+  const profile = v.profile.name;
   for (const key of ["orientation", "corner"]) {
     if (v[key] && v[key] !== "file" && v[key] !== swept?.[key]) {
       out[key] = v[key];
@@ -1468,6 +1615,12 @@ export function bodyChoiceValues(v, feature, tree) {
     : { bodies: chosen };
 }
 
+/** Une fonction rééditée sort-elle de son corps ? Décochée, ou quand son
+ *  corps quitte la zone. */
+const leavesBody = (v, feature, tree) => v.merge === false
+  || (scopesOwn(feature) && !!v.bodies?.items
+    && !zoneNames(v.bodies).includes(ownBody(feature, tree)));
+
 /** Ce qui empêche une extrusion rééditée de sortir de son corps, sinon
  *  null : comme à la création, un nouveau corps veut des profondeurs
  *  borgnes. Elle en sort décochée, ou quand son corps quitte la zone. */
@@ -1476,9 +1629,7 @@ export function extrudeMergeProblem(v, feature, tree) {
       || (newBodyDepth(v) && v.start !== "face")) {
     return null;
   }
-  const leaves = v.merge === false || (scopesOwn(feature) && !!v.bodies?.items
-    && !zoneNames(v.bodies).includes(ownBody(feature, tree)));
-  if (!leaves) return null;
+  if (!leavesBody(v, feature, tree)) return null;
   return newBodyDepth(v)
     ? "Nouveau corps : départ depuis l'esquisse ou à une distance"
     : "Nouveau corps : profondeur borgne ou plan milieu";
@@ -1666,8 +1817,7 @@ export const VOLUMES = [
     title: "Balayage",
     groups: (ctx) => [
       { label: "Profil",
-        rows: [{ type: "selection", key: "profile", accepts: ["sketch"],
-                 hint: "Cliquez l'esquisse du profil dans l'arbre" }] },
+        rows: sweepProfileRows() },
       { label: "Trajectoire",
         rows: [{ type: "selection", key: "spine",
                  accepts: ["sketch", "surface"],
@@ -1682,11 +1832,13 @@ export const VOLUMES = [
     build: (v, ctx) => {
       if (sweepProblem(v)) return null;
       return { op: "add_sweep", params: {
-        profile: v.profile.name,
+        ...(roundSweep(v) ? { diameter: sweepDiameter(v) }
+          : { profile: v.profile.name }),
         spine: v.spine.name,
-        orientation: v.orientation,
+        orientation: roundSweep(v) ? "follow" : v.orientation,
         corner: v.corner,
-        ...(v.orientation === "guide" ? { guide: v.guide.name } : {}),
+        ...(sweepTwist(v) ? { twist: sweepTwist(v) } : {}),
+        ...(!roundSweep(v) && v.orientation === "guide" ? { guide: v.guide.name } : {}),
         subtractive: !!v.subtractive,
         ...addedMergeParams(v, ctx) } };
     },
