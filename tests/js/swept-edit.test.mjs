@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
+  loftEndGroups, loftEnds, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
   FEATURES, sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
 } from "../../app/features.js";
 
@@ -43,6 +43,29 @@ describe("lissage réédité", () => {
                      {});
     assert.deepEqual(loftOptionValues({ ruled: true, closed: false }, swept),
                      { ruled: true, closed: false });
+  });
+
+  it("contraintes aux extrémités : celles de la fonction, ou aucune", () => {
+    const at = (swept) => loftEndGroups(swept).map((g) => g.rows[0].value);
+    assert.deepEqual(at(null), ["none", "none"]);
+    const ends = { ruled: false, closed: false, start: "normal", end: "none" };
+    assert.deepEqual(at(ends), ["normal", "none"]);
+    assert.deepEqual(loftOptionValues({ ...ends }, ends), {});
+    assert.deepEqual(loftOptionValues({ ...ends, end: "normal" }, ends),
+                     { end: "normal" });
+  });
+
+  it("un lissage droit ou en boucle n'a pas d'extrémités", () => {
+    const normal = { start: "normal", end: "normal" };
+    assert.deepEqual(loftEnds(normal), normal);
+    for (const v of [{ ruled: true }, { closed: true }]) {
+      assert.deepEqual(loftEnds({ ...normal, ...v }),
+                       { start: "none", end: "none" });
+      assert.ok(loftEndGroups().every((g) => !g.showIf(v)));
+    }
+    assert.deepEqual(
+      loftOptionValues({ ...normal, ruled: true }, normal),
+      { ruled: true, start: "none", end: "none" });
   });
 });
 

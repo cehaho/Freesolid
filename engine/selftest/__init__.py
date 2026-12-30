@@ -303,6 +303,7 @@ def _etapes():
         assemblage.p178_modifier_contrainte,
         fonctions.p190_occurrences_sautees,
         fonctions.p191_options_du_balayage,
+        fonctions.p220_extremites_du_lissage,
         plans.p185_plans_a_plusieurs_appuis,
         plans.p186_depart_et_arret_d_extrusion,
         assemblage.p152_piece_reenregistree_relue,

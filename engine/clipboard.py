@@ -66,6 +66,8 @@ class ClipboardMixin:
                 body.addObject(twin)
                 twin.Profile = (copy, [""])
                 self._paste_follow(twin, copy, sketch, followers)
+                if "Loft" in twin.TypeId:
+                    self._set_loft_ends(twin, self._loft_ends(source))
                 axis = getattr(twin, "ReferenceAxis", None)
                 token = getattr(axis[0], "FreeSolidSketchAxis", "") \
                     if axis is not None else ""
@@ -109,7 +111,9 @@ class ClipboardMixin:
             return obj, subs
 
         followers = []
-        for link in list(getattr(source, "Sections", None) or ()):
+        loft = "Loft" in source.TypeId
+        for link in (self._loft_links(source)[1:] if loft
+                     else list(getattr(source, "Sections", None) or ())):
             obj, subs = sketch_of(link, "une section n'est pas une "
                                   "esquisse : la fonction ne se colle pas")
             followers.append(("Sections", obj, subs))

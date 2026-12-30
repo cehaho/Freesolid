@@ -50,6 +50,8 @@ export {
   holePositionsRow,
   holeProblem,
   holeSamePlane, holeSamePosition,
+  loftEndGroups,
+  loftEnds,
   loftOptionRows,
   loftOptionValues,
   loftProfilesPick,
