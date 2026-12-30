@@ -1728,6 +1728,9 @@ class TreeMixin:
                      surface.UDegree),
                     (surface.getVKnots(), surface.getVMultiplicities(),
                      surface.VDegree))]
+            if (folds[0] and surface.UDegree == 1
+                    or folds[1] and surface.VDegree == 1):
+                return {}  # facettes : un pli à chaque nœud
             nodes = face.getUVNodes()
         except Exception:
             return {}

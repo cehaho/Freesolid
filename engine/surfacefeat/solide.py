@@ -245,7 +245,7 @@ class SurfaceSolidMixin:
             raise KernelError("le modeleur n'a pas pu ranger cette forme dans "
                               "l'historique")
         owner = features[-1]
-        owner.Label = self._numbered(self._t(label))
+        owner.Label = self._t(label)
         self._stamp(owner, **feature_stamps)
         for helper in features[:-1]:
             # L'ajout d'un cas mixte : auxiliaire caché de la fonction,
