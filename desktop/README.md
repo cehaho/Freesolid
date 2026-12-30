@@ -145,7 +145,7 @@ Perdre la clé privée = les apps déjà installées ne pourront plus se mettre
 ## Mises à jour de FreeSolid
 
 Au démarrage, l'écran de lancement interroge
-`https://github.com/Emilien-Etadam/Freesolid/releases/latest/download/latest.json`
+`https://github.com/cehaho/Freesolid/releases/latest/download/latest.json`
 (plugin `tauri-plugin-updater`). Si une version plus récente existe, un
 bandeau propose de l'installer : téléchargement, vérification de la
 signature, remplacement de l'app, relance. Hors ligne ou sans release, rien
