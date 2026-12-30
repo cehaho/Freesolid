@@ -86,6 +86,7 @@ import { edgeSnapPoints } from "./pointsnap.js";
 import { installCurve3d } from "./curve3d.js";
 import { installSketch3d } from "./sketch3d.js";
 import { installBreadcrumbs } from "./breadcrumbs.js";
+import { discardQuestion, installOpenComponent } from "./opencomponent.js";
 import { installManagerTabs } from "./managertabs.js";
 import { installOrientCube } from "./orientcube.js";
 import { installTaskPane } from "./taskpane.js";
@@ -175,7 +176,7 @@ const {
   setReverseWheel, setZoomToCursor, setLayout, rebuildPlanes, rebuildOrigin,
   toggleOrigin, setOriginShown, updatePlaneVisibility,
   startPlanePick, cancelPlanePick, pickPlane, rotationPivot,
-  rememberView, previousView, captureImage,
+  rememberView, previousView, captureImage, cameraState, applyCameraState,
 } = installViewport(ctx);
 ctx.rememberView = rememberView;
 
@@ -2102,8 +2103,8 @@ async function mayDiscard() {
   } catch {
     return true; // moteur injoignable : l'appel suivant le dira
   }
-  if (!status?.open || !status.modified) return true;
-  return confirm("Le document en cours a des modifications non enregistrées. Les abandonner ?");
+  const question = discardQuestion(status);
+  return question === null || confirm(question);
 }
 ctx.mayDiscard = mayDiscard;
 
@@ -2770,4 +2771,7 @@ Object.assign(ctx, {
   openDocument, showTab, bindFeature, showAssemblyMeshes, renderAssemblyTree,
   mayDiscard,
 });
+// Ouvrir la pièce d'un composant : le corps est dans opencomponent.js.
+Object.assign(ctx, { cameraState, applyCameraState });
+ctx.openComponent = installOpenComponent(ctx).openComponent;
 installBoot(ctx);

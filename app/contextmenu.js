@@ -192,6 +192,7 @@ export function installContextMenu(ctx) {
     const surface = onSurfaceRow(feature);
     // Un composant d'assemblage : fixer / libérer, pas de barre de retour.
     const onComponent = !!ctx.assemblyState && typeof feature.grounded === "boolean";
+    document.getElementById("ctx-open-part").hidden = !onComponent;
     document.getElementById("ctx-modify").hidden =
       !canModifyMenuTarget(feature, { surface });
     document.getElementById("ctx-color").hidden = !onBody;
@@ -370,6 +371,10 @@ export function installContextMenu(ctx) {
     if (!menuFeature) return;
     refresh(call("set_body_color",
       { body: menuFeature.name, color: null, ...solidParam(menuFeature) }));
+  });
+
+  document.getElementById("ctx-open-part").addEventListener("click", () => {
+    if (menuFeature) ctx.openComponent(menuFeature.name);
   });
 
   document.getElementById("ctx-ground").addEventListener("click", () => {

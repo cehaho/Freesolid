@@ -1,6 +1,6 @@
 """Assemblage : composants, contraintes, solveur, interférences.
 
-Méthodes : assembly.py.
+Méthodes : assembly.py, opencomponent.py.
 """
 
 from engine.ops._base import Op, Req
@@ -32,6 +32,9 @@ OPS = (
                          optional={"angle": float, "flip": bool}), undo=True),
                                        # optional : ceux d'add_joint ; une
                                        # limite absente est levée
+    Op("open_component", Req(("component", str))),
+                                       # sa pièce, l'assemblage de côté
+    Op("return_to_assembly", Req(optional={"discard": bool})),
     Op("solve_assembly", undo=True),
     Op("spike_assembly"),              # rapport : joints Assembly headless ?
     Op("check_interference"),          # assemblage : volumes communs par paires

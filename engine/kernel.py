@@ -44,6 +44,7 @@ from engine.drawing import DrawingMixin
 from engine.selftest import SelftestMixin
 from engine.text import TextMixin
 from engine.assembly import AssemblyMixin
+from engine.opencomponent import OpenComponentMixin
 from engine.surfacefeat import SurfaceMixin
 from engine.graphfeat import GraphMixin
 from engine.files import FilesMixin
@@ -334,7 +335,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, LoftEndsMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, LoftEndsMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -342,6 +343,8 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         self._body = None
         self._assembly = False  # le document courant est un assemblage
         self._provisional = None  # son fichier, tant qu'il n'est pas enregistré
+        # L'assemblage d'où la pièce courante a été ouverte (opencomponent.py).
+        self._parked = None
         # Modifié depuis le dernier « nouveau / ouvrir / enregistrer » :
         # le client demande confirmation avant de l'abandonner.
         self._modified = False
@@ -974,6 +977,7 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         warnings land in the terminal attributed to a part the user thinks
         is gone — one document per engine, by construction.
         """
+        self._close_parked()
         if self._doc is not None:
             try:
                 self._app().closeDocument(self._doc.Name)
@@ -1023,14 +1027,18 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         """État du document pour le client : ouvert, modifié depuis le
         dernier enregistrement (ou depuis sa création / son ouverture), et
         le fichier .FCStd où il s'enregistre (``path``, None pour un
-        document neuf ou importé) : Ctrl+S y écrit sans redemander."""
+        document neuf ou importé) : Ctrl+S y écrit sans redemander.
+        ``assembly_modified`` : l'assemblage d'où la pièce a été ouverte
+        attend de côté, avec des modifications non enregistrées."""
         path = getattr(self._doc, "FileName", "") if self._doc else ""
         # L'enregistrement provisoire d'un assemblage n'est pas le choix de
         # l'utilisateur : Ctrl+S demande encore où écrire.
         if not str(path or "").lower().endswith(".fcstd") or self._provisional:
             path = None
         return {"open": self._doc is not None, "modified": self._modified,
-                "path": path}
+                "path": path,
+                "assembly_modified": bool(self._parked is not None
+                                          and self._parked.modified)}
 
     def new_part(self, name=None):
         App = self._app()
@@ -1382,7 +1390,7 @@ _TRANSACTIONAL = TRANSACTIONAL
 
 #: Ops qui laissent un document « propre » : neuf, ouvert ou enregistré.
 _CLEAN_OPS = frozenset({"new_part", "new_assembly", "open_part", "save_part",
-                        "new_from_template"})
+                        "new_from_template", "open_component"})
 #: Ops qui changent le document hors transaction.
 _DIRTY_OPS = frozenset({"undo", "redo", "sketch_move",
                         "set_document_properties", "set_hidden"})

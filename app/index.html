@@ -982,6 +982,18 @@
     color: var(--ink-2);
     padding: 10px var(--space-3) 6px;
   }
+  /* Retour à l'assemblage d'où la pièce a été ouverte (opencomponent.js). */
+  #btn-back-asm {
+    display: flex; align-items: center; gap: var(--space-2);
+    width: calc(100% - 2 * var(--space-2)); margin: var(--space-2) var(--space-2) 0;
+    padding: 6px var(--space-2); text-align: left;
+    color: var(--ink); background: var(--panel-2);
+    border: 1px solid var(--accent); border-radius: 4px; cursor: pointer;
+  }
+  #btn-back-asm[hidden] { display: none; }
+  #btn-back-asm:hover { background: var(--hover); }
+  #btn-back-asm img { width: 16px; height: 16px; }
+  #btn-back-asm span { overflow: hidden; text-overflow: ellipsis; }
   /* Le double-clic rouvre une ligne : il n'en sélectionne pas le texte
      (le champ du renommage, éditable, reste sélectionnable). */
   #tree { list-style: none; position: relative; user-select: none; }
@@ -1872,6 +1884,7 @@
   </header>
 
   <aside>
+    <button type="button" id="btn-back-asm" hidden title="La pièce a été ouverte depuis un assemblage, qui attend"><img data-icon="assembly" alt=""><span></span></button>
     <h2 title="Clic droit : arbre à plat">Arbre de création</h2>
     <input id="tree-filter" type="search" placeholder="Filtrer l'arbre"
            aria-label="Filtrer l'arbre de création" autocomplete="off">
@@ -1982,6 +1995,7 @@
     </div>
       </main>
   <div id="ctxmenu">
+    <div id="ctx-open-part" hidden>Ouvrir la pièce</div>
     <div id="ctx-modify" hidden>Modifier</div>
     <div id="ctx-rename">Renommer</div>
     <div id="ctx-copy" hidden>Copier</div>
