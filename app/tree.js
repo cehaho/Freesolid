@@ -20,6 +20,7 @@ import {
   holePositionValues, holePositions, holePositionsPick,
   holePositionsRow, holeProblem, textEditValues, textRows,
   revolutionGroups, revolutionEditValues, revolutionProblem,
+  revolvedLeaveProblem, thinEditInitial,
   extrudeEditInitial, extrudeEditProblem, extrudeEditValues, extrudeGroups,
   bodyChoiceGroups, bodyChoiceValues, extrudeMergeProblem,
   loftEndGroups, loftGuideGroup, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
@@ -2540,12 +2541,31 @@ export function installTree(ctx) {
     return values && { ...values, ...bodyChoiceValues(v, feature, tree) };
   }
 
-  function editRevolved(feature) {
+  /** Révolution, ajout ou enlèvement : le panneau de la création, rempli.
+   *  Quand une face peut l'arrêter, la pièce se montre à son rang
+   *  (`rank_view`) : la face d'arrivée et l'arête d'axe s'y cliquent. */
+  async function editRevolved(feature) {
     const spec = feature.revolution;
     const tree = ctx.lastTree;
     const sketch = findSketch(tree, spec.profile);
-    const build = (v) => withBodyChoices(
-      revolutionEditValues(v, spec, feature.params), v, feature, tree);
+    const toFace = !!spec.to_face || spec.cond === "face";
+    const atRank = toFace
+      ? await call("rank_view", { feature: feature.name }).catch(() => null)
+      : null;
+    if (atRank) await refresh(Promise.resolve(atRank));
+    const build = (v) => (revolvedLeaveProblem(v, feature, tree) ? null
+      : withBodyChoices(revolutionEditValues(v, spec, feature.params,
+        feature.thin), v, feature, tree));
+    const problem = (v) => revolvedLeaveProblem(v, feature, tree)
+      ?? revolutionProblem(v);
+    let applied = false;
+    const preview = (v, how) => {
+      const values = build(v);
+      schedulePreview(values
+        ? { op: "set_params",
+            params: { feature: feature.name, values } }
+        : null, how);
+    };
     panel.open({
       icon: TREE_ICONS[feature.type_key] ?? "revolve",
       title: feature.label,
@@ -2555,32 +2575,35 @@ export function installTree(ctx) {
         reversed: spec.reversed,
         midplane: spec.midplane,
         angle2: spec.angle2,
+        cond: spec.cond,
+        face: spec.face,
+        thin: thinEditInitial(feature),
+        toFace,
+        edit: true,
       }), ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
-      hint: (v) => (build(v) ? null : revolutionProblem(v)),
-      onChange: (v) => {
-        const values = build(v);
-        schedulePreview(values
-          ? { op: "set_params",
-              params: { feature: feature.name, values } }
-          : null);
-      },
+      hint: (v) => (build(v) ? null : problem(v)),
+      onChange: preview,
       // L'œil de l'en-tête, comme à la création.
-      onPreview: (on, v) => {
-        const values = on ? build(v) : null;
-        schedulePreview(values
-          ? { op: "set_params",
-              params: { feature: feature.name, values } }
-          : null);
+      onPreview: (on, v) => (on ? preview(v) : schedulePreview(null)),
+      onClose: () => {
+        // Fermé sans réédition : la barre revient (voir editAtRank).
+        setTimeout(() => {
+          if (atRank && !applied) refresh(call("rank_view_end"));
+        }, 0);
       },
       onApply: (v) => {
         const values = build(v);
         if (values === null) {
-          say(revolutionProblem(v), true);
+          say(problem(v), true);
           return;
         }
-        applyEdit(feature, v, values);
+        applied = applyEdit(feature, v, values);
       },
     });
+    // La face d'arrivée se surligne, et un clic la remplace.
+    if (atRank && spec.cond === "face" && Number.isInteger(spec.face)) {
+      ctx.selectFaceId?.(spec.face);
+    }
   }
 
   /** Extrusion ou enlèvement : le panneau de la création, rempli de ses

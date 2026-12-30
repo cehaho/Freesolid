@@ -569,8 +569,43 @@ class SolidsMixin:
         binder.OffsetOpenResult = True  # profil ouvert : un côté
         binder.OffsetFill = fill
         binder.Offset = offset
+        if offset:
+            binder.addProperty("App::PropertyFloat", self._WANTED_OFFSET,
+                               "FreeSolid", "Décalage demandé")
+            setattr(binder, self._WANTED_OFFSET, offset)
         binder.Visibility = False
         return binder
+
+    #: Décalage voulu d'un liant, positif vers l'extérieur. Absent des
+    #: pièces d'avant : leur paroi garde le côté qu'elles ont montré.
+    _WANTED_OFFSET = "FreeSolidWantedOffset"
+
+    def _refresh_circle_offsets(self):
+        """FreeCAD 26.3 décale un cercle seul du mauvais côté selon
+        l'orientation de son plan (le Plan de face, par exemple) : le signe
+        de ``Offset`` se cale sur le résultat. Vrai si l'un a changé."""
+        moved = False
+        for obj in list(self._require_doc().Objects):
+            wanted = getattr(obj, self._WANTED_OFFSET, 0.0)
+            if not wanted:
+                continue
+            try:
+                support = obj.Support[0][0].Shape
+                edges = support.Edges
+                if (len(edges) != 1 or not edges[0].isClosed()
+                        or edges[0].Curve.TypeId != "Part::GeomCircle"):
+                    continue
+                shape = obj.Shape
+                grown = (not shape.isNull()
+                         and "Invalid" not in (obj.State or ())
+                         and shape.BoundBox.DiagonalLength
+                         > support.BoundBox.DiagonalLength + 1e-7)
+                if grown != (wanted > 0):
+                    obj.Offset = -float(obj.Offset)
+                    moved = True
+            except Exception:  # noqa: BLE001 — profil disparu : la
+                continue       # fonction le dira à la reconstruction
+        return moved
 
     def _own_thin_helpers(self, feature, helpers):
         for helper in helpers:
@@ -805,11 +840,13 @@ class SolidsMixin:
         for binder, (offset, fill) in zip(chain, steps):
             binder.OffsetFill = fill
             binder.Offset = offset
+            if self._WANTED_OFFSET in binder.PropertiesList:
+                setattr(binder, self._WANTED_OFFSET, offset)
 
     def _set_thin_wall(self, obj, thin):
-        """Réédition du genre de paroi mince d'une extrusion ou d'un
-        enlèvement : l'activer, la retirer (``thin`` None), ou changer son
-        type et ses extrémités fermées. Les liants décalés et la cavité
+        """Réédition du genre de paroi mince d'une extrusion, d'une
+        révolution ou d'un enlèvement : l'activer, la retirer (``thin``
+        None), ou changer son type et ses extrémités fermées. Les liants décalés et la cavité
         sont refaits depuis l'esquisse ; l'axe de normale, le liant d'une
         esquisse d'un autre corps et ce qui fond d'autres corps restent.
         Le dispatch annule la transaction sur refus : tout ou rien."""
@@ -818,10 +855,12 @@ class SolidsMixin:
         doc = self._require_doc()
         if thin is not None and not isinstance(thin, dict):
             raise KernelError("paroi mince : objet attendu")
-        if (thin and obj.TypeId == "PartDesign::Pocket"
-                and thin.get("caps")):
-            raise KernelError(
-                "extrémités fermées : réservées à l'extrusion")
+        revolved = obj.TypeId in ("PartDesign::Revolution",
+                                  "PartDesign::Groove")
+        if obj.TypeId != "PartDesign::Pad":
+            self._refuse_caps(thin)
+        # L'axe d'une révolution se relit avant que son profil change.
+        token = self._revolution_axis_token(obj) if revolved else None
         chain, root = self._thin_chain(obj)
         if not chain:
             root, subs = self._profile_of(obj)
@@ -832,16 +871,17 @@ class SolidsMixin:
         if root is None:
             raise KernelError("cette fonction n'a pas d'esquisse pour profil")
         owned = self._thin_helpers(obj)
+        copy = self._profile_copy_of(obj)
         olds = [h for h in owned
-                if (h in chain or (h.TypeId == "PartDesign::SubShapeBinder"
+                if h is not copy
+                and (h in chain or (h.TypeId == "PartDesign::SubShapeBinder"
                                    and not getattr(h, "FreeSolidProfileCopy",
                                                    False)
                                    and not getattr(h, "FreeSolidArrival", "")
                                    and self._is_thin_helper(h)))]
         cavities = [h for h in owned if h.TypeId == "PartDesign::Pocket"
                     and self._is_thin_helper(h)]
-        axis = self._sketch_normal_axis(owned)
-        copy = self._profile_copy_of(obj)
+        axis = None if revolved else self._sketch_normal_axis(owned)
         # La cavité quitte la chaîne du corps (la fonction suivante se
         # raccroche à la fonction), puis les liants partent.
         for cavity in cavities:
@@ -863,7 +903,7 @@ class SolidsMixin:
         sketch = getattr(copy, "Support", None)
         sketch = sketch[0][0] if sketch else root
         spec, helpers = self._thin_profile(body, sketch, thin)
-        if axis is None:
+        if axis is None and not revolved:
             axis = self._new_thin_helper(body, "PartDesign::Line",
                                          "SketchNormal",
                                          "Normale de l'esquisse")
@@ -872,7 +912,12 @@ class SolidsMixin:
             axis.Visibility = False
             helpers.insert(0, axis)
         self._own_thin_helpers(obj, helpers)
-        self._link_profile(obj, sketch, helpers + [axis])
+        if revolved:
+            obj.Profile = helpers[-1]
+            obj.ReferenceAxis = self._revolution_reference(
+                sketch, token, body, obj, thin=True)
+        else:
+            self._link_profile(obj, sketch, helpers + [axis])
         self._mark_thin(obj, spec)
         if not spec["caps"] and "CapThickness" in obj.PropertiesList:
             obj.CapThickness = 0
@@ -1029,6 +1074,9 @@ class SolidsMixin:
         cliquée. None sans face, ou sur un autre objet."""
         import re
         link = getattr(obj, "UpToFace", None)
+        if link and getattr(link[0], "FreeSolidArrival", "") == "face":
+            # Une révolution : le plan caché calé sur la face.
+            link = (link[0].AttachmentSupport or [None])[0]
         if not link or link[0] is not getattr(obj, "BaseFeature", None):
             return None
         subs = link[1] or ()
@@ -1829,14 +1877,19 @@ class SolidsMixin:
         return self.get_tree()
 
     def _revolution_reference(self, profile, axis, body=None,
-                              feature=None, made=None):
+                              feature=None, made=None, thin=False):
         """Référence d'axe : axe d'esquisse, ligne, ou axe d'origine — dans
         ``body`` (le corps actif par défaut). Une esquisse d'un autre corps
         n'y est pas : son axe passe par une ligne cachée accrochée à elle
-        (``made`` reçoit les nouvelles, ``feature`` garde la sienne)."""
+        (``made`` reçoit les nouvelles, ``feature`` garde la sienne) ;
+        ``thin`` : de même pour une paroi mince."""
         from engine.kernel import KernelError
         body = body or self._require_body()
-        linked = profile.getParentGeoFeatureGroup() is not body
+        # Une paroi mince : le profil est un liant, et FreeCAD 1.1 ne
+        # trouve plus les axes de l'esquisse ; même détour.
+        linked = (thin or profile.getParentGeoFeatureGroup() is not body
+                  or (feature is not None and bool(self._thin_chain(feature)[0])
+                      and self._thin_spec(feature) is not None))
         token = str(axis or "vertical").strip() or "vertical"
         if token in self._SKETCH_AXES:
             if linked:
@@ -2088,7 +2141,8 @@ class SolidsMixin:
 
     def _revolution_axis_token(self, obj):
         """Jeton d'axe relu sur la fonction (vertical par défaut)."""
-        profile = self._as_object(getattr(obj, "Profile", None))
+        profile = (self._profile_sketch(obj)   # à travers un liant
+                   or self._as_object(getattr(obj, "Profile", None)))
         ref = getattr(obj, "ReferenceAxis", None)
         try:
             target, subs = ref[0], ref[1]
@@ -2137,8 +2191,10 @@ class SolidsMixin:
         return "vertical"
 
     def _revolution_state(self, obj):
-        from engine.revolvesides import has_second_angle, is_midplane
-        profile, _ = self._profile_of(obj)   # à travers un liant
+        from engine.revolvesides import (
+            can_stop_at_face, has_second_angle, is_midplane, stops_at_face)
+        profile = self._profile_sketch(obj)   # à travers un liant
+        to_face = stops_at_face(obj)
         return {
             "axis": self._revolution_axis_token(obj),
             "angle": self._prop_float(obj, "Angle"),
@@ -2148,7 +2204,126 @@ class SolidsMixin:
             "angle2": (self._prop_float(obj, "Angle2")
                        if has_second_angle(obj) else None),
             "profile": getattr(profile, "Name", "") or "",
+            # « angle », ou « face » : elle s'arrête sur une face de la
+            # pièce à son rang.
+            "cond": "face" if to_face else "angle",
+            "face": self._arrival_face(obj) if to_face else None,
+            # Rien avant elle, ou un FreeCAD qui ne sait pas : pas de face.
+            "to_face": (getattr(obj, "BaseFeature", None) is not None
+                        and can_stop_at_face(obj)),
         }
+
+    def _face_stop(self, obj, base, face):
+        """La référence ``UpToFace`` d'une révolution qui s'arrête sur la
+        face ``face`` (base 0) de ``base``, la pièce d'avant elle. Une face
+        plane passe par un plan caché calé sur elle : le modeleur la
+        prolonge alors sous un profil plus grand qu'elle, au lieu de la
+        contourner."""
+        from engine.kernel import KernelError
+        from engine.revolvesides import can_stop_at_face
+        if not can_stop_at_face(obj):
+            raise KernelError(
+                "révolution jusqu'à la face : FreeCAD {} requis".format(
+                    "26.3"))
+        shape = getattr(base, "Shape", None)
+        if base is None or shape is None or shape.isNull():
+            raise KernelError(
+                "jusqu'à la face : la pièce n'a pas encore de face")
+        if face is None:
+            raise KernelError("jusqu'à la face : cliquez la face d'arrivée")
+        if type(face) is not int or not 0 <= face < len(shape.Faces):
+            raise KernelError("face inconnue : {}".format(face))
+        name = "Face{}".format(face + 1)
+        if shape.Faces[face].Surface.TypeId != "Part::GeomPlane":
+            return (base, [name])
+        helper = self._new_arrival(obj.getParentGeoFeatureGroup(),
+                                   "PartDesign::Plane", "face",
+                                   "Plan d'arrivée", obj)
+        helper.AttachmentSupport = [(base, name)]
+        helper.MapMode = "FlatFace"
+        helper.recompute()
+        return (helper, [""])
+
+    def _check_face_stops(self):
+        """Après reconstruction : chaque révolution arrêtée par une face
+        l'est sur tout son profil. Sinon FreeCAD tourne au-delà, ou vide la
+        pièce, sans rien dire : notée en erreur (``_frozen_failures``)."""
+        from engine.revolvesides import stops_at_face
+        for obj in self._require_doc().Objects:
+            if (obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove")
+                    and stops_at_face(obj)
+                    and not getattr(obj, "Suppressed", False)
+                    and "Invalid" not in (obj.State or ())
+                    and not self._reaches_face(obj)):
+                self._frozen_failures[obj.Name] = "face d'arrivée manquée"
+
+    def _reaches_face(self, obj):
+        """Tout le profil de ``obj`` rencontre-t-il, en tournant, sa face
+        d'arrivée ? Le plan d'une face plane compte entier."""
+        import Part
+        from engine.revolvesides import circle_meets_plane
+        try:
+            if not obj.Shape.Solids:
+                return False
+            target, subs = obj.UpToFace
+            profile = self._as_object(obj.Profile).Shape
+            points = self._profile_points(profile)
+            for edge in profile.Edges:
+                points += edge.discretize(7)
+            base, axis = obj.Base, obj.Axis
+            axis = axis / axis.Length
+            if getattr(target, "FreeSolidArrival", ""):
+                normal = target.Placement.Rotation.multVec(
+                    self._app().Vector(0, 0, 1))
+                return all(circle_meets_plane(
+                    p, base, axis, target.Placement.Base, normal)
+                    for p in points)
+            face = target.Shape.getElement(subs[0])
+        except Exception:  # noqa: BLE001 — rien de sûr : FreeCAD tranche
+            return True
+        for point in points:
+            center = base + axis * (point - base).dot(axis)
+            radius = (point - center).Length
+            ring = (Part.makeCircle(radius, center, axis) if radius > 1e-7
+                    else Part.Vertex(center))
+            if face.distToShape(ring)[0] > 1e-5:
+                return False
+        return True
+
+    def _set_revolution_end(self, obj, cond, face, previous):
+        """Réédition de l'arrêt : ``cond`` (« angle », « face » ou None,
+        inchangée) et ``face``, sur la pièce au rang de ``obj``."""
+        from engine.kernel import KernelError, _explain
+        from engine.revolvesides import (
+            TO_FACE, set_midplane, set_second_angle, side_props,
+            stops_at_face)
+        was = stops_at_face(obj)
+        if cond not in (None, "angle", "face"):
+            raise KernelError("condition de fin inconnue : {}".format(cond))
+        to_face = was if cond is None else cond == "face"
+        if not to_face:
+            if face is not None:
+                raise KernelError("face d'arrivée : la condition de fin "
+                                  "n'est pas « jusqu'à la face »")
+            if not was:
+                return
+        for prop in side_props(obj) + ("UpToFace",):
+            previous.append((prop, None, getattr(obj, prop, None)))
+        try:
+            if to_face:
+                if face is not None or not was:
+                    obj.UpToFace = self._face_stop(
+                        obj, getattr(obj, "BaseFeature", None), face)
+                set_midplane(obj, False)
+                set_second_angle(obj, None)
+                obj.Type = TO_FACE
+            else:
+                obj.Type = "Angle"
+                obj.UpToFace = None
+        except KernelError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise KernelError(_explain(exc))
 
     def _sketch_line_axes(self, sk):
         """Lignes de l'esquisse proposées comme axe de révolution."""
@@ -2172,7 +2347,8 @@ class SolidsMixin:
 
     def _revolved(self, type_id, angle, sketch, axis=None,
                   reversed=False, midplane=False, merge=True, body=None,
-                  bodies=None, angle2=None):
+                  bodies=None, angle2=None, cond=None, face=None,
+                  thin=None):
         """Révolution ou gorge : même axe, ajout ou enlèvement.
 
         Sans axe, l'axe vertical de l'esquisse — le profil se dessine à
@@ -2183,31 +2359,52 @@ class SolidsMixin:
         ou, sans liste, les corps qu'elle traverse (``_cut_others``).
         ``angle2`` : deux directions, l'angle de la seconde (la somme ne
         dépasse pas un tour). ``axis`` peut aussi être ``edge:<n>``, une
-        arête droite de la pièce.
+        arête droite de la pièce. ``cond`` « face » : elle s'arrête sur
+        ``face``, une face de la pièce, au lieu d'un angle. ``thin`` :
+        paroi mince, voir ``engine.extrude.thin_settings``.
         """
-        from engine.kernel import label_for_type
-        from engine.revolvesides import set_midplane, set_second_angle
+        from engine.kernel import KernelError, label_for_type
+        from engine.revolvesides import (
+            TO_FACE, set_midplane, set_second_angle)
         active = self._require_body()
         degrees, second = self._revolution_angles(angle, angle2, midplane)
+        if cond not in (None, "angle", "face"):
+            raise KernelError("condition de fin inconnue : {}".format(cond))
+        to_face = cond == "face"
+        if to_face and (second is not None or midplane):
+            raise KernelError(self._ONE_WAY_TO_FACE)
+        self._refuse_caps(thin)
         profile = (self._get_sketch(sketch) if sketch is not None
                    else self._latest_sketch())
         if type_id == "PartDesign::Revolution":
-            body, made, fused = self._result_body([profile], merge, body,
-                                                  bodies=bodies)
+            if to_face and not merge:
+                raise KernelError(self._NEW_BODY_BY_ANGLE)
+            body, made, fused = self._result_body(
+                [profile], merge, body, {"cond": "face"} if to_face else None,
+                bodies=bodies)
         else:
             body, made, fused = active, False, []
+        tip = body.Tip  # la face visée appartient à l'état d'avant
         helpers = []
         feature = None
         try:
-            copy = self._profile_copy(body, profile)
-            if copy is not None:
+            spec, helpers = self._thin_profile(body, profile, thin)
+            copy = helpers[-1] if helpers else self._profile_copy(body,
+                                                                  profile)
+            if copy is not None and copy not in helpers:
                 helpers.append(copy)
             reference = self._revolution_reference(profile, axis, body,
-                                                   made=helpers)
+                                                   made=helpers,
+                                                   thin=spec is not None)
             feature = body.newObject(type_id, type_id.split("::")[-1])
             feature.Profile = copy or profile
             feature.ReferenceAxis = reference
             feature.Angle = degrees
+            if spec is not None:
+                self._mark_thin(feature, spec)
+            if to_face:
+                feature.UpToFace = self._face_stop(feature, tip, face)
+                feature.Type = TO_FACE
             if second is not None:
                 set_second_angle(feature, second)
             if reversed:
@@ -2216,6 +2413,8 @@ class SolidsMixin:
                 set_midplane(feature, True)
             feature.Label = label_for_type(type_id, self.lang)
             self._own_thin_helpers(feature, helpers)
+            helpers += [h for h in self._thin_helpers(feature)
+                        if h not in helpers]   # le plan d'arrivée
             helpers += self._fuse_result(body, feature, fused)
             self._drop_unused_axis_tools()
             self._recompute()
@@ -2230,6 +2429,19 @@ class SolidsMixin:
             raise
         self._body = body
         return self.get_tree()
+
+    _ONE_WAY_TO_FACE = ("révolution jusqu'à la face : une seule direction, "
+                        "sans plan milieu")
+    _NEW_BODY_BY_ANGLE = ("nouveau corps : la révolution se donne par son "
+                          "angle, aucune face ne l'arrête")
+
+    @staticmethod
+    def _refuse_caps(thin):
+        """Les extrémités fermées d'une paroi mince : l'extrusion seule."""
+        from engine.kernel import KernelError
+        if isinstance(thin, dict) and thin.get("caps"):
+            raise KernelError(
+                "extrémités fermées : réservées à l'extrusion")
 
     @staticmethod
     def _revolution_angles(angle, angle2=None, midplane=False):
@@ -2260,23 +2472,26 @@ class SolidsMixin:
 
     def add_revolution(self, angle=360.0, sketch=None, axis=None,
                        reversed=False, midplane=False, merge=True,
-                       body=None, bodies=None, angle2=None):
+                       body=None, bodies=None, angle2=None, cond=None,
+                       face=None, thin=None):
         """Révolution. ``merge`` faux : un nouveau corps ; ``body`` : le
         corps où fusionner ; ``bodies`` : d'autres corps qui s'y fondent ;
-        ``angle2`` : deux directions."""
+        ``angle2`` : deux directions ; ``cond`` « face » et ``face`` :
+        jusqu'à une face ; ``thin`` : paroi mince."""
         return self._revolved(
             "PartDesign::Revolution", angle, sketch, axis=axis,
             reversed=reversed, midplane=midplane, merge=merge, body=body,
-            bodies=bodies, angle2=angle2)
+            bodies=bodies, angle2=angle2, cond=cond, face=face, thin=thin)
 
     def add_groove(self, angle=360.0, sketch=None, axis=None,
-                   reversed=False, midplane=False, bodies=None, angle2=None):
+                   reversed=False, midplane=False, bodies=None, angle2=None,
+                   cond=None, face=None, thin=None):
         """Enlèvement par révolution. ``bodies`` : les autres corps qu'il
         creuse, sans liste ceux qu'il traverse (``_cut_others``)."""
         return self._revolved(
             "PartDesign::Groove", angle, sketch, axis=axis,
             reversed=reversed, midplane=midplane, bodies=bodies,
-            angle2=angle2)
+            angle2=angle2, cond=cond, face=face, thin=thin)
 
     def _last_solid_feature(self):
         """The feature a pattern/mirror duplicates: the latest add/sub one.

@@ -138,6 +138,9 @@ OPS = (
         "reversed": bool,
         "midplane": bool,
         "angle2": float,         # deux directions : angle de la seconde
+        "cond": str,             # angle | face
+        "face": int,             # la face d'arrivée (cond « face »)
+        "thin": dict,            # paroi mince, comme l'extrusion
         "contours": list,        # index des contours de l'esquisse pris
         "merge": bool,           # faux : un nouveau corps
         "body": str,             # le corps où fusionner (défaut : l'actif)
@@ -152,6 +155,9 @@ OPS = (
         "reversed": bool,
         "midplane": bool,
         "angle2": float,
+        "cond": str,             # angle | face
+        "face": int,             # la face d'arrivée (cond « face »)
+        "thin": dict,            # paroi mince, comme l'extrusion
         "contours": list,
         "bodies": list,          # corps creusés (absent : ceux traversés)
     }),
