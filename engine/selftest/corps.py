@@ -420,18 +420,21 @@ def p198_piece_inseree_suit_son_fichier(self, mark, report, etat):
         (119, 19, 8)]
     self.set_params(host, {"x": 0})
     self.save_part(whole)
-    # L'arête du congé disparaît du fichier : refusé, rien ne bouge.
+    # L'arête du congé disparaît du fichier : le congé passe en erreur.
     volume = self._doc.getObject(name).Shape.Volume
 
     def eat():
         self.add_chamfer(2, edges=[corner()])
 
     edit(eat)
-    refused = (not update() and _near(
+    accepted = update()
+    self.set_active_body(name)
+    row = next(f for f in self.get_tree()["features"]
+               if f["type"] == "PartDesign::Fillet")
+    refused = (accepted and row["error"] is True and rounds() == [])
+    self.undo()
+    refused = refused and _near(
         self._doc.getObject(name).Shape.Volume, volume)
-        and self._doc.getObject(host) is not None
-        and _row(self.get_tree(), "insert")["op_state"]["file_state"]
-        == "changed")
     self.set_params(host, {"follow": False})
     locked = (_row(self.get_tree(), "insert")["op_state"]["file_state"]
               == "locked" and self.inserted_parts_check() == {"parts": []})

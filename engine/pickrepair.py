@@ -6,8 +6,20 @@ en supprime une, FreeCAD les cherche par leur nom topologique dans la
 nouvelle base et ne les trouve pas, même quand ils n'ont pas bougé
 (« Invalid edge link », 1.1.3 et 26.3). Comme dans les modeleurs courants,
 l'habillage doit suivre : on retient la géométrie de ce qu'il prend, et on
-la retrouve sur la nouvelle base. Ce qui a vraiment disparu reste perdu.
+la retrouve sur la nouvelle base.
+
+Ce qui a vraiment disparu ne bloque pas l'opération : l'habillage garde
+les éléments qui restent, avec un avertissement ; s'il n'en reste aucun,
+il passe en erreur et la suite de la pièce se calcule sans lui. La
+géométrie perdue est gardée sur la fonction (``LOST_PROP``, dans le
+fichier) : si elle revient, l'habillage la reprend.
 """
+
+#: Sur un habillage : les arêtes et faces qu'il a perdues.
+LOST_PROP = "FreeSolidLostPicks"
+#: Il les a toutes perdues : ``Suppressed`` le fait traverser, l'arbre le
+#: dit en erreur et non désactivé.
+LOST_ALL_PROP = "FreeSolidLostAll"
 
 DRESSUP_TYPES = ("PartDesign::Fillet", "PartDesign::Chamfer",
                  "PartDesign::Thickness", "PartDesign::Draft")
@@ -68,6 +80,10 @@ def same_face(old, new, exact=False):
     if exact and (abs(old.Area - new.Area) > _TOL
                   or (old.CenterOfMass - new.CenterOfMass).Length > _TOL):
         return False
+    if (old.Surface.TypeId == "Part::GeomBSplineSurface"
+            and abs(old.Area - new.Area) < _TOL
+            and (old.CenterOfMass - new.CenterOfMass).Length < _TOL):
+        return True  # une échelle par axe : le commun n'y est pas sûr
     common = old.common(new)
     for part in common.Faces:
         if part.Area <= _TOL:
@@ -100,40 +116,117 @@ def lost_picks(obj):
     return bool(base) and any(str(s).startswith("?") for s in base[1])
 
 
-def match_picks(picks, shape, exact=False):
-    """Noms, sur ``shape``, des éléments retenus ``[(genre, forme)]`` ;
-    None dès que l'un d'eux n'y est plus."""
-    names = []
-    for kind, old in picks:
-        same = same_edge if kind == "Edge" else same_face
-        news = shape.Edges if kind == "Edge" else shape.Faces
+def match_pick(pick, shape, exact=False):
+    """Noms, sur ``shape``, de l'élément retenu ``(genre, forme, …)`` :
+    la première de ses formes qui s'y retrouve."""
+    kind, olds = pick[0], pick[1:]
+    same = same_edge if kind == "Edge" else same_face
+    news = shape.Edges if kind == "Edge" else shape.Faces
+    for old in olds:
         found = ["{}{}".format(kind, i + 1) for i, new in enumerate(news)
                  if _compared(same, old, new, exact)]
-        if not found:
-            return None
+        if found:
+            return found
+    return []
+
+
+def match_picks(picks, shape, exact=False):
+    """Noms, sur ``shape``, de tous les éléments retenus ; None dès que
+    l'un d'eux n'y est plus."""
+    names, _, lost = sort_picks(picks, shape, exact)
+    return None if lost else names
+
+
+def sort_picks(picks, shape, exact=False):
+    """``(noms sur shape, éléments retrouvés, éléments perdus)``."""
+    names, kept, lost = [], [], []
+    for pick in picks:
+        found = match_pick(pick, shape, exact)
+        (kept if found else lost).append(pick)
         names += [name for name in found if name not in names]
-    return names
+    return names, kept, lost
 
 
 class PickRepairMixin:
-    #: Nom de l'habillage -> (empreinte, [(genre, forme)]), pour le
+    #: Nom de l'habillage -> (empreinte, [(genre, forme, …)]), pour le
     #: document ``_picks_doc``. En mémoire : relevé avant chaque opération.
     _picks = None
     _picks_doc = None
     #: Désactiver ou réactiver une ligne ne doit rien ajouter ni ôter au
-    #: choix de l'utilisateur : seul l'élément identique est repris.
+    #: choix de l'utilisateur : seul l'élément identique est repris, et une
+    #: fonction qui en perd un est désactivée avec la ligne.
     _picks_exact = False
+    #: Réordonner : une fonction qui passerait avant ce qu'elle prend est
+    #: refusée, elle ne perd rien.
+    _picks_strict = False
+
+    def _doc_key(self):
+        """Le document des relevés : deux pièces neuves ont le même nom."""
+        return self._doc.Name, str(getattr(self._doc, "Uid", ""))
 
     def _dressups(self):
         return [o for o in self._doc.Objects if o.TypeId in DRESSUP_TYPES]
+
+    @staticmethod
+    def _lost_all(obj):
+        """L'habillage a perdu tout ce qu'il prenait."""
+        return bool(getattr(obj, LOST_ALL_PROP, False))
+
+    @staticmethod
+    def _lost_elements(obj):
+        """Ce que l'habillage a perdu : ``[(genre, forme)]``."""
+        shape = getattr(obj, LOST_PROP, None)
+        if shape is None or shape.isNull():
+            return []
+        return [(part.ShapeType, part) for part in shape.SubShapes]
+
+    def _set_lost(self, obj, lost, everything=False):
+        """Retient sur ``obj`` les éléments perdus (aucun : tout va bien) ;
+        ``everything`` : il ne lui en reste pas, la pièce se passe de lui."""
+        import Part
+        if LOST_PROP not in obj.PropertiesList:
+            if not lost:
+                return
+            obj.addProperty("Part::PropertyPartShape", LOST_PROP,
+                            "FreeSolid", "Arêtes et faces disparues")
+            obj.addProperty("App::PropertyBool", LOST_ALL_PROP,
+                            "FreeSolid", "Plus aucune arête ni face")
+            obj.setEditorMode(LOST_PROP, 2)
+            obj.setEditorMode(LOST_ALL_PROP, 2)
+        setattr(obj, LOST_PROP, Part.makeCompound([p[1] for p in lost])
+                if lost else Part.Shape())
+        if everything or self._lost_all(obj):
+            obj.Suppressed = bool(everything)
+        setattr(obj, LOST_ALL_PROP, bool(everything))
+
+    def _lost_problem(self, obj):
+        """Ce que l'arbre dit d'un habillage qui a perdu des éléments :
+        ``(message, en erreur ?)``, ou None."""
+        from engine.guard import lost_picks_message
+        from engine.i18n import translate
+        if LOST_PROP not in getattr(obj, "PropertiesList", ()):
+            return None
+        lost = len(self._lost_elements(obj))
+        if not lost or self._is_disabled(obj):
+            return None
+        everything = self._lost_all(obj)
+        message = lost_picks_message(obj.Label, lost, everything)
+        return translate(message, self.lang), everything
 
     def _note_picks(self):
         """Retient la géométrie de ce que prend chaque habillage valide."""
         if self._doc is None or self._assembly:
             return
-        if self._picks_doc != self._doc.Name:
-            self._picks, self._picks_doc = {}, self._doc.Name
-        for obj in self._dressups():
+        if self._picks_doc != self._doc_key():
+            self._picks, self._picks_doc = {}, self._doc_key()
+        dressups = self._dressups()
+        # Un nom libéré resservira : son relevé part avec la fonction.
+        for name in set(self._picks) - {o.Name for o in dressups}:
+            del self._picks[name]
+        for obj in dressups:
+            if self._lost_all(obj):
+                self._picks.pop(obj.Name, None)
+                continue
             if lost_picks(obj) or getattr(obj, "Suppressed", False):
                 continue
             base = getattr(obj, "Base", None)
@@ -143,7 +236,7 @@ class PickRepairMixin:
             if shape is None or shape.isNull():
                 continue
             subs = [split_sub(s) for s in base[1]]
-            key = (shape.hashCode(), tuple(subs))
+            key = (base[0].Name, shape.hashCode(), tuple(subs))
             known = self._picks.get(obj.Name)
             if known is not None and known[0] == key:
                 continue
@@ -157,55 +250,112 @@ class PickRepairMixin:
                 continue
             self._picks[obj.Name] = (key, picks)
 
+    def _noted_picks(self, obj):
+        """Le relevé de ``obj`` : (empreinte, éléments qu'il a encore)."""
+        if self._lost_all(obj) or self._picks_doc != self._doc_key():
+            return None, []
+        return (self._picks or {}).get(obj.Name) or (None, [])
+
+    def _carry_picks(self, body, after, old, carry):
+        """Un travail sur le corps (déplacer, échelle) a mené la pièce
+        ``old`` ailleurs (``carry`` : forme -> forme) : ce que prennent les habillages d'après
+        ``after`` y va aussi. Un élément né plus bas n'a pas bougé, sauf si
+        ce qui le porte suit la pièce : ses deux places comptent."""
+        if self._picks_doc != self._doc_key() or old is None or old.isNull():
+            return
+        group = list(body.Group)
+        for obj in group[group.index(after) + 1:]:
+            if obj.TypeId not in DRESSUP_TYPES:
+                continue
+            picks = self._noted_picks(obj)[1]
+            if not picks:
+                continue
+            carried = []
+            for pick in picks:
+                try:
+                    image = carry(pick[1])
+                except Exception:  # noqa: BLE001 — forme dégénérée
+                    carried.append(pick)
+                    continue
+                carried.append((pick[0], image) if match_pick(pick, old)
+                               else (pick[0], pick[1], image))
+            self._picks[obj.Name] = (None, carried)
+
     def _rebase_picks(self, obj, base):
         """Fait partir l'habillage ``obj`` de ``base``, sur les éléments
         qu'il y retrouve, avant que sa base d'avant soit supprimée :
-        FreeCAD 26.3 lui ôterait les deux liens avec elle. Sans rien
-        retrouver, il reste tel quel, en erreur au calcul suivant."""
-        noted = (self._picks or {}).get(obj.Name)
+        FreeCAD 26.3 lui ôterait les deux liens avec elle."""
+        if obj.TypeId in DRESSUP_TYPES and not self._is_disabled(obj):
+            self._settle_picks(obj, base, moved=True)
+
+    def _settle_picks(self, obj, base, moved=False):
+        """Rend à ``obj`` ceux de ses éléments que porte ``base`` et retient
+        ceux qui n'y sont plus. Vrai si quelque chose a changé (à
+        recalculer). ``moved`` : sa base change, même s'il se dit à jour."""
         shape = getattr(base, "Shape", None)
-        if (obj.TypeId not in DRESSUP_TYPES or noted is None
-                or self._picks_doc != self._doc.Name
-                or not noted[1] or shape is None or shape.isNull()):
-            return
-        names = match_picks(noted[1], shape, self._picks_exact)
-        if names is not None:
-            obj.Base = (base, names)
+        if (shape is None or shape.isNull()
+                or "Invalid" in (base.State or ())):
+            return False
+        key, present = self._noted_picks(obj)
+        missing = self._lost_elements(obj)
+        everything = self._lost_all(obj)
+        # Réactivé après avoir tout perdu : il n'a plus rien à lui.
+        bare = bool(missing) and not (getattr(obj, "Base", None)
+                                      or (None, ()))[1]
+        if bare:
+            present = []
+        broken = moved or bare or lost_picks(obj)
+        if not (present or missing) or not (broken or missing):
+            return False
+        stamp = (base.Name, shape.hashCode())
+        if broken and not moved and not bare and key is not None \
+                and key[:2] == stamp:
+            return False  # sa base n'a pas changé : l'échec vient d'ailleurs
+        exact = self._picks_exact
+        if broken:
+            names, kept, lost = sort_picks(present, shape, exact)
+        else:
+            names, kept, lost = [str(s) for s in obj.Base[1]], present, []
+        if lost and (exact or self._picks_strict):
+            return False
+        back, found, still = sort_picks(missing, shape, exact)
+        if not broken and not found:
+            return False
+        names += [name for name in back if name not in names]
+        lost += still
+        # Déjà rendus ainsi pendant ce calcul : l'échec vient d'ailleurs.
+        state = stamp + (tuple(names), len(lost))
+        if self._picks_tried.get(obj.Name) == state and not moved:
+            return False
+        self._picks_tried[obj.Name] = state
+        if bare and not names and everything and obj.Base[0] is base:
+            return False
+        obj.Base = (base, names)
+        self._set_lost(obj, lost, everything=not names)
+        self._picks[obj.Name] = (None, kept + found)
+        return True
 
     def _repair_picks(self):
         """Rend leurs éléments aux habillages que le dernier calcul a
-        laissés sans, quand la pièce d'avant eux les porte encore. Vrai si
-        quelque chose a changé (à recalculer). Le premier de la chaîne
-        seulement : les suivants se jugent sur sa forme à jour."""
-        if (self._assembly or not self._picks
-                or self._picks_doc != self._doc.Name):
+        laissés sans. Le premier de la chaîne seulement : les suivants se
+        jugent sur sa forme à jour. Vrai si l'un a changé."""
+        if self._assembly:
             return False
+        if self._picks_doc != self._doc_key():
+            self._picks, self._picks_doc = {}, self._doc_key()
         for obj in self._dressups():
-            if not lost_picks(obj) or getattr(obj, "Suppressed", False):
+            if self._is_disabled(obj):
                 continue
-            noted = self._picks.get(obj.Name)
             base = getattr(obj, "BaseFeature", None) or self._pick_base(obj)
-            if (noted is None or not noted[1] or base is None
-                    or "Invalid" in (base.State or ())):
-                continue
-            shape = getattr(base, "Shape", None)
-            if shape is None or shape.isNull():
-                continue
-            names = match_picks(noted[1], shape, self._picks_exact)
-            if names is None:
-                continue
-            now = getattr(obj, "Base", None)
-            if (now and now[0] is base
-                    and [str(s) for s in now[1]] == names
-                    and obj.Name in self._picks_tried):
-                continue  # déjà rendus : l'échec vient d'ailleurs
-            self._picks_tried.add(obj.Name)
-            obj.Base = (base, names)
-            return True
+            if base is not None and self._settle_picks(obj, base):
+                return True
         return False
 
+    #: Ce que chaque habillage a déjà reçu pendant le calcul en cours.
+    _picks_tried = {}
+
     def _repair_all_picks(self):
-        """Recalcule tant qu'un habillage retrouve ses éléments."""
-        self._picks_tried = set()
+        """Recalcule tant qu'un habillage retrouve ou perd des éléments."""
+        self._picks_tried = {}
         while self._repair_picks():
             self._doc.recompute()

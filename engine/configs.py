@@ -81,7 +81,7 @@ class ConfigsMixin:
                         value, bool):
                     snap["prop:%s.%s" % (obj.Name, prop)] = float(value)
             if "Suppressed" in obj.PropertiesList:
-                snap["suppressed:" + obj.Name] = bool(obj.Suppressed)
+                snap["suppressed:" + obj.Name] = self._is_disabled(obj)
         for var in self.list_variables()["variables"]:
             snap["var:" + var["name"]] = float(var["value"])
         return snap
@@ -99,6 +99,9 @@ class ConfigsMixin:
             if key.startswith("suppressed:"):
                 obj = doc.getObject(key[len("suppressed:"):])
                 if obj is not None and "Suppressed" in obj.PropertiesList:
+                    if self._lost_all(obj):
+                        # Traversé faute d'arêtes : le calcul en rejuge.
+                        obj.FreeSolidLostAll = False
                     obj.Suppressed = bool(value)
                 continue
             name, prop = key[len("prop:"):].rsplit(".", 1)

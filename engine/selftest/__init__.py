@@ -293,6 +293,7 @@ def _etapes():
         fonctions.p174_percage_faces_coplanaires,
         fonctions.p179_percage_normalise,
         fonctions.p180_inserer_avant_un_habillage,
+        fonctions.p210_habillage_qui_perd_des_aretes,
         assemblage.p175_assemblage_rouvert,
         assemblage.p176_liens_repares,
         assemblage.p177_piece_fixee,

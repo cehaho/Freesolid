@@ -1391,6 +1391,7 @@
  "Couleur de face par défaut": "Default face color",
  "Erreurs de reconstruction — cliquer pour la liste": "Rebuild errors — click for the list",
  "⚠ {n} erreur(s)": "⚠ {n} error(s)",
+ "⚠ {n} avertissement(s)": "⚠ {n} warning(s)",
  "Erreurs de reconstruction": "Rebuild errors",
  "Fonctions en erreur": "Features in error",
  "Aucune erreur": "No error",
