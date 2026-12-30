@@ -330,6 +330,8 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        corps.p250_symetrie_de_corps_par_une_face,
+        corps.p251_symetrie_de_corps_fusionnee,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,
