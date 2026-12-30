@@ -61,7 +61,7 @@ def _etapes():
         fonctions,
         mise_en_plan,
         noeuds,
-        plans,
+        plans, repetitions,
         surfaces,
     )
     return (
@@ -330,6 +330,9 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        repetitions.p300_repeter_une_repetition,
+        repetitions.p301_repetition_de_bossages_et_trous,
+        repetitions.p302_repetitions_pilotees,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

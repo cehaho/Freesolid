@@ -29,11 +29,14 @@ import json
 import math
 
 from engine.bodypattern import linear_steps, polar_angles
+from engine.repeatpattern import SOURCE
 
 #: Fonctions qui enlèvent de la matière : les seules qui creusent les
 #: corps concernés.
 _SUBTRACTIVE_TYPES = frozenset({
     "PartDesign::Pocket", "PartDesign::Groove", "PartDesign::Hole",
+    # Les copies d'une répétition répétée (engine/repeatpattern.py).
+    "PartDesign::FeatureSubtractivePython",
 })
 
 #: Répétitions de fonctions dont les occurrences creusent les corps
@@ -117,7 +120,8 @@ class BodyScopeMixin:
     def _is_cut_source(obj):
         """Un enlèvement seul, et non une répétition."""
         return (is_subtractive_type(getattr(obj, "TypeId", ""))
-                and "Originals" not in getattr(obj, "PropertiesList", ()))
+                and "Originals" not in getattr(obj, "PropertiesList", ())
+                and SOURCE not in getattr(obj, "PropertiesList", ()))
 
     def _cuts_bodies(self, obj):
         """Un enlèvement seul ou une répétition : la réédition passe ses
@@ -159,6 +163,9 @@ class BodyScopeMixin:
         for feature in self._scope_originals(pattern):
             if (not is_subtractive_type(feature.TypeId)
                     or getattr(feature, "Suppressed", False)):
+                continue
+            if self._is_repeat_tool(feature):
+                seeds += self._repeat_tool_shapes(feature, reach)
                 continue
             shape = feature.AddSubShape.copy()
             if shape.isNull():
