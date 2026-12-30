@@ -12,8 +12,8 @@ ou un enlèvement : direction, plan, occurrences sautées et corps creusés
 marchent sans rien savoir d'elle.
 
 La source peut elle-même répéter une répétition, ou être une répétition
-pilotée par esquisse ou par table. L'étape suit sa source à chaque
-reconstruction (``_refresh_repeat_tools``). Tout est en objets FreeCAD
+pilotée par esquisse, par table ou par une courbe. L'étape suit sa source
+à chaque reconstruction (``_refresh_repeat_tools``). Tout est en objets FreeCAD
 standard : le fichier s'ouvre dans FreeCAD, où les copies gardent la forme
 du dernier calcul, comme une nervure.
 
@@ -102,10 +102,13 @@ class RepeatPatternMixin:
         if self._is_feature_pattern(pattern):
             return self._occurrences(pattern)
         import FreeCAD as App
+        from engine.sketchpattern import parse_spec
+        spec = pattern.FreeSolidSpatspec
+        base = self._frozen_steps(pattern)[0][0].BaseFeature
         return [("move", App.Placement())] + [
-            ("move", App.Placement(shift, App.Rotation()))
-            for shift in self._sketch_pattern_shifts(
-                pattern.FreeSolidSpatspec)]
+            ("move", move) for move in self._sketch_pattern_moves(
+                spec, self._sketch_pattern_tools(parse_spec(spec)[1]),
+                base.Shape)]
 
     @staticmethod
     def _at_occurrence(shape, item):

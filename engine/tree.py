@@ -155,7 +155,8 @@ class TreeMixin:
                 # Esquisse partagée : elle voyage avec sa première fonction.
                 consumed.setdefault(linked.Name, obj.Name)
             rib = (self._rib_state(obj)
-                   or self._sketch_pattern_state(obj))
+                   or self._sketch_pattern_state(obj)
+                   or self._curve_pattern_sketch(obj))
             if rib is not None:
                 # La nervure, la répétition pilotée par esquisse : leur
                 # esquisse se range sous elles.
@@ -481,7 +482,8 @@ class TreeMixin:
                 if named is not None:
                     used.add(named.Name)
             rib = (self._rib_state(obj)
-                   or self._sketch_pattern_state(obj))
+                   or self._sketch_pattern_state(obj)
+                   or self._curve_pattern_sketch(obj))
             if rib is not None:
                 used.add(rib["sketch"])
         return [o for o in body.Group
@@ -1483,6 +1485,10 @@ class TreeMixin:
                 # Répétition pilotée par esquisse : ses fonctions se
                 # re-choisissent ; l'esquisse se réédite à part.
                 item["sketch_pattern"] = driven
+            curve = self._curve_pattern_state(obj)
+            if curve is not None:
+                # Répétition le long d'une courbe : les mots de la création.
+                item["curve_pattern"] = curve
             table = self._table_pattern_state(obj)
             if table is not None:
                 # Répétition pilotée par table : décalages et fonctions.
