@@ -2,7 +2,7 @@
  "ops": {
   "activate_configuration": {"requis": ["name"], "types": [["name", "str"]], "optionnels": []},
   "add_body": {"requis": [], "types": [], "optionnels": []},
-  "add_body_pattern": {"requis": ["kind", "bodies"], "types": [["kind", "str"], ["bodies", "list"]], "optionnels": [["length", "float"], ["count", "int"], ["axis", "str"], ["edge", "int"], ["spacing", "bool"], ["reversed", "bool"], ["length2", "float"], ["count2", "int"], ["axis2", "str"], ["edge2", "int"], ["reversed2", "bool"], ["angle", "float"], ["plane", "str"], ["skip", "list"], ["face", "int"], ["datum", "str"], ["merge", "bool"]]},
+  "add_body_pattern": {"requis": ["kind", "bodies"], "types": [["kind", "str"], ["bodies", "list"]], "optionnels": [["length", "float"], ["count", "int"], ["axis", "str"], ["edge", "int"], ["spacing", "bool"], ["reversed", "bool"], ["length2", "float"], ["count2", "int"], ["axis2", "str"], ["edge2", "int"], ["reversed2", "bool"], ["angle", "float"], ["plane", "str"], ["skip", "list"], ["face", "int"], ["datum", "str"], ["merge", "bool"], ["edge_body", "str"]]},
   "add_boolean": {"requis": ["tool"], "types": [["tool", "str"]], "optionnels": []},
   "add_chamfer": {"requis": ["size"], "types": [["size", "float"]], "optionnels": [["size2", "float"], ["angle", "float"], ["chamfer_type", "str"], ["flip", "bool"]]},
   "add_configuration": {"requis": ["name"], "types": [["name", "str"]], "optionnels": []},
@@ -105,7 +105,7 @@
   "new_part": {"requis": [], "types": [], "optionnels": []},
   "open_component": {"requis": ["component"], "types": [["component", "str"]], "optionnels": []},
   "open_part": {"requis": ["path"], "types": [["path", "str"]], "optionnels": []},
-  "pattern_frame": {"requis": [], "types": [], "optionnels": [["edge", "int"], ["axis", "str"], ["reversed", "bool"]]},
+  "pattern_frame": {"requis": [], "types": [], "optionnels": [["edge", "int"], ["axis", "str"], ["reversed", "bool"], ["edge_body", "str"]]},
   "paste_feature": {"requis": ["feature"], "types": [["feature", "str"]], "optionnels": [["face", "int"], ["plane", "str"], ["datum", "str"]]},
   "ping": {"requis": [], "types": [], "optionnels": []},
   "preview": {"requis": ["op", "params"], "types": [["op", "str"], ["params", "dict"]], "optionnels": []},

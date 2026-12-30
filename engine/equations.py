@@ -591,7 +591,10 @@ class EquationsMixin:
                 previous.append(("Label", None, obj.Label))
                 self._name_hole(obj)
             self._sync_thin(obj)
-            self._recompute()
+            if targets is not None and obj.TypeId == "PartDesign::Fillet":
+                self._recompute_fillet(obj)
+            else:
+                self._recompute()
             if merge is not None:
                 self._set_merge(obj, merge, bodies if chosen else None)
                 self._recompute()

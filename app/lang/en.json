@@ -1777,5 +1777,7 @@
  "Rayon primitif": "Pitch radius",
  "Cliquez une face de chaque composant": "Click a face of each component",
  "Distance : un nombre positif ou nul": "Distance: zero or a positive number",
- "Rayons et pas : des nombres positifs": "Radii and pitch: positive numbers"
+ "Rayons et pas : des nombres positifs": "Radii and pitch: positive numbers",
+ "corps masqués non exportés : {n}": "hidden bodies not exported: {n}",
+ "Terminez ou annulez d'abord la commande ouverte": "Finish or cancel the open command first"
 }

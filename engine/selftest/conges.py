@@ -554,3 +554,80 @@ def p242_conge_rayon_variable(self, mark, report, etat):
         {"edge": edge, "radius": 2, "radius2": 5}])
     report["p242_boucle_refusee"] = (
         "fait une boucle" in str(loop.get("error")) and clean())
+
+
+def p245_conge_prolonge_sur_un_bord_lisse(self, mark, report, etat):
+    mark("p245: un arc du bord rond d'un lissage s'arrondit avec son bord")
+    from engine.kernel import dispatch
+    self.new_part("Carré vers rond")
+    names = []
+    for z in (0, 30):
+        self.add_datum_plane(base="XY", offset=z)
+        plane = [o for o in self._doc.Objects
+                 if o.TypeId == "PartDesign::Plane"][-1]
+        sketch = self.sketch_start(datum=plane.Name)["sketch"]
+        if z:
+            self.sketch_add_circle(sketch, 0, 0, 6)
+        else:
+            self.sketch_add_rectangle(sketch, -10, -10, 10, 10)
+        self.sketch_finish(sketch)
+        names.append(sketch)
+    self.add_loft(names)
+
+    def shape():
+        return self._require_body().Shape
+
+    def rim():
+        """Les arcs du bord rond, en haut."""
+        return [i for i, e in enumerate(shape().Edges)
+                if abs(e.BoundBox.ZMin - 30) < 1e-4
+                and abs(e.BoundBox.ZMax - 30) < 1e-4]
+
+    before = shape().Volume
+    arcs = rim()
+    # Chaque arc, choisi seul : arrondi, et la pièce reste valide.
+    alone = []
+    for arc in arcs:
+        answer = dispatch(self, "add_fillet", {"radius": 1, "edges": [arc]})
+        alone.append(answer.get("ok") is True and shape().isValid()
+                     and before * 0.9 < shape().Volume < before)
+        if answer.get("ok"):
+            dispatch(self, "undo", {})
+    report["p245_chaque_arc"] = (len(arcs) > 1 and all(alone)) or alone
+
+    # Réédité d'une arête droite vers chacun des arcs, puis refusé : un
+    # rayon impossible rend le congé d'avant, avec ses seules arêtes.
+    side = next(i for i, e in enumerate(shape().Edges)
+                if e.BoundBox.ZMax < 1e-4)
+    self.add_fillet(1, edges=[side])
+    fillet = self._require_body().Tip
+    moved = []
+    for arc in arcs:
+        answer = dispatch(self, "set_params", {
+            "feature": fillet.Name, "values": {"edges": [arc]}})
+        moved.append(answer.get("ok") is True and shape().isValid())
+    dispatch(self, "set_params", {
+        "feature": fillet.Name, "values": {"edges": [side]}})
+    held, volume = list(fillet.Base[1]), shape().Volume
+    refused = dispatch(self, "set_params", {
+        "feature": fillet.Name,
+        "values": {"edges": [arcs[0]], "radius": 40}})
+    report["p245_reediter"] = (
+        all(moved) and refused.get("ok") is False
+        and list(fillet.Base[1]) == held
+        and abs(shape().Volume - volume) < 1e-6) or [moved, refused]
+    dispatch(self, "delete_feature", {"feature": fillet.Name})
+
+    # L'arête où deux faces se prolongent sans angle : dit en clair.
+    from engine.guard import friendly_error
+    wanted = friendly_error("Fillet not possible on selected shapes")
+    said = []
+    for edge in [i for i, e in enumerate(shape().Edges)
+                 if e.BoundBox.ZMin < 1 and e.BoundBox.ZMax > 29]:
+        answer = dispatch(self, "add_fillet", {"radius": 1, "edges": [edge]})
+        if answer.get("ok"):
+            dispatch(self, "undo", {})
+        else:
+            said.append(answer.get("error") or "")
+    report["p245_arete_lisse"] = (
+        len(said) == 1 and wanted in said[0]) or said

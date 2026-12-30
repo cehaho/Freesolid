@@ -161,6 +161,138 @@ def p241_tourner_autour_d_un_autre_corps(self, mark, report, etat):
         and len(self._body_op_hosts()) == 1)
 
 
+def p246_exporter_tous_les_corps(self, mark, report, etat):
+    mark("p246: l'export emporte tous les corps visibles")
+    import os
+    import tempfile
+    import Mesh
+    import Part
+    from engine.kernel import dispatch
+    self.new_part("Export")
+    _box(self, 0, 0, 10, 10, 5)
+    first = self._require_body().Name
+    dispatch(self, "add_body", {})
+    _box(self, 40, 0, 10, 10, 10)
+    second = self._require_body().Name
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-")
+
+    def volume(ext):
+        """Volume du fichier relu, avec ce que l'export en dit."""
+        path = os.path.join(folder, "piece" + ext)
+        out = self.export_part(path)
+        if ext == ".step":
+            total = sum(s.Volume for s in Part.read(path).Solids)
+        else:
+            total = Mesh.Mesh(path).Volume
+        return round(total, 3), out["bodies"], out["hidden"]
+
+    formats = (".step", ".stl", ".3mf")
+    report["p246_tous"] = [volume(e) for e in formats] == [
+        (1500, 2, 0)] * 3 or [volume(e) for e in formats]
+    # Masqué : il reste de côté, compté ; le corps actif comme un autre.
+    self.set_hidden([second])
+    hidden = [volume(e) for e in formats]
+    self.set_hidden([first])
+    nothing = _refused(lambda: volume(".step"))
+    self.set_hidden([first, second], hidden=False)
+    # Un solide masqué d'un corps qui en a deux, puis un corps fondu.
+    _box(self, 80, 0, 10, 10, 10)
+    self.set_hidden([second], solid=1)
+    partial = [volume(e) for e in formats]
+    report["p246_masques"] = (
+        hidden == [(500, 1, 1)] * 3 and nothing
+        and partial == [(1500, 2, 1)] * 3) or [hidden, nothing, partial]
+    self.set_hidden([second], hidden=False, solid=1)
+    self.add_boolean(first, type="fuse")
+    report["p246_fondu"] = volume(".step") == (2500, 3, 0) or volume(".step")
+
+
+def p247_repeter_selon_un_autre_corps(self, mark, report, etat):
+    mark("p247: répéter un corps selon l'arête d'un autre")
+    from engine.kernel import dispatch
+    self.new_part("Direction d'un autre corps")
+    _box(self, 0, 0, 10, 4, 5)
+    source = self._require_body()
+    dispatch(self, "add_body", {})
+    _box(self, 40, 0, 10, 4, 5)
+    other = self._require_body()
+    dispatch(self, "add_body", {})
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(sketch, 0, 50, 3)
+    self.sketch_finish(sketch)
+    self.add_pad(5)
+    post = self._require_body()
+
+    def upright(body):
+        return next(i for i, e in enumerate(body.Tip.Shape.Edges)
+                    if abs(e.BoundBox.ZLength - 5) < 1e-4)
+
+    def spots(host):
+        return sorted(tuple(round(c, 3) for c in b.Shape.BoundBox.Center)
+                      for b in self._body_pattern_copies(
+                          self._doc.getObject(host)).values())
+
+    self.set_active_body(source.Name)
+    ask = {"kind": "linear", "bodies": [source.Name], "length": 20,
+           "count": 2, "spacing": True, "edge": upright(other),
+           "edge_body": other.Name}
+    ghost = self.preview("add_body_pattern", ask)
+    frame = self.pattern_frame(edge=ask["edge"], edge_body=other.Name)
+    self.add_body_pattern(**ask)
+    host = self._body_pattern_hosts()[-1].Name
+
+    def state():
+        return self._body_pattern_state(self._doc.getObject(host))
+
+    seen = state()
+    # Vu depuis l'autre corps, l'arête est la sienne : plus de nom.
+    self.set_active_body(other.Name)
+    own = state()
+    # Depuis un troisième corps, celle du premier garde le sien.
+    self.set_active_body(post.Name)
+    third = state()
+    self.set_active_body(source.Name)
+    sign = 1 if frame["dir"][2] > 0 else -1
+    report["p247_lineaire"] = (
+        len(ghost["positions"]) > 0
+        and spots(host) == [(5, 2, 2.5 + 20 * sign)]
+        and abs(frame["origin"][0]) >= 40
+        and seen["edge_body"] == other.Name and bool(seen["edge_label"])
+        and own["edge_body"] is None and own["edge"] == ask["edge"]
+        and third["edge_body"] == other.Name) or [
+            spots(host), frame, seen, own, third]
+
+    # Re-choisie : un axe, puis l'arête de l'autre corps, puis le même
+    # numéro sur le corps actif ; un corps inconnu est refusé.
+    self.set_params(host, {"axis": "X"})
+    axis = spots(host) == [(25, 2, 2.5)] and state()["edge"] is None
+    self.set_params(host, {"edge": ask["edge"], "edge_body": other.Name})
+    back = (spots(host) == [(5, 2, 2.5 + 20 * sign)]
+            and state()["edge_body"] == other.Name)
+    self.set_params(host, {"edge": upright(source)})
+    mine = state()["edge_body"] is None and state()["edge"] is not None
+    refused = (_refused(lambda: self.set_params(
+        host, {"edge": 0, "edge_body": "Absent"}))
+        and _refused(lambda: self.add_body_pattern(
+            **{**ask, "edge": 999})))
+    report["p247_reediter"] = (axis and back and mine and refused) or [
+        axis, back, mine, refused, spots(host)]
+
+    # Réseau circulaire : l'axe d'une arête ronde, celle d'un autre corps.
+    ring = next(i for i, e in enumerate(post.Tip.Shape.Edges)
+                if type(e.Curve).__name__ == "Circle")
+    self.add_body_pattern("polar", [other.Name], count=2, angle=180,
+                          edge=ring, edge_body=post.Name)
+    polar = self._body_pattern_hosts()[-1].Name
+    round_ok = spots(polar) == [(-45, 98, 2.5)]
+    self.set_params(polar, {"axis": "Z"})
+    by_axis = spots(polar) == [(-45, -2, 2.5)]
+    self.set_params(polar, {"edge": ring, "edge_body": post.Name})
+    report["p247_circulaire"] = (
+        round_ok and by_axis and spots(polar) == [(-45, 98, 2.5)]) or [
+            round_ok, by_axis, spots(polar)]
+
+
 def p197_copier_des_corps(self, mark, report, etat):
     mark("p197: copier un corps — les copies suivent, se modifient, partent")
     from engine.kernel import dispatch

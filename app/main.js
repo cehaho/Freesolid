@@ -2722,8 +2722,16 @@ document.getElementById("btn-export").addEventListener("click", async () => {
   if (!path) return;
   try {
     const out = await call("export_part", { path });
-    say(t("Exporté : {path} ({size} Ko)", { path: out.path, size: (out.size / 1024).toFixed(1) }),
+    const done = t("Exporté : {path} ({size} Ko)",
+      { path: out.path, size: (out.size / 1024).toFixed(1) });
+    // Un corps masqué ne part pas : le message reste, pour qu'on le voie.
+    if (out.hidden) {
+      say(`${done} — ${t("corps masqués non exportés : {n}", { n: out.hidden })}`);
+    } else {
+      say(out.bodies > 1
+        ? `${done} — ${t("{n} corps", { n: out.bodies })}` : done,
       false, { fade: true });
+    }
   } catch (error) {
     say(error.message, true);
   }

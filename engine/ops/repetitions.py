@@ -52,7 +52,7 @@ OPS = (
                                          "reversed2": bool, "angle": float,
                                          "plane": str, "skip": list,
                                          "face": int, "datum": str,
-                                         "merge": bool}),
+                                         "merge": bool, "edge_body": str}),
        undo=True, preview=True, creates="App::DocumentObjectGroup",
        no_replay="des corps entiers, pas des cotes"),
                                        # kind: linear | polar | mirror ;

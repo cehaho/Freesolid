@@ -7,6 +7,7 @@ import { num, plainNumber } from "../num.js";
 import {
   holePositions, resolveProfileSketch, NO_SKETCH_AVAILABLE,
 } from "../features.js";
+import { edgeParams } from "../features/commun.js";
 import { combineFinished } from "../combine.js";
 import { latestGraphOrRepeat } from "../graph.js";
 
@@ -351,14 +352,14 @@ export function installFeaturePanel(ctx) {
    *  d'origine), au bout de la distance. « Inverser la direction » la
    *  retourne ; la tirer change la distance. */
   function patternDirectionHandle() {
-    const frames = new Map(); // « arête:3:1 » ou « axe:X:0 » → cadre
+    const frames = new Map(); // « edge:3:Body:1 » ou « axis:X:0 » → cadre
     const keyOf = (v) => {
       const reversed = v.reversed ? 1 : 0;
       if (v.dirKind === "edge") {
-        const edge = v.edge?.edges?.[0];
-        return Number.isInteger(edge)
-          ? { key: `edge:${edge}:${reversed}`,
-              params: { edge, reversed: !!v.reversed } } : null;
+        const edge = edgeParams(v.edge);
+        return edge
+          ? { key: `edge:${edge.edge}:${edge.edge_body ?? ""}:${reversed}`,
+              params: { ...edge, reversed: !!v.reversed } } : null;
       }
       const axis = v.axis ?? "X";
       return { key: `axis:${axis}:${reversed}`,
