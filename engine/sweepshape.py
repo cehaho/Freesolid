@@ -322,6 +322,14 @@ class SweepShapeMixin:
                     or getattr(obj, "Suppressed", False)):
                 continue
             circle, guide = self._sweep_round(obj), self._sweep_twist(obj)
+            if ("Twist" in obj.PropertiesList
+                    and obj.Refine != (guide is None)):
+                # Affinée, une pièce torsadée se répète mal : des copies
+                # manquent ou sont fausses, sans erreur.
+                obj.Refine = guide is None
+                changed = True
+            if guide is not None:
+                changed = self._unrefine_copies(obj) or changed
             if circle is None and guide is None:
                 continue
             try:
@@ -337,6 +345,22 @@ class SweepShapeMixin:
                 self._frozen_failures.pop(obj.Name, None)
             except Exception as exc:  # noqa: BLE001
                 self._frozen_fail(obj, exc)
+        return changed
+
+    @staticmethod
+    def _unrefine_copies(twisted):
+        """Une fonction entre le balayage torsadé et sa répétition affine
+        aussi la pièce : elle s'en passe. Vrai si l'une a changé."""
+        changed = False
+        for pattern in twisted.InList:
+            if twisted not in (getattr(pattern, "Originals", None) or ()):
+                continue
+            step = getattr(pattern, "BaseFeature", None)
+            while step is not None and step is not twisted:
+                if getattr(step, "Refine", False):
+                    step.Refine = False
+                    changed = True
+                step = getattr(step, "BaseFeature", None)
         return changed
 
     def _check_sweep_shape(self, obj):

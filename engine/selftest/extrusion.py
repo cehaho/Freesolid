@@ -415,3 +415,30 @@ def p382_enlevement_qui_garde_l_interieur(self, mark, report, etat):
         and _near(_volume(self), 152000),
     }
     report["p382_corps_et_direction"] = all(several.values()) or several
+
+
+def p383_decalage_le_long_d_un_axe(self, mark, report, etat):
+    mark("p383: jusqu'à la face le long d'une pente, décalage du bon côté")
+    seen = []
+    # Le profil se projette sur la face d'arrivée (10) ou à côté (-15).
+    for op, level, x0 in (("add_pad", 20, 10), ("add_pad", 20, -15),
+                          ("add_pocket", 30, 10), ("add_pocket", 30, -15)):
+        self.new_part("Décalage oblique")
+        self.add_pad(40, midplane=True, sketch=_outline(
+            self, [(0, 20), (60, 20), (60, 30), (10, 30)], plane="XZ"))
+        face = next(i for i, f in enumerate(self._require_body().Shape.Faces)
+                    if abs(f.BoundBox.ZMin - level) < 1e-6
+                    and abs(f.BoundBox.ZMax - level) < 1e-6)
+        out = _run(self, op, axis=_edge(self, (1, 0, 1)), cond="face",
+                   face=face, offset=3,
+                   sketch=_rect(self, x0, -5, x0 + 10, 5))
+        tip = _tip(self)
+        # Le décalage se compte le long de la pente, à 45°.
+        seen.append(out.get("ok") is True
+                    and _near(_tool(self)[3], level - 3 / _R2)
+                    and _near(self._extrude_state(tip)["offset"], 3))
+        out = _edit(self, tip.Name, offset=-3)
+        seen.append(out.get("ok") is True
+                    and _near(_tool(self)[3], level + 3 / _R2)
+                    and _near(self._extrude_state(tip)["offset"], -3))
+    report["p383_avant_ou_au_dela"] = seen == [True] * 8
