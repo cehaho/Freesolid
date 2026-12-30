@@ -866,6 +866,7 @@ class TreeMixin:
         handled = self._repetition_delete(obj)
         if handled is not None:
             return handled
+        self._refuse_used_axis(obj)
         self._release_repeated(obj)
         leftovers = self._scope_before_delete(obj)
         label = obj.Label
@@ -1055,7 +1056,8 @@ class TreeMixin:
         est ``visible_dep_subs``.
         """
         raw = {}
-        for prop in ("Base", "AttachmentSupport", "Support"):
+        for prop in ("Base", "AttachmentSupport", "Support",
+                     "FreeSolidAxisWall"):
             if not hasattr(obj, prop):
                 continue
             try:

@@ -959,5 +959,18 @@
  "dans une suite d'arêtes sans angle, une seule peut être choisie quand son rayon varie : les autres suivent": "in a run of smooth edges, only one can be picked when its radius varies: the others follow",
  "un rayon variable demande une arête avec deux bouts : celle-ci fait une boucle": "a variable radius needs an edge with two ends: this one is a loop",
  "Congé — ajout": "Fillet — add",
- "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved"
+ "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved",
+ "axe de référence : cliquez une face cylindrique ou conique": "reference axis: click a cylindrical or conical face",
+ "axe de référence : choisissez deux éléments": "reference axis: choose two items",
+ "axe de référence : les deux points sont au même endroit": "reference axis: the two points are at the same place",
+ "axe de référence : les deux plans sont parallèles": "reference axis: the two planes are parallel",
+ "axe de référence inconnu : {}": "unknown reference axis: {}",
+ "élément de référence inconnu : {}": "unknown reference element: {}",
+ "{} est dans un autre corps": "{} is in another body",
+ "cliquez un sommet ou un point de référence": "click a vertex or a reference point",
+ "cliquez une face plane ou un plan": "click a planar face or a plane",
+ "la face ronde n'est plus là": "the round face is gone",
+ "un élément de référence sur une face demande un solide": "a reference element on a face needs a solid",
+ "un élément de référence sur la pièce demande un solide": "a reference element on the part needs a solid",
+ "« {} » sert d'axe à « {} » — changez d'abord l'axe de cette fonction": "“{}” is the axis of “{}” — change that feature's axis first"
 }

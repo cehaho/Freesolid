@@ -54,6 +54,7 @@ def _etapes():
     """Les étapes dans l'ordre d'exécution, celles des plugins comprises."""
     from engine.selftest import (
         assemblage,
+        axes,
         balayage,
         conges,
         corps,
@@ -342,6 +343,10 @@ def _etapes():
         corps.p251_symetrie_de_corps_fusionnee,
         revolution.p310_revolution_jusqu_a_la_face,
         revolution.p311_revolution_a_paroi_mince,
+        axes.p350_axes_a_deux_appuis,
+        axes.p351_axe_reedite,
+        axes.p352_axe_de_reference_dans_les_fonctions,
+        axes.p353_axe_de_reference_et_corps,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

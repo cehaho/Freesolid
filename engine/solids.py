@@ -7,6 +7,9 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+from engine.refaxes import datum_axis_name
+
+
 class SolidsMixin:
     # -- fonctions volumiques ---------------------------------------------
 
@@ -1961,6 +1964,8 @@ class SolidsMixin:
             return (profile, [self._SKETCH_AXES[token]])
         if token.upper() in self._AXIS_ROLES:
             return (self._origin_axis(token, body), [""])
+        if datum_axis_name(token) is not None:
+            return (self._datum_axis_in(token, body, feature), [""])
         if token.startswith("edge:"):
             # Une arête droite de la pièce, comptée à partir de 0 sur la
             # pièce au rang de la fonction — comme dans les modeleurs
@@ -2077,7 +2082,7 @@ class SolidsMixin:
         doc = getattr(self, "_doc", None)
         if doc is None:
             return False
-        moved = False
+        moved = self._refresh_reference_axes()
         for obj in list(doc.Objects):
             if not (getattr(obj, "FreeSolidAxisTool", False)
                     and "AxisEdge" in obj.PropertiesList):
@@ -2181,13 +2186,13 @@ class SolidsMixin:
         doc = self._require_doc()
         used = set()
         for obj in doc.Objects:
-            ref = getattr(obj, "ReferenceAxis", None)
-            try:
-                target = ref[0]
-            except Exception:
-                continue
-            if getattr(target, "FreeSolidAxisTool", False):
-                used.add(target.Name)
+            for prop in ("ReferenceAxis", "Axis", "Direction", "Direction2"):
+                try:
+                    target = getattr(obj, prop, None)[0]
+                except Exception:
+                    continue
+                if getattr(target, "FreeSolidAxisTool", False):
+                    used.add(target.Name)
         for obj in list(doc.Objects):
             if getattr(obj, "FreeSolidAxisTool", False) and obj.Name not in used:
                 try:
@@ -2221,6 +2226,9 @@ class SolidsMixin:
         if (getattr(target, "FreeSolidAxisTool", False)
                 and "AxisEdge" in target.PropertiesList):
             return "edge:{}".format(int(target.AxisEdge))
+        datum = self._datum_axis_state(target)
+        if datum is not None:
+            return datum[0]
         if getattr(target, "FreeSolidAxisTool", False):
             return "line:{}".format(int(getattr(target, "AxisGeo", -1)))
         if getattr(target, "FreeSolidSketchAxis", ""):
@@ -2258,8 +2266,11 @@ class SolidsMixin:
             can_stop_at_face, has_second_angle, is_midplane, stops_at_face)
         profile = self._profile_sketch(obj)   # à travers un liant
         to_face = stops_at_face(obj)
+        axis = self._revolution_axis_token(obj)
         return {
-            "axis": self._revolution_axis_token(obj),
+            "axis": axis,
+            # Le nom affiché de l'axe de référence, sinon None.
+            "axis_label": self._axis_label(axis),
             "angle": self._prop_float(obj, "Angle"),
             "reversed": bool(getattr(obj, "Reversed", False)),
             "midplane": is_midplane(obj),
@@ -2715,6 +2726,8 @@ class SolidsMixin:
             if tip is None:
                 raise KernelError("aucune arête : la pièce est vide")
             return (tip, ["Edge{}".format(int(edge) + 1)])
+        if datum_axis_name(axis) is not None:
+            return (self._datum_axis_in(axis, self._require_body()), [""])
         return (self._origin_axis(axis), [""])
 
     def add_linear_pattern(self, length, count, axis="X", features=None,
@@ -2853,7 +2866,8 @@ class SolidsMixin:
 
     def _pattern_link_state(self, link, base):
         """Direction ou axe d'une répétition : ``{"axis": "X", "edge":
-        None}`` pour un axe d'origine, ``{"axis": None, "edge": n}`` pour
+        None}`` pour un axe d'origine, ``"datum:Axe1"`` et son
+        ``axis_label`` pour un axe de référence, ``{"axis": None, "edge": n}`` pour
         une arête de la pièce à son rang (None si elle n'y est plus)."""
         axes = {role: axis for axis, role in self._AXIS_ROLES.items()}
         try:
@@ -2863,6 +2877,9 @@ class SolidsMixin:
         role = axes.get(getattr(target, "Role", ""))
         if role:
             return {"axis": role, "edge": None}
+        datum = self._datum_axis_state(target)
+        if datum is not None:
+            return {"axis": datum[0], "edge": None, "axis_label": datum[1]}
         subs = list(subs) if isinstance(subs, (list, tuple)) else [subs]
         return {"axis": None, "edge": self._element_at_rank(
             base, target, subs[0] if subs else "")}
@@ -2908,6 +2925,8 @@ class SolidsMixin:
                     "axis2": second["axis"], "edge2": second["edge"],
                     "reversed2": bool(obj.Reversed2), "count2": count2,
                     "length2": pitch2 or float(obj.Length2)})
+                if "axis_label" in second:
+                    state["axis2_label"] = second["axis_label"]
         return state
 
     def _pattern_link_at(self, obj, axis, edge):
@@ -2920,8 +2939,10 @@ class SolidsMixin:
             if type(edge) is not int or not 0 <= edge < len(edges):
                 raise KernelError("arête inconnue : {}".format(edge))
             return (base, ["Edge{}".format(edge + 1)])
-        return (self._origin_axis(axis, obj.getParentGeoFeatureGroup()),
-                [""])
+        body = obj.getParentGeoFeatureGroup()
+        if datum_axis_name(axis) is not None:
+            return (self._datum_axis_in(axis, body, obj), [""])
+        return (self._origin_axis(axis, body), [""])
 
     def _set_pattern_picks(self, obj, picks, values, previous):
         """Ce qu'une répétition re-choisit (``_PATTERN_PICKS``) ; chaque

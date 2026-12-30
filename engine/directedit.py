@@ -10,6 +10,8 @@ Les imports FreeCAD restent dans les méthodes ; ``drag_factor`` et
 ``extrude_arrow`` sont testées en CI.
 """
 
+from engine.refaxes import datum_axis_name
+
 _EXTRUDES = ("PartDesign::Pad", "PartDesign::Pocket")
 _HELICES = ("PartDesign::AdditiveHelix", "PartDesign::SubtractiveHelix")
 
@@ -120,6 +122,9 @@ class DirectEditMixin:
             direction.normalize()
             origin = (start + end) * 0.5
             dir_ = [direction.x, direction.y, direction.z]
+        elif datum_axis_name(axis) is not None:
+            _, dir_ = self._body_line_at(None, axis, None)
+            origin = shape.BoundBox.Center
         else:
             dir_ = self._AXIS_DIRECTIONS.get(str(axis).upper())
             if dir_ is None:
