@@ -2,7 +2,9 @@
 
 import { num } from "../num.js";
 import { occurrenceItem } from "../occurrences.js";
-import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
+import {
+  bodyZoneRow, bodyZoneValue, edgeParams, edgePick, sameEdge, zoneNames,
+} from "./commun.js";
 import { withSketchProfile } from "./volumes.js";
 
 // ---------- répétitions et symétrie ----------
@@ -163,7 +165,10 @@ export function patternFeaturesParams(v) {
   return items.length ? { features: items.map((i) => i.name) } : {};
 }
 
-export function patternDirectionRows(defaultAxis, { circular = false } = {}) {
+/** `otherBody(v)` : l'arête peut être celle d'un autre corps. Répéter des
+ *  corps le permet ; une répétition de fonctions reste dans le sien. */
+export function patternDirectionRows(defaultAxis, { circular = false,
+  otherBody = repeatsBodies } = {}) {
   return [
     { type: "select", key: "dirKind", value: "axis",
       options: [["axis", "Axe d'origine"], ["edge", "Arête"]] },
@@ -172,7 +177,8 @@ export function patternDirectionRows(defaultAxis, { circular = false } = {}) {
       showIf: (v) => v.dirKind !== "edge" },
     // Comme dans les modeleurs courants, cliquer une arête donne la
     // direction, même quand la liste est sur un axe d'origine.
-    { type: "selection", key: "edge", accepts: ["edges"],
+    { type: "selection", key: "edge", accepts: ["edges", "otheredge"],
+      takes: (kind, v) => kind !== "otheredge" || otherBody(v),
       hint: circular ? "Cliquez une arête droite ou circulaire"
         : "Cliquez une arête droite",
       reveal: { key: "dirKind", value: "edge" },
@@ -243,8 +249,8 @@ function patternModeRow(value) {
 
 export function patternDirectionParams(v) {
   const params = { reversed: !!v.reversed };
-  const edge = v.edge?.edges?.[0];
-  if (v.dirKind === "edge" && edge != null) params.edge = edge;
+  const edge = v.dirKind === "edge" ? edgeParams(v.edge) : null;
+  if (edge) Object.assign(params, edge);
   else params.axis = v.axis;
   return params;
 }
@@ -492,8 +498,10 @@ const lostDirection = (pattern) => !pattern?.axis
 
 /** Rangées de la direction d'une répétition rééditée : axe d'origine ou
  *  arête (remplie de la sienne), et son sens. */
-function directionEditRows(pattern, { circular = false } = {}) {
-  const rows = patternDirectionRows(pattern?.axis ?? "X", { circular });
+function directionEditRows(pattern, { circular = false,
+                                      bodies = false } = {}) {
+  const rows = patternDirectionRows(pattern?.axis ?? "X",
+    { circular, otherBody: () => bodies });
   const edge = pattern?.edge;
   return rows.map((row) => {
     if (row.key === "dirKind") {
@@ -503,7 +511,7 @@ function directionEditRows(pattern, { circular = false } = {}) {
                  ? "edge" : "axis" };
     }
     if (row.key === "edge" && Number.isInteger(edge)) {
-      return { ...row, value: { kind: "edges", edges: [edge] } };
+      return { ...row, value: edgePick(pattern) };
     }
     if (row.key === "reversed") return { ...row, value: !!pattern?.reversed };
     return row;
@@ -534,7 +542,7 @@ export function patternEditGroups(pattern, typeKey, dims = [],
   const polar = typeKey === "polar_pattern";
   const linear = typeKey === "linear_pattern";
   const groups = [{ label: polar ? "Axe" : "Direction 1", rows: [
-    ...directionEditRows(pattern, { circular: polar }),
+    ...directionEditRows(pattern, { circular: polar, bodies }),
     ...(linear ? [patternModeRow(pattern?.mode ?? "extent")] : []),
     ...dims] }];
   if (linear) {
@@ -581,10 +589,10 @@ export function patternEditValues(v, pattern, typeKey) {
   }
   const values = {};
   if (v.dirKind === "edge") {
-    const edge = v.edge?.edges?.[0];
-    if (!Number.isInteger(edge)) {
+    const edge = edgeParams(v.edge);
+    if (!edge) {
       if (!lostDirection(pattern)) return null;
-    } else if (edge !== pattern?.edge) values.edge = edge;
+    } else if (!sameEdge(edge, pattern)) Object.assign(values, edge);
   } else if (v.axis !== pattern?.axis || Number.isInteger(pattern?.edge)) {
     values.axis = v.axis;
   }

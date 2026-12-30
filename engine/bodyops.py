@@ -311,11 +311,7 @@ class BodyOpsMixin(InsertFollowMixin):
     def _body_edge_line(self, name, edge, host=None):
         """(point, direction) de l'arête droite ``edge`` du corps ``name``,
         dans le repère de la pièce ; ``host`` : au rang de cette fonction."""
-        from engine.kernel import KernelError
-        body = self._require_doc().getObject(str(name))
-        if body is None or body.TypeId != "PartDesign::Body":
-            raise KernelError("corps inconnu : {}".format(name))
-        return self._body_line_at(host, None, edge, body)
+        return self._body_line_at(host, None, edge, self._edge_body(name))
 
     def _set_body_op_params(self, host, values):
         """``set_params`` : les réglages de la création, ``bodies`` compris,
@@ -905,12 +901,7 @@ class BodyOpsMixin(InsertFollowMixin):
         state = {k: spec.get(k) for k in _DEFAULTS[spec["op"]]}
         state["bodies"] = list(spec["bodies"])
         if state.get("edge_body"):
-            # Une arête du corps actif se nomme par son seul numéro.
-            owner = self._require_doc().getObject(state["edge_body"])
-            if owner is None or owner is self._require_body():
-                state["edge_body"] = None
-            else:
-                state["edge_label"] = self._body_title(owner)
+            state.update(self._edge_owner_state(state["edge_body"]))
         tool = host.FreeSolidTool
         if tool is not None:
             state["tool_label"] = tool.Label
