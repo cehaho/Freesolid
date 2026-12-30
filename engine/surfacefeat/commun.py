@@ -632,7 +632,7 @@ class SurfaceCommonMixin:
                     consumed.add(face[0].Name)
             elif obj.TypeId == "Part::Fillet":
                 base = getattr(obj, "Base", None)
-                if base is not None:
+                if base is not None and not self._is_internal_tool(obj):
                     consumed.add(base.Name)
             elif getattr(obj, "FreeSolidKind", "") == "deleteface":
                 for link in getattr(obj, "Support", None) or []:

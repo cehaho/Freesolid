@@ -92,6 +92,16 @@ class EquationsMixin:
         if getattr(obj, "FreeSolidVchamferspec", ""):
             # Un chanfrein de sommet : ses distances, et son coin.
             return self._set_vertex_chamfer_params(obj, dict(values))
+        if self._is_multi_fillet(obj):
+            # Un congé à plusieurs rayons : ses rayons, ses éléments.
+            return self._set_multi_fillet_params(obj, dict(values))
+        if obj.TypeId == "PartDesign::Fillet" and "radii" in values:
+            # Un congé ordinaire : des rayons par élément le remplacent.
+            values = dict(values)
+            done = self._split_fillet_radii(obj, values)
+            if done is not None:
+                return done
+            values.pop("radii")
         if self._combine_spec(obj) is not None:
             # Un « Combiner » : son opération, son corps outil.
             return self._set_combine_params(obj, dict(values))

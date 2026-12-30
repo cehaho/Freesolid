@@ -414,7 +414,7 @@ class DocPropsMixin:
 
     def _broken_names(self, doc):
         return {o.Name for o in doc.Objects
-                if "Invalid" in (o.State or ())}
+                if "Invalid" in (o.State or ()) or self._fillet_failed(o)}
 
     def _recompute_quiet(self):
         from engine.kernel import KernelError

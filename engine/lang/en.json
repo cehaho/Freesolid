@@ -882,5 +882,13 @@
  "Trou taraudé M{}": "Tapped hole M{}",
  "Perçage M{}": "Hole M{}",
  "Lamage M{}": "Counterbore M{}",
- "Fraisage M{}": "Countersink M{}"
+ "Fraisage M{}": "Countersink M{}",
+ "rayons par élément : liste attendue": "radii per element: a list is expected",
+ "rayons par élément : une arête ou une face, et son rayon": "radii per element: an edge or a face, and its radius",
+ "congé à plusieurs rayons : des valeurs numériques, pas d'équation": "multiple-radius fillet: numeric values only, no equations",
+ "congé incomplet — la forme est absente": "incomplete fillet — its shape is missing",
+ "un rayon vise un élément qui n'est pas choisi": "a radius targets an element that is not picked",
+ "deux faces voisines ont des rayons différents : donnez le sien à leur arête commune, en la choisissant aussi": "two adjacent faces have different radii: pick their shared edge too, and give it its own radius",
+ "des arêtes qui se suivent sans angle prennent le même rayon": "edges that run smoothly into each other take the same radius",
+ "Congé — ajout": "Fillet — add"
 }

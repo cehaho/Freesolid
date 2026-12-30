@@ -91,7 +91,7 @@ class TreeMixin:
         finally:
             self._picks_strict = False
         broken = [o.Label for b in self._history_bodies() for o in b.Group
-                  if "Invalid" in (o.State or ())]
+                  if "Invalid" in (o.State or ()) or self._fillet_failed(o)]
         if broken:
             raise KernelError(
                 "réordonner : l'arbre ne se reconstruit plus ({}) — une "
@@ -1441,6 +1441,15 @@ class TreeMixin:
             if pattern is not None:
                 # Répétition de fonctions : ce qu'elle re-choisit au rang.
                 item["pattern"] = pattern
+            fillet = (self._multi_fillet_state(obj)
+                      if self._is_multi_fillet(obj) else None)
+            if fillet is not None:
+                # Un congé à plusieurs rayons est un congé : même nom, même
+                # icône, même panneau.
+                item["type_key"] = type_key_for("PartDesign::Fillet")
+                item["kind"] = label_for_type("PartDesign::Fillet", self.lang)
+                item["dressup"] = {"edges": fillet.pop("edges")}
+                item["multi_fillet"] = fillet
             vchamfer = getattr(obj, "FreeSolidVchamferspec", "")
             if vchamfer:
                 from engine.vertexchamfer import parse_spec
