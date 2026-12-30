@@ -1,7 +1,8 @@
 """Répétitions : symétrie, répétitions linéaire et circulaire, réseau de
-corps, répétitions pilotées par esquisse et par table.
+corps, répétitions pilotées par esquisse, par table et par courbe.
 
-Méthodes : solids.py, bodypattern.py, sketchpattern.py.
+Méthodes : solids.py, bodypattern.py, sketchpattern.py,
+curvepattern.py.
 """
 
 from engine.ops._base import Op, Req
@@ -16,6 +17,16 @@ OPS = (
     # Répétition pilotée par table : un décalage [x, y, z] par copie,
     # depuis l'original.
     Op("add_table_pattern", Req(("offsets", list), optional={"features": list}),
+       undo=True, preview=True,
+       no_replay="forme figée (FrozenShape), pas get_params"),
+    # Répétition le long d'une courbe : ``curve``, une esquisse ou une
+    # courbe 3D, ou des arêtes de la pièce qui se suivent ; ``spacing`` :
+    # le pas le long de la courbe, sinon des copies réparties dessus ;
+    # ``align`` : follow | keep.
+    Op("add_curve_pattern", Req(("count", int),
+                                optional={"curve": str, "edges": list,
+                                          "spacing": float, "reversed": bool,
+                                          "align": str, "features": list}),
        undo=True, preview=True,
        no_replay="forme figée (FrozenShape), pas get_params"),
     Op("add_mirror", Req(optional={"features": list, "scope": list,

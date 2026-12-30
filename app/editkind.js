@@ -30,6 +30,7 @@ export function featureEditor(item) {
   if (item.rib) return "rib";
   if (item.sketch_pattern) return "sketch_pattern";
   if (item.table_pattern) return "table_pattern";
+  if (item.curve_pattern) return "curve_pattern";
   // Plan, axe, point, repère : ce qui les porte, re-choisi au rang.
   if (item.reference) return "reference";
   if (item.text) return "text";

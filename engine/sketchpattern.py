@@ -16,8 +16,11 @@ imports FreeCAD restent dans les méthodes ; ``parse_spec`` et
 
 La répétition pilotée par table suit le même chemin : à la place de
 l'esquisse, une table de décalages (X, Y, Z de chaque copie depuis
-l'original, dans les axes de la pièce), rangée « @x,y,z/x,y,z ».
+l'original, dans les axes de la pièce), rangée « @x,y,z/x,y,z ». Le long
+d'une courbe : ``engine/curvepattern.py``.
 """
+
+from engine.curvepattern import parse_curve
 
 #: Préfixe d'une table de décalages à la place d'une esquisse.
 TABLE = "@"
@@ -122,7 +125,12 @@ class SketchPatternMixin:
             raise KernelError("choisissez au moins une fonction à répéter")
         tools = self._sketch_pattern_tools(names)
         offsets = parse_offsets(name)
-        if offsets is not None:
+        curve = parse_curve(name)
+        moves = []
+        if curve is not None:
+            shifts = []
+            moves = self._curve_pattern_moves(base_shape, curve, tools)
+        elif offsets is not None:
             shifts = [FreeCAD.Vector(*row) for row in offsets]
         else:
             sketch = self._require_doc().getObject(name)
@@ -139,13 +147,13 @@ class SketchPatternMixin:
             for point in points:
                 shift = point - reference
                 shifts.append(shift - normal * shift.dot(normal))
+        moves += [FreeCAD.Placement(shift, FreeCAD.Rotation())
+                  for shift in shifts if shift.Length >= 1e-6]
         added, removed = [], []
-        for shift in shifts:
-            if shift.Length < 1e-6:
-                continue
+        for move in moves:
             for tool, additive in tools:
                 copy = tool.copy()
-                copy.translate(shift)
+                copy.Placement = move.multiply(copy.Placement)
                 (added if additive else removed).append(copy)
         if not added and not removed:
             raise KernelError(
@@ -218,7 +226,8 @@ class SketchPatternMixin:
         if not spec:
             return None
         sketch, names = parse_spec(spec)
-        if parse_offsets(sketch) is not None:
+        if (parse_offsets(sketch) is not None
+                or parse_curve(sketch) is not None):
             return None
         return {"sketch": sketch, "features": names}
 
@@ -237,7 +246,8 @@ class SketchPatternMixin:
         une table. La forme se recalcule sur la fonction d'avant ; un
         refus la laisse telle quelle."""
         from engine.kernel import KernelError
-        doc = self._require_doc()
+        if self._curve_pattern_state(owner) is not None:
+            return self._set_curve_pattern_params(owner, values)
         frozen = self._sketch_pattern_frozen(owner)
         sketch, names = parse_spec(frozen.FreeSolidSpat)
         table = parse_offsets(sketch) is not None
@@ -254,11 +264,11 @@ class SketchPatternMixin:
             names = [obj.Name for obj in
                      self._pattern_originals(values["features"])]
         spec = format_spec(sketch, names)
-        base = doc.getObject(frozen.FreeSolidSpatbase)
+        base = self._frozen_chain_base(frozen)
         if base is None:
             raise KernelError("répétition incomplète — la forme est absente")
-        frozen.Shape = self._sketch_patterned(base.Shape, spec)
-        frozen.FreeSolidSpat = spec
-        owner.FreeSolidSpatspec = spec
-        self._recompute()
-        return self.get_tree()
+        return self._restamp_frozen(
+            owner, base.Shape, {"spatbase": base.Name, "spat": spec},
+            {"spatspec": spec},
+            "Répétition pilotée par table" if table
+            else "Répétition pilotée par esquisse")

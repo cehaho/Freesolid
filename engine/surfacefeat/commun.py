@@ -583,7 +583,7 @@ class SurfaceCommonMixin:
             elif getattr(obj, "FreeSolidRibbase", ""):
                 stamps = {"rib": obj.FreeSolidRib}
             elif getattr(obj, "FreeSolidSpatbase", ""):
-                stamps = {"spat": obj.FreeSolidSpat}
+                stamps = {"spat": self._curve_pattern_followed(obj)}
             elif getattr(obj, "FreeSolidDefeatbase", ""):
                 stamps = {"defeatfaces": obj.FreeSolidDefeatfaces}
             else:
@@ -599,10 +599,19 @@ class SurfaceCommonMixin:
             old = obj.Shape
             if (old.isNull() or len(old.Faces) != len(result.Faces)
                     or abs(old.Volume - result.Volume) > 1e-9
-                    or abs(old.Area - result.Area) > 1e-9):
+                    or abs(old.Area - result.Area) > 1e-9
+                    or ("spat" in stamps
+                        and self._faces_moved(old, result))):
                 obj.Shape = result
                 changed = True
         return changed
+
+    @staticmethod
+    def _faces_moved(old, new):
+        """Des copies déplacées gardent le volume et l'aire : seules leurs
+        faces disent qu'elles ont bougé."""
+        return any((a.CenterOfMass - b.CenterOfMass).Length > 1e-6
+                   for a, b in zip(old.Faces, new.Faces))
 
     def _frozen_fail(self, obj, exc):
         """Une forme figée qui ne se recalcule plus garde l'ancienne : on

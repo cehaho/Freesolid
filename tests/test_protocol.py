@@ -520,6 +520,7 @@ def test_ops_snapshot_keys():
             "add_chamfer",
             "add_configuration",
             "add_curve3d",
+            "add_curve_pattern",
             "add_datum_axis",
             "add_datum_cs",
             "add_datum_plane",

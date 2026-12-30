@@ -2,7 +2,7 @@
 
 ``Kernel`` en hérite. Les étapes sont rangées par domaine dans ce paquet
 (``document``, ``fonctions``, ``esquisse``, ``surfaces``, ``noeuds``,
-``assemblage``, ``mise_en_plan``, ``plans``) : une fonction par étape,
+``assemblage``, ``mise_en_plan``, ``plans``, ``repetitions``) : une fonction par étape,
 appelée avec le noyau, ``mark``, ``report`` et ``etat``.
 
 La table ``_etapes()`` fixe l'ordre d'exécution, et il compte : une
@@ -62,6 +62,7 @@ def _etapes():
         mise_en_plan,
         noeuds,
         plans,
+        repetitions,
         surfaces,
     )
     return (
@@ -330,6 +331,11 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        repetitions.p330_repetition_le_long_d_une_courbe,
+        repetitions.p331_repetition_le_long_du_bord,
+        repetitions.p332_repetition_bossage_et_helice,
+        repetitions.p333_aretes_suivies,
+        repetitions.p334_repetition_change_de_matiere,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,
