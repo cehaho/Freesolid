@@ -90,12 +90,34 @@ class ClipboardMixin:
                 elif axis is not None and axis[0] is sketch:
                     # Un axe de l'esquisse : celui de la copie.
                     twin.ReferenceAxis = (copy, list(axis[1]))
+                self._paste_pull(twin, source)
             self._recompute()
+            if solid is not None:
+                self._check_inside_left(twin)
         except KernelError:
             raise  # la transaction de l'op défait la copie
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
         return self.get_tree()
+
+    def _paste_pull(self, twin, source):
+        """La direction choisie de ``source`` et l'intérieur gardé de son
+        profil : la copie a les siens."""
+        from engine.kernel import KernelError
+        line = self._pull_line(source)
+        if line is not None:
+            axis, base = self._pull_state(source)["axis"], None
+            if axis.startswith("edge:"):
+                base = line.PullBase
+                if (base is None or base.getParentGeoFeatureGroup()
+                        is not twin.getParentGeoFeatureGroup()):
+                    raise KernelError("« {} » suit une arête de son corps : "
+                                      "elle ne se colle pas dans un autre"
+                                      .format(source.Label))
+                axis = "edge:{}".format(line.PullEdge)
+            self._set_pull(twin, base, axis)
+        if self._inside_profile(source) is not None:
+            self._set_keep_inside(twin, True)
 
     def _paste_followers(self, source):
         """Les autres esquisses d'un lissage ou d'un balayage :

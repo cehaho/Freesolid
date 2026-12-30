@@ -982,5 +982,21 @@
  "coque : le modeleur ne sait pas donner ces épaisseurs à cette pièce — essayez une épaisseur plus faible, ou faites les congés après la coque": "shell: the modeler cannot give this part these thicknesses — try a smaller one, or make the fillets after the shell",
  "coque incomplète — la forme est absente": "incomplete shell — its shape is missing",
  "Une face qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses faces.": "A face it used is gone. Edit the feature to pick its faces again.",
- "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved"
+ "choisissez une face plane : celle-ci est courbe": "pick a planar face: this one is curved",
+ "direction : la pièce n'a pas encore d'arête à suivre ici — choisissez un axe": "direction: the part has no edge to follow here yet — pick an axis",
+ "direction : cliquez une arête droite": "direction: click a straight edge",
+ "direction : l'arête ou l'axe est parallèle au plan de l'esquisse": "direction: the edge or axis is parallel to the sketch plane",
+ "garder l'intérieur du profil : sans paroi mince": "keep the inside of the profile: not with a thin wall",
+ "garder l'intérieur du profil : choisissez une profondeur, « à travers tout », une face ou un sommet": "keep the inside of the profile: choose a depth, “through all”, a face or a vertex",
+ "garder l'intérieur : booléen attendu": "keep the inside: boolean expected",
+ "garder l'intérieur du profil : il doit être fermé": "keep the inside of the profile: it must be closed",
+ "garder l'intérieur du profil : il doit être plan": "keep the inside of the profile: it must be planar",
+ "garder l'intérieur du profil : il ne resterait rien, le profil est à côté de la pièce": "keep the inside of the profile: nothing would remain, the profile is beside the part",
+ "extrémités fermées : extrusion perpendiculaire à l'esquisse": "capped ends: extrude normal to the sketch",
+ "propriété non éditable : keep_inside": "property not editable: keep_inside",
+ "nouveau corps : l'extrusion suit une arête de la pièce — choisissez un axe": "new body: the extrusion follows an edge of the part — pick an axis",
+ "capture refusée : {} suit une arête ou un axe, ou garde l'intérieur de son profil": "capture refused: {} follows an edge or an axis, or keeps the inside of its profile",
+ "« {} » suit une arête de son corps : elle ne se colle pas dans un autre": "“{}” follows an edge of its body: it cannot be pasted into another one",
+ "Direction de l'extrusion": "Extrusion direction",
+ "Profil dont l'intérieur reste": "Profile whose inside is kept"
 }

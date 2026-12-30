@@ -98,9 +98,9 @@ class SketchShareMixin:
         if copy is not None:
             copy.Support = [(sk, tuple(names) or ("",))]
         elif names:
-            feature.Profile = (sk, names)
+            self._set_profile_link(feature, (sk, names))
         else:
-            feature.Profile = sk
+            self._set_profile_link(feature, sk)
 
     def set_profile_contours(self, feature, contours):
         """Réédition : les contours de l'esquisse qu'utilise la fonction."""
@@ -113,6 +113,7 @@ class SketchShareMixin:
         if "Invalid" in (obj.State or ()):
             raise KernelError("ces contours ne donnent pas de profil "
                               "valide pour cette fonction")
+        self._check_inside_left(obj)
         return self.get_tree()
 
     def _profile_entry(self, obj):
@@ -140,6 +141,7 @@ class SketchShareMixin:
                 tip = self._thin_owner(self._require_body().Tip)
                 self._apply_contours(tip, contours)
                 self._recompute()
+                self._check_inside_left(tip)
             except Exception:
                 # La transaction défait la fonction : le corps actif aussi.
                 self._body = active

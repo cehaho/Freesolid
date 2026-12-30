@@ -437,11 +437,13 @@ class SolidsMixin:
 
     def add_pad(self, length=None, sketch=None, reversed=False,
                 midplane=False, thin=None, merge=True, body=None,
-                bodies=None, **conditions):
+                bodies=None, axis=None, **conditions):
         """Extrusion. ``conditions`` : voir ``engine.extrude`` —
         cond, face, offset, taper, cond2, length2, face2, offset2, taper2 ;
         ``vertex``, ``to_body``, ``start``, ``start_offset``,
         ``start_face`` : voir ``engine.extrudeends``.
+        ``axis`` : la direction, une arête droite du corps actif ou un axe
+        (``engine.extrudeaxis``) ; sans elle, la normale de l'esquisse.
         ``thin`` : paroi mince, voir ``engine.extrude.thin_settings``.
         ``merge`` faux : un nouveau corps ; ``body`` : le corps où
         fusionner, le corps actif par défaut ; ``bodies`` : d'autres corps
@@ -452,6 +454,7 @@ class SolidsMixin:
             profile = self._get_sketch(sketch)
         else:
             profile = self._latest_sketch()
+        active = self._body
         body, made, fused = self._result_body([profile], merge, body,
                                               conditions, bodies)
         tip = body.Tip  # les faces visées appartiennent à l'état d'avant
@@ -462,6 +465,8 @@ class SolidsMixin:
             helpers += self._profile_helpers(body, profile, helpers)
             pad = body.newObject("PartDesign::Pad", "Pad")
             self._link_profile(pad, profile, helpers)
+            helpers += self._set_pull(pad, tip if body is active else None,
+                                      axis)
             helpers += self._apply_extrude(
                 pad, "pad", tip, length=length, reversed=reversed,
                 midplane=midplane, **conditions)
@@ -524,19 +529,23 @@ class SolidsMixin:
                    if h.TypeId == "PartDesign::SubShapeBinder"]
         feature.Profile = binders[-1] if binders else profile
         axis = self._sketch_normal_axis(helpers)
-        if axis is not None:
+        # Une direction choisie l'emporte sur la normale.
+        if axis is not None and self._pull_line(feature) is None:
             feature.ReferenceAxis = (axis, [""])
 
-    @staticmethod
-    def _sketch_normal_axis(helpers):
-        return next((h for h in helpers if h.TypeId == "PartDesign::Line"),
-                    None)
+    def _sketch_normal_axis(self, helpers):
+        return next((h for h in helpers if h.TypeId == "PartDesign::Line"
+                     and not getattr(h, self._PULL, "")), None)
 
     def _first_profile(self, feature):
         """Le lien ``Profile`` ; pour un lissage relié à rebours, celui du
-        premier profil choisi."""
+        premier profil choisi ; pour un enlèvement qui garde l'intérieur,
+        celui que son profil caché entoure."""
         if getattr(feature, self._LOFT_TURNED, False):
             return self._loft_links(feature)[0]
+        frame = self._inside_profile(feature)
+        if frame is not None:
+            return getattr(frame, self._INSIDE)
         return getattr(feature, "Profile", None)
 
     def _profile_copy_of(self, feature):
@@ -708,6 +717,9 @@ class SolidsMixin:
                   and (side != "Two sides" or feature.Type2 == "Length"))
         tapered = any(abs(float(getattr(feature, prop, 0) or 0)) > 1e-9
                       for prop in ("TaperAngle", "TaperAngle2"))
+        if self._pull_line(feature) is not None:
+            raise KernelError("extrémités fermées : extrusion "
+                              "perpendiculaire à l'esquisse")
         if not borgne or tapered:
             raise KernelError(
                 "extrémités fermées : profondeur borgne, sans dépouille")
@@ -775,7 +787,7 @@ class SolidsMixin:
     def _thin_chain(self, obj):
         """Liants de paroi mince d'une fonction (du premier au dernier) et
         l'esquisse source : ``([], None)`` pour une fonction pleine."""
-        profile = getattr(obj, "Profile", None)
+        profile = self._first_profile(obj)
         linked = profile[0] if isinstance(profile, tuple) else profile
         chain = []
         while linked is not None and self._is_thin_helper(linked):
@@ -854,6 +866,7 @@ class SolidsMixin:
         esquisse d'un autre corps et ce qui fond d'autres corps restent.
         Le dispatch annule la transaction sur refus : tout ou rien."""
         from engine.kernel import KernelError
+        from engine.extrudeaxis import keep_inside_problem
         body = obj.getParentGeoFeatureGroup()
         doc = self._require_doc()
         if thin is not None and not isinstance(thin, dict):
@@ -867,6 +880,8 @@ class SolidsMixin:
         chain, root = self._thin_chain(obj)
         if not chain:
             root, subs = self._profile_of(obj)
+            if thin and self._inside_profile(obj) is not None:
+                raise KernelError(keep_inside_problem(None, thin=True))
             if thin and subs:
                 raise KernelError(
                     "paroi mince : elle prend toute l'esquisse — "
@@ -1042,8 +1057,8 @@ class SolidsMixin:
         mots de la création (``engine.extrude.extrude_state``), plus
         ``face`` : la face d'arrivée, numéro d'une face de la pièce à son
         rang (None sans elle), le sommet ou le corps d'arrivée
-        (``_arrival_state``) et le départ (``_start_state``). None
-        sinon."""
+        (``_arrival_state``), le départ (``_start_state``), la direction
+        (``_pull_state``) et ``keep_inside``. None sinon."""
         from engine.extrude import extrude_state
         kind = self._EXTRUDE_KINDS.get(getattr(obj, "TypeId", ""))
         if kind is None:
@@ -1063,6 +1078,8 @@ class SolidsMixin:
         if state is not None:
             state.update(self._arrival_state(obj))
             state.update(self._start_state(obj))
+            state.update(self._pull_state(obj))
+            state["keep_inside"] = self._inside_profile(obj) is not None
             if state["offset"]:
                 state["offset"] *= self._offset_factor(obj)
             state["face"] = self._arrival_face(obj)
@@ -1102,7 +1119,8 @@ class SolidsMixin:
                 "{} : conditions de fin que la réédition ne sait pas "
                 "changer".format(obj.Label))
         was = {key: state.pop(key) for key in
-               ("face", "alone") + self._EXTRUDE_END_KEYS}
+               ("face", "alone", "axis", "axis_label", "keep_inside")
+               + self._EXTRUDE_END_KEYS}
         was["cond"] = state["cond"]
         ends = dict(ends or {})
         for prop, value in options.items():
@@ -1203,15 +1221,28 @@ class SolidsMixin:
 
     def add_pocket(self, length=None, through=False, reversed=False,
                    sketch=None, midplane=False, cond=None, thin=None,
-                   bodies=None, **conditions):
+                   bodies=None, axis=None, keep_inside=False, **conditions):
         """Enlèvement extrudé de la dernière esquisse.
 
         Sans longueur (ou ``through``) : « À travers tout », l'option
         par défaut d'un enlèvement. ``cond`` et les autres conditions :
         voir ``engine.extrude``. ``bodies`` : les autres corps qu'il
         creuse, sans liste ceux qu'il traverse (``_cut_others``).
+        ``axis`` : sa direction, comme l'extrusion. ``keep_inside`` : il
+        garde ce que le profil entoure et ôte le reste ; sans ``bodies``,
+        du corps actif seulement.
         """
         from engine.kernel import KernelError
+        from engine.extrudeaxis import keep_inside_problem
+        if cond is None:
+            cond = "travers" if (through or length is None) else "borgne"
+        if keep_inside:
+            problem = keep_inside_problem(cond, conditions.get("cond2"),
+                                          bool(thin))
+            if problem:
+                raise KernelError(problem)
+            # Tout ce qui entoure le profil y passerait.
+            bodies = [] if bodies is None else bodies
         body = self._require_body()
         tip = body.Tip
         profile = (self._get_sketch(sketch) if sketch is not None
@@ -1227,9 +1258,9 @@ class SolidsMixin:
             raise
         pocket = body.newObject("PartDesign::Pocket", "Pocket")
         self._link_profile(pocket, profile, helpers)
-        if cond is None:
-            cond = "travers" if (through or length is None) else "borgne"
         try:
+            helpers += self._set_pull(pocket, tip, axis)
+            helpers += self._set_keep_inside(pocket, bool(keep_inside))
             helpers += self._apply_extrude(
                 pocket, "pocket", tip, cond=cond, length=length,
                 reversed=reversed, midplane=midplane, **conditions)
@@ -1243,6 +1274,7 @@ class SolidsMixin:
         try:
             self._recompute()
             self._check_body_arrival(pocket)
+            self._check_inside_left(pocket)
             self._cut_others(body, pocket, bodies)
         except KernelError:
             self._undo_cut_others(pocket)

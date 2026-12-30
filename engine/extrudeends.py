@@ -101,19 +101,22 @@ class ExtrudeEndsMixin:
         return {"start": start, "start_offset": value, "start_face": face}
 
     def _start_shift(self, obj, center, normal):
-        """Vecteur de l'esquisse à l'endroit d'où part ``obj``, le long de
-        ``normal``, celle de l'esquisse. ``center`` : un point de son plan."""
+        """Vecteur de l'esquisse à l'endroit d'où part ``obj``, le long de sa
+        direction : ``normal``, celle de l'esquisse, ou celle qu'on lui a
+        choisie. ``center`` : un point du plan de l'esquisse."""
+        way = self._pull_way(obj) or normal
         kind = str(getattr(obj, "StartType", "Profile plane"))
         if kind == "Offset":
             sign = -1.0 if obj.TypeId == "PartDesign::Pocket" else 1.0
             symmetric = str(getattr(obj, "SideType", "")) == "Symmetric"
             if getattr(obj, "Reversed", False) and not symmetric:
                 sign = -sign
-            return normal * (sign * float(obj.StartOffset.Value))
+            return way * (sign * float(obj.StartOffset.Value))
         if kind == "Reference" and getattr(obj, "StartReference", None):
             base, subs = obj.StartReference
             face = base.Shape.getElement(subs[0])
-            return normal * (face.CenterOfMass - center).dot(normal)
+            return way * ((face.CenterOfMass - center).dot(normal)
+                          / way.dot(normal))
         return normal * 0.0
 
     # -- arrivée ------------------------------------------------------------
@@ -237,7 +240,8 @@ class ExtrudeEndsMixin:
         away = -1 if obj.TypeId == "PartDesign::Pocket" else 1
         if getattr(obj, "Reversed", False):
             away = -away
-        return [p + shift for p in points], normal * away
+        return [p + shift for p in points], (
+            self._pull_way(obj) or normal) * away
 
     @staticmethod
     def _profile_points(shape):

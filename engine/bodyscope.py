@@ -224,6 +224,12 @@ class BodyScopeMixin:
                 signs = [1.0 if abs(high) >= abs(low) else -1.0]
             else:
                 signs = [1.0, -1.0]
+            # Le long de sa direction, quand elle en suit une.
+            way = self._pull_way(feature) if feature.TypeId \
+                == "PartDesign::Pocket" else None
+            if way is None:
+                way = normal
+            way = way * (1 / way.dot(normal))
             inset = (float(feature.Diameter) if feature.TypeId
                      == "PartDesign::Hole" else 0.01)
             length = reach + seed.BoundBox.DiagonalLength
@@ -235,7 +241,7 @@ class BodyScopeMixin:
                 if not wires:
                     continue
                 face = Part.makeFace(wires, "Part::FaceMakerBullseye")
-                shape = shape.fuse(face.extrude(normal * sign
+                shape = shape.fuse(face.extrude(way * sign
                                                 * (inset + length)))
             return shape.removeSplitter() if shape is not seed else seed
         except Exception:  # noqa: BLE001 — OCCT : l'outil tel quel
