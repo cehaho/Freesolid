@@ -1336,6 +1336,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Le bouton a quitté la barre : il reste dans le DOM, masqué.
   // click() exige un élément visible ; le clic programmatique suffit.
   await page.$eval("#btn-selftest", (el) => el.click());
+  // 140 à 240 s selon le runner (2026-12-30), et le selftest grandit.
   try {
     await page.waitForFunction(
       () => {
@@ -1344,10 +1345,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         return text.startsWith("Autotest") && !text.includes("en cours");
       },
       null,
-      { timeout: 240000 },
+      { timeout: 420000 },
     );
   } catch {
-    errors.push("Autotest : statut jamais prêt après 240 s (« "
+    errors.push("Autotest : statut jamais prêt après 420 s (« "
       + await status() + " »)");
   }
   const selftestStatus = await status();

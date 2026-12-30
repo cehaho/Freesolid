@@ -586,3 +586,27 @@ def p216_corps_insere(self, mark, report, etat):
         and abs(lien.LinkedObject.Shape.Volume - 1500) < 1e-6)
     report["p216_corps_laisses_dits"] = (
         self.insert_component(deux).get("left_out") == 1)
+
+
+def p239_premier_enregistrement(self, mark, report, etat):
+    mark("p239: assemblage neuf enregistré loin de ses pièces")
+    from engine.assembly import stored_links
+    racine = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    pieces = os.path.join(racine, "pieces")
+    ensembles = os.path.join(racine, "ensembles", "a")
+    os.makedirs(pieces)
+    os.makedirs(ensembles)
+    self.new_part("Pièce")
+    self.add_rect_sketch(10, 10)
+    self.add_pad(5)
+    self.save_part(os.path.join(pieces, "piece.FCStd"))
+    self.new_assembly()
+    self.insert_component(os.path.join(pieces, "piece.FCStd"))
+    chemin = os.path.join(ensembles, "ensemble.FCStd")
+    self.save_part(chemin)
+    # Le chemin part du dossier de l'assemblage, pas du dossier courant.
+    ecrit = [file for file, _name in stored_links(chemin).values()]
+    report["p239_chemin_relatif"] = ecrit == ["../../pieces/piece.FCStd"]
+    # Et rien qu'un fichier : le vide qui tenait sa place est parti.
+    report["p239_un_seul_fichier"] = (
+        os.listdir(ensembles) == ["ensemble.FCStd"])

@@ -265,6 +265,7 @@ concentrique retournée dans un assemblage.
 | 82 | Un composant n'emporte qu'un corps, l'export que le corps actif. | À discuter. |
 | 83 | Congé ouvert pendant qu'on glisse la barre : le panneau reste sur l'ancienne pièce. | À discuter. |
 | 84 | Déplacer réédité : la zone « Corps » montre le nom d'aujourd'hui, pas celui à ce rang. | À discuter. |
+| 85 | Assemblage neuf enregistré dans un autre dossier que ses pièces : « Pièces introuvables » à la réouverture. | **Corrigé** : les liens partent du dossier de l'assemblage dès le premier enregistrement (selftest p239). |
 
 La courbe guide, la rotation de corps, la contrainte passée en distance,
 les plans par trois points, par une arête, normal et à mi-distance, la
