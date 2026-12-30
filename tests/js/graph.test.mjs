@@ -440,7 +440,7 @@ describe("palette constructive", () => {
     assert.equal(combine?.sketchProfile, undefined);
     assert.equal(combine?.button, "btn-boolean");
     assert.equal(combine?.buttons, undefined);
-    assert.equal(FEATURES.filter((entry) => entry.dressup).length, 5);
+    assert.equal(FEATURES.filter((entry) => entry.dressup).length, 6);
     assert.equal(FEATURES.filter((entry) => entry.sketchProfile).length, 6);
   });
 
@@ -497,7 +497,7 @@ describe("palette constructive", () => {
       lastTree: { features: [] },
       selection: null,
     });
-    assert.equal(items.length, 55);
+    assert.equal(items.length, 56);
     const padItem = items.find((item) => item.button === "btn-pad");
     const filletItem = items.find((item) => item.button === "btn-fillet");
     assert.equal(padItem.title, pad.title);
