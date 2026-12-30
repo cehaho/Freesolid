@@ -15,7 +15,7 @@ FREECAD = "26.3"
 OVERRIDE_ENV = "FREESOLID_ALLOW_FREECAD"
 
 #: Dépôt du projet — panneau Paramètres, notes de release.
-REPO_URL = "https://github.com/Emilien-Etadam/Freesolid"
+REPO_URL = "https://github.com/cehaho/Freesolid"
 
 #: Version de FreeSolid : le fichier ``VERSION`` à la racine, seule source.
 #: L'application de bureau (desktop/src-tauri/tauri.conf.json) doit porter

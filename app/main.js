@@ -86,7 +86,7 @@ import { edgeSnapPoints } from "./pointsnap.js";
 import { installCurve3d } from "./curve3d.js";
 import { installSketch3d } from "./sketch3d.js";
 import { installBreadcrumbs } from "./breadcrumbs.js";
-import { discardQuestion, installOpenComponent } from "./opencomponent.js";
+import { discardQuestion, installOpenComponent, returnProblems } from "./opencomponent.js";
 import { installManagerTabs } from "./managertabs.js";
 import { installOrientCube } from "./orientcube.js";
 import { installTaskPane } from "./taskpane.js";
@@ -547,7 +547,7 @@ function addOtherEdges(body, edges) {
   geometry.setIndex(edges.indices);
   for (const g of edges.groups) geometry.addGroup(g.start, g.count, 0);
   const lines = new THREE.LineSegments(geometry,
-    [edgeBaseMaterial, edgeHoverMaterial]);
+    [edgeBaseMaterial, edgeHoverMaterial, edgeSelectedMaterial]);
   lines.userData.body = body;
   lines.userData.groups = edges.groups;
   lines.renderOrder = 2;
@@ -579,6 +579,9 @@ function setPickedBodies(items) {
     .map((i) => (Number.isInteger(i.solid) ? `${i.name}#${i.solid}` : i.name));
   const surfaces = (items ?? []).filter((i) => i.kind === "surface")
     .map((i) => i.name);
+  // Arête d'un autre corps (l'axe d'une rotation).
+  const edges = (items ?? []).filter((i) => i.kind === "otheredge")
+    .map((i) => boundaryKey(i.name, i.edges[0]));
   // Faces du corps actif retenues par une zone (les faces ouvertes d'une
   // coque…) : surlignées toutes, pas seulement la dernière cliquée.
   const faces = [
@@ -588,11 +591,13 @@ function setPickedBodies(items) {
     ...(items ?? []).filter((i) => i.kind === "edges"
       && Array.isArray(i.faces)).flatMap((i) => i.faces)];
   if (!picked.length && !surfaces.length && !faces.length
+      && !edges.length && !ctx.pickedOtherEdges?.size
       && !ctx.pickedBodies?.size && !ctx.pickedSurfaces?.size
       && !ctx.pickedFaces?.size) return;
   ctx.pickedBodies = new Set(picked);
   ctx.pickedSurfaces = new Set(surfaces);
   ctx.pickedFaces = new Set(faces);
+  ctx.pickedOtherEdges = new Set(edges);
   repaintGroups();
   repaintOtherBodies();
   repaintSurfaces();
@@ -2598,7 +2603,9 @@ async function openDocument(path) {
         ? " " + t("{n} lien(s) réparé(s) : enregistrez l'assemblage pour les garder.",
           { n: tree.relinked })
         : "";
-      say(t("Assemblage ouvert.") + found + lost, Boolean(lost));
+      const broken = returnProblems({ broken: tree.broken });
+      say([t("Assemblage ouvert.") + found + lost, broken]
+        .filter(Boolean).join(" "), Boolean(lost || broken));
       rememberRecent(localStore, path);
       return;
     }

@@ -105,6 +105,61 @@ def p196_deplacer_un_corps(self, mark, report, etat):
         and len(self._body_op_hosts()) == 1)
 
 
+def p241_tourner_autour_d_un_autre_corps(self, mark, report, etat):
+    mark("p241: tourner un corps autour de l'arête d'un autre")
+    from engine.kernel import dispatch
+    self.new_part("Charnière")
+    _box(self, 0, 0, 20, 10, 5)
+    leaf = self._require_body()
+    dispatch(self, "add_body", {})
+    _box(self, 40, 0, 20, 10, 5)
+    frame = self._require_body()
+
+    def upright(body, x, y):
+        return next(i for i, e in enumerate(body.Tip.Shape.Edges) if all(
+            abs(v.X - x) < 1e-6 and abs(v.Y - y) < 1e-6
+            for v in e.Vertexes))
+
+    def spans(body, x0, x1, y0, y1):
+        box = body.Shape.BoundBox
+        return (_near(box.XMin, x0) and _near(box.XMax, x1)
+                and _near(box.YMin, y0) and _near(box.YMax, y1))
+
+    self.set_active_body(leaf.Name)
+    corner, other = upright(frame, 40, 0), upright(frame, 60, 10)
+    ask = {"bodies": [leaf.Name], "mode": "rotate", "angle": 180,
+           "edge": corner, "edge_body": frame.Name}
+    ghost = self.preview("add_move_bodies", ask)
+    tree = self.add_move_bodies(**ask)
+    host = _row(tree, "move")
+    state = host["op_state"]
+    report["p241_creer"] = (
+        len(ghost["positions"]) > 0 and spans(leaf, 60, 80, -10, 0)
+        and spans(frame, 40, 60, 0, 10)
+        and state["edge_body"] == frame.Name and bool(state["edge_label"]))
+    # Rééditer : l'angle seul, une autre arête du même corps, puis le même
+    # numéro sur le corps actif.
+    self.set_params(host["name"], {"angle": 90})
+    kept = spans(leaf, 30, 40, -40, -20)
+    self.set_params(host["name"], {"angle": 180, "edge": other,
+                                   "edge_body": frame.Name})
+    moved = spans(leaf, 100, 120, 10, 20)
+    self.set_params(host["name"], {"edge": other})
+    own = (not spans(leaf, 100, 120, 10, 20)
+           and _row(self.get_tree(), "move")["op_state"]["edge_body"] is None)
+    # Vu depuis l'autre corps, l'arête reste celle du premier.
+    self.set_active_body(frame.Name)
+    named = (_row(self.get_tree(), "move")["op_state"]["edge_body"]
+             == leaf.Name)
+    report["p241_reediter"] = kept and moved and own and named
+    report["p241_refus"] = (
+        _refused(lambda: self.add_move_bodies(
+            [leaf.Name], mode="rotate", edge=0, edge_body="Absent"))
+        and _refused(lambda: self.add_move_bodies(
+            [leaf.Name], mode="rotate", edge=999, edge_body=frame.Name))
+        and len(self._body_op_hosts()) == 1)
+
+
 def p197_copier_des_corps(self, mark, report, etat):
     mark("p197: copier un corps — les copies suivent, se modifient, partent")
     from engine.kernel import dispatch

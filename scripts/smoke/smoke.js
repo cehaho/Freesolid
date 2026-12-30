@@ -2083,6 +2083,43 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { timeout: 8000 },
   ).catch(() => {});
   await step("répétition variable");
+
+  // OK refusé : le panneau garde la saisie. Une valeur invalide le laisse
+  // ouvert ; un refus du moteur le rouvre, à la réédition aussi.
+  await page.evaluate(async () => {
+    const api = async (op, params = {}) => {
+      const r = await fetch("/api", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op, params }) });
+      const j = await r.json();
+      if (!j.ok) throw new Error(op + " : " + j.error);
+    };
+    await api("new_part");
+    await api("add_rect_sketch", { width: 40, height: 30 });
+    await api("add_pad", { length: 10 });
+    await api("add_fillet", { radius: 2, edges: [0] });
+    await window.__freesolidDebug.refresh();
+  });
+  await page.locator("#tree li").filter({ hasText: "Congé1" }).last().dblclick();
+  const radiusField = page.locator('#panel input[data-key="radius"]');
+  const radiusKept = async (value) => {
+    await page.click('#panel [title^="OK"]');
+    await sleep(3000);
+    return (await radiusField.inputValue({ timeout: 3000 }).catch(() => null))
+      === value;
+  };
+  await radiusField.fill("0", { timeout: 8000 });
+  if (!(await radiusKept("0"))) {
+    errors.push("OK sur un rayon nul : le panneau devrait rester ouvert");
+  }
+  await radiusField.fill("500", { timeout: 3000 }).catch(() => {});
+  if (!(await radiusKept("500"))) {
+    errors.push("rayon refusé par le moteur : le panneau devrait se rouvrir "
+      + "avec la saisie (« " + (await status()) + " »)");
+  }
+  await page.keyboard.press("Escape");
+  await sleep(800);
+  await step("OK refusé, saisie gardée");
   console.log(errors.length
     ? "ERREURS:\n" + errors.join("\n")
     : "AUCUNE ERREUR console/page");

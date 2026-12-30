@@ -199,18 +199,18 @@ def p205_conge_plusieurs_rayons(self, mark, report, etat):
     self.tip_to_end()
     report["p205_desactiver_et_barre"] = (
         off and on and under and close(volume(), full) and clean())
-    # Une arête enlevée de la pièce : refusé, pièce intacte.
+    # Une entaille qui ne laisse pas la place d'un rayon : refusé, pièce
+    # intacte, et rien ne reste en erreur.
     self.set_tip(pad.Name)
-    lost = dispatch(self, "add_chamfer", {
-        "size": 10, "edges": [_at(tip().Shape, 40, 30, 15)]})
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_rectangle(sketch, 35, -10, 50, 24)
+    self.sketch_finish(sketch)
+    tight = dispatch(self, "add_pocket", {
+        "through": True, "reversed": True, "sketch": sketch})
     healthy = clean()  # sans recalcul entre les deux
     self.tip_to_end()
-    report["p205_arete_disparue_refusee"] = (
-        not lost.get("ok") and "disparu" in str(lost.get("error"))
-        and close(volume(), full) and clean())
-
     report["p205_refus_sans_erreur_restante"] = (
-        not lost.get("ok") and healthy)
+        not tight.get("ok") and healthy and close(volume(), full) and clean())
 
     # Un corps déplacé avant lui, puis un trou qui n'est entier qu'à une
     # des deux places : le déplacement se change et se supprime.
@@ -259,3 +259,172 @@ def p205_conge_plusieurs_rayons(self, mark, report, etat):
     report["p205_refus_clairs"] = (
         "équation" in str(text.get("error"))
         and "sans angle" in str(smooth.get("error")) and clean())
+
+
+def p230_conge_plusieurs_rayons_perd_des_aretes(self, mark, report, etat):
+    mark("p230: un congé à plusieurs rayons survit à ses arêtes")
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    def volume():
+        return self._require_body().Shape.Volume
+
+    def row():
+        return next(f for f in self.get_tree()["features"]
+                    if "multi_fillet" in f)
+
+    def hidden(prefix):
+        return [o.Name for o in self._doc.Objects
+                if o.Name.startswith(prefix)]
+
+    def sound(wanted):
+        return (abs(volume() - wanted) < 1e-3 and "problem" not in row()
+                and not self.rebuild_errors()["errors"])
+
+    def coins(name, *points):
+        """Un bloc, un congé : 5 au premier coin, 8 au second."""
+        pad = _bloc(self, name, 100, 60)
+        edges = [_at(pad.Shape, x, y, 10) for x, y in points]
+        self.add_fillet(radius=5, edges=edges, radii=[
+            {"edge": edges[1], "radius": 8}])
+        return pad.Name, self._require_body().Tip.Name
+
+    def notch(pad, x=80, y=40):
+        """Une entaille au coin (100, 60), insérée avant le congé."""
+        self.set_tip(pad)
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, x, y, 110, 70)
+        self.sketch_finish(sketch)
+        reply = call("add_pocket", through=True, reversed=True, sketch=sketch)
+        pocket = self._require_body().Tip.Name
+        self.tip_to_end()
+        return bool(reply.get("ok")), pocket
+
+    solid, cut = 120000, 20 * 20 * 20
+    five, eight = _COIN * 25 * 20, _COIN * 64 * 20
+
+    # L'arête au rayon commun disparaît : l'autre garde le sien.
+    pad, fillet = coins("Rayons, une arête sur deux", (100, 60), (0, 0))
+    ok, pocket = notch(pad)
+    line = row()
+    listed = self.rebuild_errors()["errors"]
+    report["p230_garde_les_autres"] = (
+        ok and abs(volume() - (solid - cut - eight)) < 1e-3
+        and line.get("warning") is True and line["error"] is False
+        and line["label"] in line["problem"]
+        and [r["radius"] for r in line["multi_fillet"]["radii"]] == [8.0]
+        and [(e["name"], e["warning"]) for e in listed] == [(fillet, True)])
+    # Le rayon commun change : l'arête perdue le prendra en revenant, aussi
+    # après avoir rouvert la pièce.
+    call("set_params", feature=fillet, values={"radius": 10})
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "rayons.FCStd")
+        self.save_part(path)
+        self.open_part(path)
+    kept = row().get("warning") is True
+    gone = call("delete_feature", feature=pocket)
+    report["p230_rouvrir_et_revenir"] = (
+        kept and bool(gone.get("ok"))
+        and sound(solid - 4 * five - eight))
+
+    # Tout disparaît : en erreur, traversé ; la suite et l'amont vivent.
+    pad, fillet = coins("Rayons, tout a disparu", (100, 60), (100, 0))
+    whole = volume()
+    self.set_tip(pad)
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_rectangle(sketch, 80, -10, 110, 70)
+    self.sketch_finish(sketch)
+    ok = bool(call("add_pocket", through=True, reversed=True,
+                   sketch=sketch).get("ok"))
+    pocket = self._require_body().Tip.Name
+    self.tip_to_end()
+    plain = 80 * 60 * 20
+    line = row()
+    lost = (ok and abs(volume() - plain) < 1e-3 and line["error"] is True
+            and not line.get("suppressed") and line["dressup"] == {"edges": []}
+            and line["multi_fillet"] == {"radius": 5.0, "radii": []})
+    call("set_params", feature=pad, values={"length": 30})
+    lost = lost and abs(volume() - 1.5 * plain) < 1e-3
+    call("undo")
+    call("set_suppressed", features=[fillet])
+    off = row()
+    call("set_suppressed", features=[fillet], suppressed=False)
+    report["p230_tout_perdu_en_erreur"] = (
+        lost and off.get("suppressed") is True and not off["error"]
+        and row()["error"] is True and abs(volume() - plain) < 1e-3)
+    # Rééditer : un rayon refusé laisse l'erreur, d'autres arêtes l'ôtent.
+    base = self._doc.getObject(pocket).Shape
+    corners = [_at(base, 0, 0, 10), _at(base, 0, 60, 10)]
+    own = [{"edge": corners[1], "radius": 8}]
+    refused = call("set_params", feature=fillet, values={
+        "edges": corners, "radii": own, "radius": 900})
+    still = row()["error"] is True and abs(volume() - plain) < 1e-3
+    call("set_params", feature=fillet, values={
+        "edges": corners, "radii": own})
+    report["p230_rechoisir"] = (
+        refused.get("ok") is False and still
+        and sound(plain - five - eight) and not hidden("MultiFilletSeat"))
+    call("undo")
+    # L'entaille supprimée, les deux arêtes reviennent, avec leur rayon.
+    call("delete_feature", feature=pocket)
+    report["p230_revient_seul"] = (
+        sound(whole) and not hidden("MultiFilletSeat"))
+    call("undo")
+    # Supprimé en erreur, il ne laisse rien.
+    call("delete_feature", feature=fillet)
+    report["p230_supprime_sans_reste"] = (
+        abs(volume() - plain) < 1e-3
+        and not hidden("MultiFillet") and not hidden("FilletBody")
+        and not self.rebuild_errors()["errors"])
+
+    # Désactivé, la pièce continue de suivre ses cotes, même sans les
+    # arêtes du congé ; rendu, il reprend celles qui restent.
+    pad, fillet = coins("Rayons, désactivé", (100, 60), (0, 0))
+    call("set_suppressed", features=[fillet])
+    ok, pocket = notch(pad)
+    call("set_params", feature=pad, values={"length": 30})
+    follows = abs(volume() - 1.5 * (solid - cut)) < 1e-3
+    call("set_suppressed", features=[fillet], suppressed=False)
+    report["p230_desactive_suit_la_piece"] = (
+        ok and follows
+        and abs(volume() - 1.5 * (solid - cut - eight)) < 1e-3
+        and row().get("warning") is True)
+
+    # Désactiver ce qui porte une de ses arêtes l'emporte ; le rendre le
+    # rend entier. Une configuration où il a tout perdu se retrouve.
+    pad = _bloc(self, "Rayons emportés", 100, 60)
+    ok, pocket = notch(pad.Name)
+    shape = self._require_body().Tip.Shape
+    a, b = _at(shape, 80, 60, 10), _at(shape, 0, 0, 10)
+    self.add_fillet(radius=3, edges=[a, b], radii=[{"edge": b, "radius": 8}])
+    before = volume()
+    call("set_suppressed", features=[pocket])
+    off = row().get("suppressed") is True and abs(volume() - solid) < 1e-3
+    call("set_suppressed", features=[pocket], suppressed=False)
+    report["p230_emporte_et_rendu"] = ok and off and sound(before)
+    self.delete_feature(self._require_body().Tip.Name)
+    self.add_fillet(radius=3, edges=[a, _at(shape, 80, 40, 10)],
+                    radii=[{"edge": a, "radius": 4}])
+    before = volume()
+    call("add_configuration", name="Entaille")
+    call("add_configuration", name="Sans")
+    call("delete_feature", feature=pocket)
+    lost = row()["error"] is True and abs(volume() - solid) < 1e-3
+    call("activate_configuration", name="Entaille")
+    still = row()["error"] is True and abs(volume() - solid) < 1e-3
+    call("undo")
+    call("undo")
+    report["p230_configurations"] = lost and still and sound(before)
+
+    # Réordonner : un congé ne passe pas avant ce qu'il arrondit.
+    pad = _bloc(self, "Rayons avant l'entaille", 100, 60)
+    ok, pocket = notch(pad.Name)
+    shape = self._require_body().Tip.Shape
+    a, b = _at(shape, 80, 60, 10), _at(shape, 0, 0, 10)
+    self.add_fillet(radius=3, edges=[a, b], radii=[{"edge": b, "radius": 8}])
+    before, fillet = volume(), self._require_body().Tip.Name
+    moved = call("reorder_feature", feature=fillet, target=pocket)
+    report["p230_reordonner_refuse"] = (
+        ok and moved.get("ok") is False and sound(before))

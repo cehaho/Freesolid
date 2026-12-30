@@ -507,3 +507,33 @@ def p215_barre_entre_deux_corps(self, mark, report, etat):
         dispatch(self, "add_fillet", {"radius": 500, "edges": [0]})
         .get("ok") is not True and near(volume(), 36000))
     dispatch(self, "tip_to_end", {})
+
+
+def p240_esquisse_sur_face_courbe(self, mark, report, etat):
+    mark("p240: une face courbe ne porte ni esquisse ni perçage")
+    from engine.kernel import dispatch
+
+    self.new_part("Face courbe")
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(sketch, 0, 0, 10)
+    self.sketch_finish(sketch)
+    self.add_pad(20, sketch=sketch)
+    faces = self._require_body().Tip.Shape.Faces
+    curved = next(i for i, f in enumerate(faces) if f.findPlane() is None)
+    flat = next(i for i, f in enumerate(faces) if f.findPlane() is not None)
+    count = len(self._doc.Objects)
+
+    def refused(op, params):
+        said = dispatch(self, op, params)
+        return (said.get("ok") is not True
+                and "face plane" in str(said.get("error"))
+                and len(self._doc.Objects) == count)
+
+    report["p240_refus_en_clair"] = (
+        refused("sketch_start", {"face": curved})
+        and refused("add_hole", {"diameter": 3, "face": curved,
+                                 "points": [[10, 0, 10]]}))
+    centre = faces[flat].CenterOfMass
+    drilled = dispatch(self, "add_hole", {
+        "diameter": 3, "face": flat, "points": [list(centre)]})
+    report["p240_face_plane_acceptee"] = drilled.get("ok") is True

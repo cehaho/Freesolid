@@ -6,6 +6,28 @@ import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
 import { num } from "./num.js";
 
+/** Contraintes qui couplent deux mouvements. */
+const MECHANICAL = ["engrenages", "cremaillere", "vis", "courroie"];
+
+/** Ce qui manque à une contrainte d'assemblage, sinon null. */
+export function jointProblem(v) {
+  if (!v.a || !v.b) return "Cliquez une face de chaque composant";
+  if (v.a.component === v.b.component) {
+    return "Contrainte : deux faces de deux composants différents";
+  }
+  const bad = (value) => num(value) === null || num(value) < 0;
+  if (v.type === "angle") return num(v.angle) === null ? "Angle invalide" : null;
+  if (v.type === "distance") {
+    return bad(v.distance)
+      ? "Distance : un nombre positif ou nul"
+      : null;
+  }
+  if (!MECHANICAL.includes(v.type)) return null;
+  const two = ["engrenages", "courroie"].includes(v.type);
+  return bad(v.distance) || (two && bad(v.distance2))
+    ? "Rayons et pas : des nombres positifs" : null;
+}
+
 /** Un pas de la vue éclatée, vers 0 ou 1. */
 export function explodeStep(factor, target, step = 0.06) {
   if (factor === target) return factor;
@@ -296,23 +318,17 @@ export function installAssembly(ctx) {
   // Le dialogue de fichiers, comme pour ouvrir : une pièce après l'autre,
   // Annuler termine. La suivante arrive à côté des autres (moteur).
   async function insertComponents() {
-    let left = 0; // corps restés hors de l'assemblage : dit sous le dialogue
-    const leftOut = () => t("Un seul corps inséré : {k} autre(s) corps de "
-      + "cette pièce restent hors de l'assemblage.", { k: left });
     for (;;) {
       const first = !ctx.assemblyState?.components.length;
-      if (left) say(leftOut(), true);
-      else say(first
+      say(first
         ? "Premier composant : il sera fixé à l'origine"
         : "Composant suivant — Annuler pour terminer");
       const path = await ctx.pickFile?.("component");
       if (!path) {
-        if (!left) say("À jour.");
+        say("À jour.");
         return;
       }
-      const inserted = call("insert_component", { path });
-      await refreshAssembly(inserted);
-      left = (await inserted.catch(() => null))?.left_out ?? 0;
+      await refreshAssembly(call("insert_component", { path }));
     }
   }
 
@@ -521,28 +537,19 @@ export function installAssembly(ctx) {
   /** Panneau de contrainte ; `joint` (``joint_params``) : on la modifie. */
   function openJointPanel(joint = null) {
     const limit = (value) => (value == null ? "" : String(value));
-    const MECHANICAL = ["engrenages", "cremaillere", "vis", "courroie"];
     const build = (v) => {
-      if (!v.a || !v.b || v.a.component === v.b.component) return null;
+      if (jointProblem(v)) return null;
       const params = {
         component1: v.a.component, component2: v.b.component,
         sub1: `Face${v.a.face + 1}`, sub2: `Face${v.b.face + 1}`,
         type: v.type,
       };
       if (v.flip) params.flip = true;
-      if (v.type === "angle") {
-        const a = num(v.angle);
-        if (a === null) return null;
-        params.angle = a;
-      }
+      if (v.type === "angle") params.angle = num(v.angle);
       if (v.type === "distance" || MECHANICAL.includes(v.type)) {
-        const d = num(v.distance);
-        if (d === null || d < 0) return null;
-        params.distance = d;
+        params.distance = num(v.distance);
         if (["engrenages", "courroie"].includes(v.type)) {
-          const d2 = num(v.distance2);
-          if (d2 === null || d2 < 0) return null;
-          params.distance2 = d2;
+          params.distance2 = num(v.distance2);
         }
       }
       // Limites optionnelles : champ vide = pas de limite. Celles d'un
@@ -594,12 +601,14 @@ export function installAssembly(ctx) {
               showIf: (v) => ["coincidente", "concentrique", "parallele",
                 "distance", "tangente", "pivot", "cylindrique",
                 "glissiere"].includes(v.type) },
-            { type: "number", key: "distance",
-              label: t("Distance / rayon 1 / pas"),
-              value: joint?.distance || (joint?.type === "distance" ? 0 : 10),
-              unit: "mm", min: 0,
-              showIf: (v) => v.type === "distance"
-                || MECHANICAL.includes(v.type) },
+            // Une seule valeur, nommée selon la contrainte.
+            ...[["Distance", ["distance"]],
+                ["Rayon 1", ["engrenages", "courroie"]],
+                ["Rayon primitif", ["cremaillere"]],
+                ["Pas", ["vis"]]].map(([label, types]) => (
+              { type: "number", key: "distance", label: t(label),
+                value: joint?.distance || (joint?.type === "distance" ? 0 : 10),
+                unit: "mm", min: 0, showIf: (v) => types.includes(v.type) })),
             { type: "number", key: "distance2", label: t("Rayon 2"),
               value: joint?.distance2 || 10,
               unit: "mm", min: 0,
@@ -637,15 +646,24 @@ export function installAssembly(ctx) {
       ],
       note: t("Le solveur natif repositionne les composants — le premier " +
             "inséré est fixé."),
+      hint: (v) => {
+        const problem = jointProblem(v);
+        return problem && (!v.a || !v.b)
+          ? { text: problem, tone: "guide" } : problem;
+      },
       onApply: (v) => {
         const params = build(v);
-        if (!params) {
-          say("Contrainte : deux faces de deux composants différents", true);
-          return;
-        }
-        refreshAssembly(joint
+        const sent = joint
           ? call("edit_joint", { joint: joint.joint, ...params })
-          : call("add_joint", params));
+          : call("add_joint", params);
+        // Refusée par le moteur : le panneau revient avec la saisie, le
+        // message reste dans la barre d'état.
+        sent.catch(() => {
+          if (panel.active) return;
+          openJointPanel(joint);
+          panel.restore(v);
+        });
+        refreshAssembly(sent);
       },
     });
   }

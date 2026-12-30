@@ -29,7 +29,8 @@
 //       { type: "select", key, options: [[value, label, disabled?]…], value,
 //         label?,
 //         clears? — clé d'une zone que ce choix vide (un plan d'origine
-//         choisi remplace la face) }
+//         choisi remplace la face) ; zone remplie, la liste n'affiche
+//         aucun choix }
 //       { type: "check",  key, label, value }
 //       { type: "selection", key, label?, hint?, value?, accepts?, multiple?,
 //         allows?(pick) — faux : la zone n'absorbe pas ce choix ;
@@ -394,6 +395,20 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     else if (!silent) spec.onCancel?.();
   }
 
+  /** OK : tant que la commande dit ce qui manque (`hint`), le panneau
+   *  reste ouvert avec sa saisie, et le message part aussi dans la barre
+   *  d'état. */
+  function submit() {
+    if (!active) return;
+    const missing = panelNotice(active.spec.hint?.({ ...active.values }));
+    if (missing) {
+      updateHint();
+      say?.(missing.text, true);
+      return;
+    }
+    close(true);
+  }
+
   function onKey(event) {
     // Une saisie flottante (boîte de cote) gère ses propres touches.
     if (event.target?.closest?.("[data-own-keys]")) return;
@@ -412,7 +427,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         event.target.select?.(); // la valeur est prise : on la montre
         return;
       }
-      close(true);
+      submit();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -653,7 +668,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     if (!spec.noApply) {
       const ok = el("button", "pok", "✓");
       ok.title = t("OK (Entrée)");
-      ok.addEventListener("click", () => close(true));
+      ok.addEventListener("click", submit);
       head.append(ok);
     }
     const cancel = el("button",
@@ -849,6 +864,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
           ? value.items.map((i) => i.label).join(" → ")
           : t("{n} profils : ", { n: value.items.length })
             + value.items.map((i) => i.label).join(" → ");
+      } else if (value.kind === "otheredge") {
+        box.textContent = `${value.label} · `
+          + t("Arête {n}", { n: value.edges[0] });
       } else if (value.kind === "edges") {
         const faces = value.faces ?? [];
         const count = value.edges.length + faces.length;
@@ -912,6 +930,10 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         select.append(option);
       }
       select.value = values[row.key];
+      // La zone remplie l'emporte : la liste n'affiche aucun choix.
+      if (row.clears && selectionFilled(values[row.clears])) {
+        select.selectedIndex = -1;
+      }
       select.addEventListener("change", () => {
         values[row.key] = select.value;
         if (row.clears) values[row.clears] = null;
@@ -1229,7 +1251,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       return fields.length > 0;
     },
     /** OK, comme le bouton ✓ — sans effet sur un panneau d'information. */
-    apply: () => { if (active && !active.spec.noApply) close(true); },
+    apply: () => { if (active && !active.spec.noApply) submit(); },
     notifyPick,
     addPicks,
     invalidateSelections,

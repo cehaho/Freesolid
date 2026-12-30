@@ -10,7 +10,7 @@
  "1er dièdre": "First angle",
  "Feuille": "Sheet",
  "Mise en plan : ouvrez d'abord une pièce": "Drawing: open a part first",
- "Orientation de la vue — toutes les vues standard, dessous compris (Espace)": "View orientation \u2014 all standard views, bottom included (Space)",
+ "Orientation de la vue — toutes les vues standard, dessous compris (Espace)": "View orientation — all standard views, bottom included (Space)",
  "Répétition pilotée par table": "Table driven pattern",
  "Répétition pilotée par table — une copie des fonctions par ligne de décalages X, Y, Z": "Table driven pattern — a copy of the features per row of X, Y, Z offsets",
  "Rép. par table": "Table pattern",
@@ -159,7 +159,6 @@
  "Direction": "Direction",
  "Direction 1": "Direction 1",
  "Distance": "Distance",
- "Distance / rayon 1 / pas": "Distance / radius 1 / pitch",
  "Distance {a} ↔ {b} : {d} mm": "Distance {a} ↔ {b}: {d} mm",
  "Double-clic : ouvrir les équations": "Double-click: open equations",
  "Décalage": "Offset",
@@ -622,7 +621,6 @@
  "Importé — {n} solide(s), la forme est la base du corps.": "Imported — {n} solid(s), the shape is the base of the body.",
  "Importé — {n} solides, chacun base de son propre corps.": "Imported — {n} solids, each the base of its own body.",
  "Fichier de l'atelier Part : ses cotes et ses booléennes ne sont pas reprises.": "Part workbench file: its dimensions and booleans are not carried over.",
- "Un seul corps inséré : {k} autre(s) corps de cette pièce restent hors de l'assemblage.": "Only one body inserted: {k} other bod(ies) of this part stay out of the assembly.",
  "{k} corps illisible(s) laissé(s) de côté.": "{k} unreadable bod(ies) left out.",
  "Ouvert — {n} corps dans le fichier.": "Opened — {n} bodies in the file.",
  "Ouvert.": "Opened.",
@@ -1770,5 +1768,10 @@
  "Elle ne suit plus son fichier": "It no longer follows its file",
  "Suivre le fichier": "Follow the file",
  "Choisir un autre fichier…": "Choose another file…",
- "Ses corps rejoignent la pièce, qui les met à jour quand l'autre fichier change. Elle s'ouvre aussi sans lui.": "Its bodies join the part, which updates them when the other file changes. It also opens without it."
+ "Ses corps rejoignent la pièce, qui les met à jour quand l'autre fichier change. Elle s'ouvre aussi sans lui.": "Its bodies join the part, which updates them when the other file changes. It also opens without it.",
+ "Rayon 1": "Radius 1",
+ "Rayon primitif": "Pitch radius",
+ "Cliquez une face de chaque composant": "Click a face of each component",
+ "Distance : un nombre positif ou nul": "Distance: zero or a positive number",
+ "Rayons et pas : des nombres positifs": "Radii and pitch: positive numbers"
 }
