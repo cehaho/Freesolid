@@ -161,11 +161,11 @@ class TreeMixin:
             swept = self._swept_spec(obj)
             if swept is not None:
                 # Lissage, balayage : toutes leurs esquisses (sections,
-                # trajectoire) se rangent sous eux, comme dans les
+                # trajectoire, guides) se rangent sous eux, comme dans les
                 # modeleurs courants — pas seulement le premier profil.
                 links = swept.get("profiles") or [
                     swept.get(key) for key in ("profile", "spine", "guide")]
-                for link in links:
+                for link in links + swept.get("guides", []):
                     if link and not link.get("curve"):
                         consumed.setdefault(link["name"], obj.Name)
         for obj in self._doc.Objects:
@@ -1639,13 +1639,17 @@ class TreeMixin:
         vertices, triangles = face.tessellate(float(deviation))
         points = [(v.x, v.y, v.z) for v in vertices]
         planar = is_plane_surface(face)
+        spline = is_bspline_surface(face)
+        nodes = self._mesh_uv(face) if spline else {}
         normals = []
         for vertex in vertices:
             if planar and normals:
                 normals.append(normals[0])
                 continue
             try:
-                u, v = surface_uv(face, vertex.x, vertex.y, vertex.z)
+                u, v = (nodes.get((round(vertex.x, 5), round(vertex.y, 5),
+                                   round(vertex.z, 5)))
+                        or surface_uv(face, vertex.x, vertex.y, vertex.z))
                 normal = face.normalAt(u, v)
                 if hasattr(normal, "normalize"):
                     normal = normal.normalize()
@@ -1657,7 +1661,30 @@ class TreeMixin:
                                     float(normal.z)))
             except Exception:
                 normals.append((0.0, 0.0, 1.0))
-        return (face_id, points, triangles, normals), is_bspline_surface(face)
+        return (face_id, points, triangles, normals), spline
+
+    @staticmethod
+    def _mesh_uv(face):
+        """``position arrondie -> (u, v)`` des nœuds que le maillage de la
+        face garde ; vide s'il n'en a pas. Projeter un sommet sur une
+        surface spline prend 2 ms : des secondes par face. Vide aussi pour
+        une surface à plis : sur un pli, le côté dont on prend la normale
+        reste celui de la projection."""
+        try:
+            surface = face.Surface
+            if (max(surface.getUMultiplicities()[1:-1], default=0)
+                    >= surface.UDegree
+                    or max(surface.getVMultiplicities()[1:-1], default=0)
+                    >= surface.VDegree):
+                return {}
+            nodes = face.getUVNodes()
+        except Exception:
+            return {}
+        out = {}
+        for u, v in nodes:
+            p = face.valueAt(u, v)
+            out[round(p.x, 5), round(p.y, 5), round(p.z, 5)] = u, v
+        return out
 
     @staticmethod
     def _mark_face_solid(group, solid_of):

@@ -1257,12 +1257,13 @@ class SolidsMixin:
 
     def add_loft(self, sketches, subtractive=False, ruled=False,
                  closed=False, merge=True, body=None, bodies=None,
-                 start="none", end="none"):
+                 start="none", end="none", guides=()):
         """Lissage (ou enlèvement) entre plusieurs profils —
         typiquement des esquisses posées sur des plans de référence.
         ``start``, ``end`` : « normal » fait partir la matière du premier
         profil, ou arriver sur le dernier, perpendiculairement à son plan
-        (``engine/loftends.py``).
+        (``engine/loftends.py``). ``guides`` : esquisses ou courbes 3D par
+        où passe la matière (``engine/loftguides.py``).
         ``merge``, ``body``, ``bodies`` : comme l'extrusion
         (``_result_body``) ; un enlèvement creuse le corps actif, et
         ``bodies`` ou, sans liste, les corps qu'il traverse
@@ -1276,7 +1277,10 @@ class SolidsMixin:
             raise KernelError("un lissage demande au moins deux profils")
         ends = {"start": start, "end": end}
         self._check_loft_ends(ends, ruled, closed)
+        self._check_loft_guides(guides, ends, ruled, closed)
         profiles = [self._get_sketch(str(n)) for n in sketches]
+        guides = self._loft_guide_names(guides or [],
+                                        [p.Name for p in profiles])
         if subtractive:
             body, made, fused = active, False, []
         else:
@@ -1305,9 +1309,10 @@ class SolidsMixin:
             loft.Label = label_for_type(type_id, self.lang)
             self._own_thin_helpers(loft, helpers)
             helpers += self._set_loft_ends(loft, ends)
+            helpers += self._set_loft_guides(loft, guides)
             helpers += self._fuse_result(body, loft, fused)
             self._recompute()
-            self._check_loft_result(loft, ends)
+            self._check_loft_result(loft, ends, guides)
             if subtractive:
                 self._cut_others(body, loft, bodies)
         except Exception:
@@ -1507,7 +1512,9 @@ class SolidsMixin:
         target = self._as_object(link)
         if (getattr(target, "TypeId", "") == "PartDesign::SubShapeBinder"
                 and getattr(target, "FreeSolidThinOwner", "") == obj.Name):
-            support = getattr(target, "Support", None) or []
+            support = getattr(target, "Support", None)
+            if not support:
+                return target  # une section calculée d'un lissage guidé
             first = support[0] if isinstance(support, list) else support
             return self._as_object(first)
         return target
@@ -1535,7 +1542,9 @@ class SolidsMixin:
                 return None
             return {"kind": "loft", "profiles": profiles,
                     "ruled": bool(obj.Ruled), "closed": bool(obj.Closed),
-                    **self._loft_ends(obj)}
+                    **self._loft_ends(obj),
+                    "guides": [entry(link)
+                               for link in self._loft_guides(obj)]}
         if getattr(obj, "Sections", None):
             return None
         profile, spine = entry(obj.Profile), entry(obj.Spine)
@@ -1605,15 +1614,16 @@ class SolidsMixin:
 
     def _set_swept_params(self, obj, values):
         """``set_params`` d'un lissage — ``profiles`` (noms d'esquisses, dans
-        l'ordre du lissage), ``ruled``, ``closed``, ``start``, ``end`` — ou
-        d'un balayage — ``profile``, ``spine``, ``orientation``, ``guide``,
+        l'ordre du lissage), ``ruled``, ``closed``, ``start``, ``end``,
+        ``guides`` — ou d'un balayage — ``profile``, ``spine``, ``orientation``, ``guide``,
         ``corner``. Une esquisse d'un autre corps entre par un liant caché,
         comme à la création ; celui d'un profil retiré part.
         Les autres clés (corps concernés, « Fusionner ») suivent par
         ``set_params``. Tout ou rien."""
         from engine.kernel import KernelError, _explain
         loft = "Loft" in obj.TypeId
-        keys = (("profiles", "ruled", "closed", "start", "end") if loft
+        keys = (("profiles", "ruled", "closed", "start", "end", "guides")
+                if loft
                 else self._SWEEP_PICKS)
         values = dict(values)
         picks = {key: values.pop(key) for key in keys if key in values}
@@ -1621,10 +1631,22 @@ class SolidsMixin:
         props = (("Profile", "Sections", "Ruled", "Closed") if loft
                  else ("Profile", "Spine", "AuxiliarySpine",
                        "AuxiliaryCurvilinear", "Mode", "Transition"))
+        if loft and self._loft_sources(obj):
+            props += (self._GUIDE_PROFILES, self._GUIDE_CURVES,
+                      self._GUIDE_KEY)
         saved = [(prop, getattr(obj, prop)) for prop in props]
+        if loft and not self._loft_sources(obj):
+            saved += [(self._GUIDE_PROFILES, []), (self._GUIDE_CURVES, [])]
         made = []
         try:
             if loft:
+                guides = [entry["name"] for entry in
+                          (self._swept_spec(obj) or {}).get("guides", [])]
+                before = [self._swept_source(obj, link).Name
+                          for link in self._loft_links(obj)]
+                if {"profiles", "start", "end", "guides"} & set(picks):
+                    # Les profils reprennent leur place, le temps de choisir.
+                    self._set_loft_guides(obj, [])
                 ends = {**self._loft_ends(obj), **{
                     side: picks[side] for side in ("start", "end")
                     if side in picks}}
@@ -1654,8 +1676,13 @@ class SolidsMixin:
                                 "{} : booléen attendu".format(key))
                         setattr(obj, prop, picks[key])
                 self._check_loft_ends(ends, obj.Ruled, obj.Closed)
-                if {"profiles", "start", "end"} & set(picks):
+                wanted = picks.get("guides", guides) or []
+                self._check_loft_guides(wanted, ends, obj.Ruled, obj.Closed)
+                wanted = self._loft_guide_names(
+                    wanted, [str(n) for n in names or before])
+                if {"profiles", "start", "end", "guides"} & set(picks):
                     made += self._set_loft_ends(obj, ends)
+                    made += self._set_loft_guides(obj, wanted)
             else:
                 spec = self._swept_spec(obj) or {}
                 profile = str(picks.get("profile")
@@ -1693,7 +1720,7 @@ class SolidsMixin:
             else:
                 self._recompute()
             if loft:
-                self._check_loft_result(obj, ends)
+                self._check_loft_result(obj, ends, wanted)
         except Exception as exc:  # noqa: BLE001
             if not loft:
                 exc = self._sweep_failure(obj, exc)
@@ -1722,6 +1749,7 @@ class SolidsMixin:
                 [obj.Profile] + list(getattr(obj, "Sections", None) or [])
                 + [getattr(obj, "Spine", None),
                    getattr(obj, "AuxiliarySpine", None)]}
+        used |= set(self._loft_sources(obj)) if loft else set()
         dropped = [h for h in self._swept_helpers(obj) if h not in used]
         # Une copie d'extrémité avant l'esquisse liée qu'elle suit.
         ends_dropped = loft and self._drop_loft_ends(obj)

@@ -125,6 +125,7 @@ class EquationsMixin:
             return self._set_thin_wall(obj, thin)
         if (obj.TypeId in self._SWEPT_TYPES and set(values) & {
                 "profiles", "ruled", "closed", "start", "end",
+                "guides",
                 *self._SWEEP_PICKS}):
             # Un lissage ou un balayage : ses profils, sa trajectoire ; les
             # corps concernés et « Fusionner » suivent.

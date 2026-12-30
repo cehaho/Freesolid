@@ -22,7 +22,10 @@ class LoftEndsMixin:
 
     def _loft_links(self, obj):
         """Les profils d'un lissage, dans l'ordre, sans les copies cachées
-        de ses extrémités."""
+        de ses extrémités ni les sections calculées sur ses guides."""
+        guided = getattr(obj, self._GUIDE_PROFILES, None)
+        if guided:
+            return list(guided)
         links = [obj.Profile] + list(obj.Sections or [])
         return [link for link in links
                 if not getattr(self._as_object(link), self._LOFT_END, "")]
@@ -43,11 +46,16 @@ class LoftEndsMixin:
             copy.MakeFace = False
         return copy
 
-    def _check_loft_result(self, obj, ends):
-        """Refuse un solide abîmé par une extrémité contrainte : le noyau
+    def _check_loft_result(self, obj, ends, guides=()):
+        """Refuse un solide abîmé par une extrémité ou une guide : le noyau
         rate parfois, sans le dire, un enlèvement qui frôle une paroi."""
         from engine.kernel import KernelError
-        if "normal" in ends.values() and not obj.Shape.isValid():
+        if obj.Shape.isValid():
+            return
+        if guides:
+            raise KernelError("le modeleur rate cette forme avec ces courbes "
+                              "guides : écartez-les des parois voisines")
+        if "normal" in ends.values():
             raise KernelError(
                 "le modeleur rate cette forme avec des extrémités "
                 "contraintes : essayez sans, ou écartez les profils des "

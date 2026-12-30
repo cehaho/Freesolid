@@ -97,6 +97,9 @@ class ClipboardMixin:
         from engine.kernel import KernelError
         if source.TypeId not in self._MULTI_PROFILE_TYPES:
             return []
+        if self._loft_guides(source):
+            raise KernelError("un lissage à courbes guides ne se colle pas "
+                              "encore")
 
         def sketch_of(link, refusal):
             obj = self._as_object(link)

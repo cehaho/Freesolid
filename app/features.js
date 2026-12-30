@@ -52,6 +52,8 @@ export {
   holeSamePlane, holeSamePosition,
   loftEndGroups,
   loftEnds,
+  loftGuideGroup,
+  loftGuides,
   loftOptionRows,
   loftOptionValues,
   loftProfilesPick,

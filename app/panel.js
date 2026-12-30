@@ -841,6 +841,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         const labels = value.items.map((i) => i.label).join(", ");
         box.textContent = value.items.length <= 2 ? labels
           : t("{n} fonctions : ", { n: value.items.length }) + labels;
+      } else if (value.items && row.unordered) {
+        // Courbes guides : une liste, sans ordre.
+        box.textContent = value.items.map((i) => i.label).join(", ");
       } else if (value.items) {
         box.textContent = value.items.length <= 2
           ? value.items.map((i) => i.label).join(" → ")

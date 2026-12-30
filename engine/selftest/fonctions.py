@@ -9438,3 +9438,245 @@ def p220_extremites_du_lissage(self, mark, report, etat):
             "grazing": grazing, "removed": joined - body.Shape.Volume,
             "linked": linked.get("error"), "hollow": hollow, "far": far,
             "gone": gone.get("error"), "pasted": pasted.get("error")}
+
+
+def p235_courbes_guides_du_lissage(self, mark, report, etat):
+    mark("p235: un lissage passe par ses courbes guides")
+    import math
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def edit(obj, **values):
+        return dispatch(self, "set_params",
+                        {"feature": obj.Name, "values": values})
+
+    def refused(answer, text):
+        return answer.get("ok") is False and text in (answer["error"] or "")
+
+    def plane(z):
+        self.add_datum_plane(base="XY", offset=z)
+        return [o for o in self._doc.Objects
+                if o.TypeId == "PartDesign::Plane"][-1]
+
+    def sketch(draw, datum=None, on="XY"):
+        name = (self.sketch_start(datum=datum.Name) if datum
+                else self.sketch_start(plane=on))["sketch"]
+        draw(name)
+        self.sketch_finish(name)
+        return name
+
+    def circle(*radii):
+        return lambda name: [self.sketch_add_circle(name, 0, 0, r)
+                             for r in radii]
+
+    def square(half):
+        return lambda name: self.sketch_add_rectangle(name, -half, -half,
+                                                      half, half)
+
+    def curve(*points):
+        return lambda name: self.sketch_add_spline(
+            name, [list(p) for p in points])
+
+    def bulge(on, side, low, middle, high, top=40.0):
+        """Une guide sur le plan ``on`` : écartée de ``low``, ``middle``
+        puis ``high`` de l'axe."""
+        points = [(side * low, 0.0), (side * middle, top / 2),
+                  (side * high, top)]
+        return sketch(curve(*points), on=on)
+
+    def across(shape, z):
+        """Largeurs en X et Y, aire de la section à la hauteur ``z``."""
+        import Part
+        wires = shape.slice(self._app().Vector(0, 0, 1), z)
+        faces = [Part.Face(w) for w in wires]
+        big = max(faces, key=lambda f: f.Area)
+        points = [p for w in big.Wires for e in w.Edges
+                  for p in e.discretize(400)]
+        return (max(p.x for p in points) - min(p.x for p in points),
+                max(p.y for p in points) - min(p.y for p in points),
+                2 * big.Area - sum(f.Area for f in faces))
+
+    def followed(shape, *names):
+        """Plus grand écart entre les guides et la surface."""
+        import Part
+        worst = 0.0
+        for name in names:
+            for edge in self._doc.getObject(name).Shape.Edges:
+                for p in edge.discretize(25):
+                    worst = max(worst, min(
+                        face.distToShape(Part.Vertex(p))[0]
+                        for face in shape.Faces))
+        return worst
+
+    def names(obj):
+        spec = self._swept_spec(obj)
+        return ([p["name"] for p in spec["profiles"]],
+                [g["name"] for g in spec["guides"]])
+
+    def near(value, wanted, gap=0.02):
+        return abs(value - wanted) <= gap
+
+    def clean():
+        return not any("Invalid" in (o.State or ())
+                       for o in self._doc.Objects)
+
+    # Un rond : une guide le tire de son côté, deux en font un ovale,
+    # quatre le gardent rond. Un carré garde ses arêtes droites.
+    self.new_part("Lissage guidé")
+    body = self._require_body()
+    top = plane(40)
+    a, b = sketch(circle(10)), sketch(circle(10), top)
+    right, left = bulge("XZ", 1, 10, 16, 10), bulge("XZ", -1, 10, 16, 10)
+    front, back = bulge("YZ", 1, 10, 16, 10), bulge("YZ", -1, 10, 16, 10)
+    self.add_loft([a, b], guides=[right])
+    loft = body.Tip
+    one = across(body.Shape, 20)
+    one_ok = (near(one[0], 26) and near(one[1], 20)
+              and followed(body.Shape, right) < 0.01)
+    bare = len(self._doc.Objects)
+    two = edit(loft, guides=[right, left])
+    oval = across(body.Shape, 20)
+    four = edit(loft, guides=[right, left, front, back])
+    wide = across(body.Shape, 20)
+    report["p235_ronds"] = (
+        one_ok and two.get("ok") is True and four.get("ok") is True
+        and near(oval[0], 32) and near(oval[1], 20)
+        and near(wide[0], 32) and near(wide[1], 32)
+        and near(wide[2], math.pi * 256, 0.1)
+        and followed(body.Shape, right, left, front, back) < 0.01
+        and body.Shape.isValid() and len(body.Shape.Faces) == 3
+        and len(self._doc.Objects) == bare and clean()
+        and names(loft) == ([a, b], [right, left, front, back])) or {
+            "un": one, "deux": oval, "quatre": wide,
+            "refus": [two.get("error"), four.get("error")]}
+
+    # Les normales affichées viennent du maillage, sans projection.
+    from engine.surfaces import surface_uv
+    self.tessellate()
+    side = next(f for f in body.Shape.Faces
+                if "BSpline" in f.Surface.TypeId)
+    points, _ = side.tessellate(0.1)
+    (_, _, _, normals), _ = self._face_mesh(side, 0, 0.1)
+    gap = max((self._app().Vector(*n)
+               - side.normalAt(*surface_uv(side, *p))).Length
+              for p, n in list(zip(points, normals))[::20])
+    report["p235_normales"] = (len(self._mesh_uv(side)) >= len(points)
+                               and gap < 1e-6) or gap
+
+    # Refus : une guide qui ne touche pas, un angle vif, deux fois la
+    # même, un profil, une contrainte aux extrémités. Rien ne bouge.
+    volume = body.Shape.Volume
+    report["p235_refus"] = (
+        refused(edit(loft, start="normal"), "guides")
+        and refused(edit(loft, ruled=True), "guides")
+        and refused(edit(loft, guides=[right, right]), "qu'une fois")
+        and refused(edit(loft, guides=[a]), "profils")
+        and names(loft) == ([a, b], [right, left, front, back])
+        and near(body.Shape.Volume, volume, 1e-6) and clean()
+        and len(self._doc.Objects) == bare)
+    self.new_part("Guides refusées")
+    body = self._require_body()
+    top = plane(40)
+    a, b = sketch(circle(10)), sketch(circle(10), top)
+    short = bulge("XZ", 1, 10, 16, 11)
+    kink = sketch(lambda n: (self.sketch_add_line(n, 10, 0, 18, 17),
+                             self.sketch_add_line(n, 18, 17, 10, 40)),
+                  on="XZ")
+    count = len(self._doc.Objects)
+    away = dispatch(self, "add_loft", {"sketches": [a, b],
+                                       "guides": [short]})
+    sharp = dispatch(self, "add_loft", {"sketches": [a, b],
+                                        "guides": [kink]})
+    report["p235_guides_refusees"] = (
+        refused(away, "ne touche pas") and refused(sharp, "angle vif")
+        and len(self._doc.Objects) == count and clean()) or [
+            away.get("error"), sharp.get("error")]
+
+    # Carré vers rond, trois profils, un tube : une guide cotée se
+    # modifie, le plan du haut bouge, la guide ne touche plus.
+    self.new_part("Lissage guidé suivi")
+    body = self._require_body()
+    top, middle = plane(40), plane(20)
+    a, b = sketch(square(10)), sketch(circle(12), top)
+    c = sketch(circle(14), middle)
+    side = bulge("XZ", 1, 10, 14, 12)
+    self.add_loft([a, c, b], guides=[side])
+    loft = body.Tip
+    three = (body.Shape.isValid() and followed(body.Shape, side) < 0.02
+             and near(across(body.Shape, 20)[0], 28, 0.05))
+    plain = edit(loft, guides=[])
+    empty = names(loft) == ([a, c, b], []) and not self._swept_helpers(loft)
+    pair = edit(loft, profiles=[a, b], guides=[side])
+    before = body.Shape.Volume
+    knots = self._doc.getObject(side)
+    index, spline = next((i, g) for i, g in enumerate(knots.Geometry)
+                         if "BSpline" in g.TypeId)
+    grown = [self._app().Vector(p.x * (1.3 if 5 < p.y < 35 else 1), p.y, 0)
+             for p in spline.getPoles()]
+    larger = spline.copy()
+    for i, p in enumerate(grown):
+        larger.setPole(i + 1, p)
+    for _ in range(len(knots.Constraints)):
+        knots.delConstraint(0)
+    knots.delGeometry(index)
+    knots.addGeometry(larger, False)
+    self._recompute()
+    follows = (body.Shape.Volume > before + 10
+               and followed(body.Shape, side) < 0.02)
+    lost = edit(top, offset=60)
+    handle, path = tempfile.mkstemp(suffix=".FCStd")
+    os.close(handle)
+    volume = body.Shape.Volume
+    self.save_part(path)
+    self.open_part(path)
+    os.unlink(path)
+    body = self._require_body()
+    loft = body.Tip
+    report["p235_suit"] = (
+        three and plain.get("ok") is True and empty
+        and pair.get("ok") is True and follows
+        and refused(lost, "guide") and near(body.Shape.Volume, volume, 1e-6)
+        and names(loft) == ([a, b], [side]) and clean()) or {
+            "trois": three, "sans": plain.get("error"), "vide": empty,
+            "deux": pair.get("error"), "suit": follows,
+            "perdue": lost.get("error"), "noms": names(loft)}
+
+    # Un tube et sa guide extérieure ; « Fusionner » décochée puis
+    # recochée ; profils et courbe 3D venus d'ailleurs ; enlèvement.
+    self.new_part("Lissage guidé ailleurs")
+    body = self._require_body()
+    self.add_pad(5, sketch=sketch(square(20)))
+    low, high = plane(5), plane(45)
+    a, b = sketch(circle(10, 6), low), sketch(circle(12, 6), high)
+    rail = self.add_curve3d([[10, 0, 5], [17, 0, 25], [12, 0, 45]],
+                            spline=True)["surfaces"][-1]["name"]
+    made = dispatch(self, "add_loft", {"sketches": [a, b],
+                                       "guides": [rail]})
+    loft = body.Tip
+    joined = body.Shape.Volume
+    holed = near(across(body.Shape, 25)[0], 28, 0.1)
+    out = edit(loft, merge=False)
+    alone = loft.getParentGeoFeatureGroup()
+    apart = (alone is not body and names(loft) == ([a, b], [rail])
+             and followed(alone.Shape, rail) < 0.02)
+    again = edit(loft, merge=True)
+    whole = near(sum(s.Volume for s in self._require_body().Shape.Solids),
+                 joined, 0.01)
+    self.add_body()
+    other = self._require_body()
+    self.add_pad(60, sketch=sketch(square(30)))
+    solid = other.Shape.Volume
+    cut = dispatch(self, "add_loft", {
+        "sketches": [a, b], "guides": [rail], "subtractive": True,
+        "bodies": [other.Name]})
+    hollow = solid - other.Shape.Volume
+    tool = other.Tip.AddSubShape.Volume
+    report["p235_ailleurs"] = (
+        made.get("ok") is True and holed and out.get("ok") is True and apart
+        and again.get("ok") is True and whole and cut.get("ok") is True
+        and near(hollow, tool, 1) and hollow > 10000 and clean()) or {
+            "cree": made.get("error"), "largeur": holed,
+            "sorti": out.get("error"), "seul": apart,
+            "revenu": again.get("error"), "entier": whole,
+            "creuse": cut.get("error"), "enleve": hollow, "outil": tool}

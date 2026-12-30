@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  loftEndGroups, loftEnds, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
+  loftEndGroups, loftEnds, loftGuideGroup, loftGuides,
+  loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
   FEATURES, sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
 } from "../../app/features.js";
 
@@ -66,6 +67,40 @@ describe("lissage réédité", () => {
     assert.deepEqual(
       loftOptionValues({ ...normal, ruled: true }, normal),
       { ruled: true, start: "none", end: "none" });
+  });
+});
+
+describe("courbes guides d'un lissage", () => {
+  const swept = { start: "none", end: "none", guides: [
+    { name: "G", label: "Guide" }, { name: "C", label: "3D", curve: true }] };
+  const zone = (...names) => ({ kind: "sketch", items: names.map(sketch) });
+
+  it("reviennent dans leur zone : rien à envoyer", () => {
+    const { value } = loftGuideGroup(swept).rows[0];
+    assert.deepEqual(value.items.map((i) => [i.kind, i.name]),
+                     [["sketch", "G"], ["surface", "C"]]);
+    assert.deepEqual(loftOptionValues({ guides: value }, swept), {});
+    assert.equal(loftGuideGroup().rows[0].value, null);
+  });
+
+  it("ajoutées, retirées : la liste entière", () => {
+    assert.deepEqual(loftOptionValues({ guides: zone("G") }, swept),
+                     { guides: ["G"] });
+    assert.deepEqual(loftOptionValues({ guides: null }, swept),
+                     { guides: [] });
+    assert.deepEqual(loftOptionValues({ guides: zone("G") }, null),
+                     { guides: ["G"] });
+  });
+
+  it("ni lissage droit, ni boucle, ni extrémité contrainte avec elles", () => {
+    const { showIf } = loftGuideGroup();
+    assert.ok(showIf({}));
+    assert.ok(!showIf({ ruled: true }));
+    assert.ok(!showIf({ start: "normal", end: "none" }));
+    const v = { guides: zone("G"), start: "normal", end: "none" };
+    assert.deepEqual(loftEnds(v), { start: "none", end: "none" });
+    assert.ok(loftEndGroups().every((g) => !g.showIf(v)));
+    assert.deepEqual(loftGuides({ ...v, closed: true }), []);
   });
 });
 
