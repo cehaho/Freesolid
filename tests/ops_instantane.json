@@ -88,6 +88,7 @@
   "get_tree": {"requis": [], "types": [], "optionnels": []},
   "graph_vocabulary": {"requis": [], "types": [], "optionnels": []},
   "insert_component": {"requis": ["path"], "types": [["path", "str"]], "optionnels": []},
+  "inserted_parts_check": {"requis": [], "types": [], "optionnels": []},
   "joint_params": {"requis": ["joint"], "types": [["joint", "str"]], "optionnels": []},
   "list_configurations": {"requis": [], "types": [], "optionnels": []},
   "list_dir": {"requis": [], "types": [], "optionnels": [["path", "str"]]},
@@ -231,6 +232,7 @@
   "tip_to_end": {"requis": [], "types": [], "optionnels": []},
   "undo": {"requis": [], "types": [], "optionnels": [["steps", "int"], ["sketch", "str"]]},
   "undo_history": {"requis": [], "types": [], "optionnels": [["sketch", "str"]]},
+  "update_inserted_part": {"requis": ["feature"], "types": [], "optionnels": []},
   "write_drawing_dxf": {"requis": ["path", "width", "height", "entities"], "types": [["path", "str"], ["width", "float"], ["height", "float"], ["entities", "list"]], "optionnels": []}
  },
  "annulables": [
@@ -395,7 +397,8 @@
   "surface_thicken",
   "surface_trim",
   "surface_untrim",
-  "tip_to_end"
+  "tip_to_end",
+  "update_inserted_part"
  ],
  "previsualisables": [
   "add_body_pattern",

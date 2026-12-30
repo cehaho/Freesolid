@@ -11,7 +11,7 @@ export function insertPartEntry(path) {
     op: "add_part",
     icon: BODY_OP_ICONS.insert,
     title: "Insérer une pièce",
-    note: "Ses corps rejoignent la pièce, qui garde leur géométrie : elle s'ouvre sans l'autre fichier.",
+    note: "Ses corps rejoignent la pièce, qui les met à jour quand l'autre fichier change. Elle s'ouvre aussi sans lui.",
     groups: () => insertGroups({}),
     build: (v) => ({ op: "add_part", params: { path, ...insertParams(v) } }),
     refresh: "part",

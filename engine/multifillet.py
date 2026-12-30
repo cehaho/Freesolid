@@ -470,8 +470,8 @@ class MultiFilletMixin:
         super()._note_picks()
         if self._doc is None or self._assembly:
             return
-        if self._fillet_doc != self._doc.Name:
-            self._fillet_picks, self._fillet_doc = {}, self._doc.Name
+        if self._fillet_doc != self._doc_key():
+            self._fillet_picks, self._fillet_doc = {}, self._doc_key()
         for owner in self._multi_fillets():
             fillet = self._frozen_steps(owner)[-1][1]
             base = getattr(fillet, "Base", None)
@@ -502,7 +502,7 @@ class MultiFilletMixin:
         la pièce ont changé. None si l'une d'elles n'y est plus."""
         from engine.pickrepair import match_picks
         noted = (self._fillet_picks or {}).get(owner.Name)
-        if noted is None or self._fillet_doc != self._doc.Name:
+        if noted is None or self._fillet_doc != self._doc_key():
             return None
         _key, count, picks, numbers = noted
         plan = {}
@@ -522,7 +522,7 @@ class MultiFilletMixin:
         ``old`` à ``new`` à l'étape ``part`` : les arêtes retenues des congés
         d'après y vont aussi. Il garde les numéros des arêtes."""
         from engine.pickrepair import match_picks
-        if (not self._fillet_picks or self._fillet_doc != self._doc.Name
+        if (not self._fillet_picks or self._fillet_doc != self._doc_key()
                 or old.isNull() or new.isNull()
                 or len(old.Edges) != len(new.Edges)):
             return

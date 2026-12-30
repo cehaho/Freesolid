@@ -130,8 +130,10 @@ export function dressupPickValues(sel, dressup) {
 
 /** Zone des faces ouvertes d'une coque qu'on réédite. */
 export function shellFacesPick(faces) {
+  // Toutes disparues : une zone vide, qui montre son aide.
+  if (!faces?.length) return null;
   return { kind: "face",
-           items: (faces ?? []).map((face) => ({ kind: "face", face })) };
+           items: faces.map((face) => ({ kind: "face", face })) };
 }
 
 /** Valeurs `set_params` des faces ouvertes : `{}` si elles n'ont pas

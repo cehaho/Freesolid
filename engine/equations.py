@@ -246,6 +246,12 @@ class EquationsMixin:
         previous = []  # (prop, ancienne expression ou None, ancienne valeur)
         if targets is not None:
             previous.append(("Base", None, obj.Base))
+            (self._picks or {}).pop(obj.Name, None)
+            if getattr(obj, "FreeSolidLostPicks", None) is not None:
+                # Re-choisis : ce qui avait disparu est oublié.
+                previous += [(prop, None, getattr(obj, prop)) for prop in (
+                    "FreeSolidLostPicks", "FreeSolidLostAll", "Suppressed")]
+                self._set_lost(obj, [])
             try:
                 obj.Base = (self._pick_base(obj), targets)
             except Exception as exc:  # noqa: BLE001
@@ -589,9 +595,11 @@ class EquationsMixin:
                 invalid = self._invalid_dressup_message(obj)
                 if invalid is not None:
                     raise KernelError(invalid)
-            if shelled and not self._settle_shell(obj):
+            if (shelled and not self._lost_all(obj)
+                    and not self._settle_shell(obj)):
                 raise KernelError(shell_too_thick_message())
             if ((draft_neutral or (draft and draft_reversed is not None))
+                    and not self._lost_all(obj)
                     and self._draft_without_effect(obj)):
                 raise KernelError(self._DRAFT_NO_EFFECT)
             if obj.TypeId in self._EXTRUDE_KINDS:
