@@ -3126,12 +3126,72 @@ class SolidsMixin:
         setattr(feature, prop, float(value))
         feature.Label = label_for_type(type_id, self.lang)
         try:
-            self._recompute()
+            self._recompute_fillet(feature)
         except KernelError:
             self._drop_failed_feature(body, doc, feature, tip)
             raise
         self._refuse_invalid_dressup(body, doc, feature, tip)
         return self.get_tree()
+
+    def _recompute_fillet(self, feature):
+        """Recalcule un congé dont on vient de choisir les arêtes. Raté, il
+        est réessayé avec les autres arcs du même cercle : un bord rond que
+        le modeleur a coupé en arcs (lissage carré vers rond) ne s'arrondit
+        pas toujours arc par arc, alors que le bord entier passe. Raté
+        encore, il garde ses arêtes et la première erreur."""
+        from engine.kernel import KernelError
+        failure = None
+        try:
+            self._recompute()
+            if self._invalid_dressup_message(feature) is None:
+                return
+        except KernelError as exc:
+            failure = exc
+        base, subs = feature.Base
+        wider = self._whole_circle_subs(base.Shape, subs)
+        if wider:
+            feature.Base = (base, wider)
+            try:
+                self._recompute()
+                if self._invalid_dressup_message(feature) is None:
+                    return
+            except KernelError:
+                pass
+            feature.Base = (base, list(subs))
+            try:
+                self._recompute()
+            except KernelError:
+                pass  # l'échec d'origine, rendu plus bas
+        if failure is not None:
+            raise failure
+
+    @staticmethod
+    def _whole_circle_subs(shape, subs):
+        """``subs`` et les arcs qui complètent, sur une même face, le cercle
+        des arcs choisis ; None s'il n'y en a pas."""
+        import Part
+        names = [str(sub).rsplit(".", 1)[-1] for sub in subs]
+        edges = list(shape.Edges)
+        chosen = {int(name[4:]) - 1 for name in names
+                  if name.startswith("Edge") and name[4:].isdigit()}
+        rounds = {i for i, e in enumerate(edges)
+                  if getattr(e.Curve, "TypeId", "") == "Part::GeomCircle"}
+
+        def same_circle(a, b):
+            return (abs(a.Radius - b.Radius) < 1e-6
+                    and (a.Center - b.Center).Length < 1e-6
+                    and a.Axis.cross(b.Axis).Length < 1e-9)
+
+        def share_face(a, b):
+            others = shape.ancestorsOfType(b, Part.Face)
+            return any(f.isSame(g) for f in shape.ancestorsOfType(a, Part.Face)
+                       for g in others)
+
+        more = [i for i in sorted(rounds - chosen)
+                if any(same_circle(edges[i].Curve, edges[j].Curve)
+                       and share_face(edges[i], edges[j])
+                       for j in chosen & rounds)]
+        return names + ["Edge{}".format(i + 1) for i in more] if more else None
 
     def _invalid_dressup_message(self, feature):
         """Refus d'un congé ou d'un chanfrein de forme invalide, ou None.

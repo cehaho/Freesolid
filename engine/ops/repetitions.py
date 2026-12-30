@@ -49,7 +49,8 @@ OPS = (
                                          "length2": float, "count2": int,
                                          "axis2": str, "edge2": int,
                                          "reversed2": bool, "angle": float,
-                                         "plane": str, "skip": list}),
+                                         "plane": str, "skip": list,
+                                         "edge_body": str}),
        undo=True, preview=True, creates="App::DocumentObjectGroup",
        no_replay="des corps entiers, pas des cotes"),
                                        # kind: linear | polar | mirror

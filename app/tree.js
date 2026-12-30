@@ -35,7 +35,7 @@ import {
   tableOffsetsValues, patternSourcesValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
-  bodyOpEditValues, bodyOpEditZone, bodyOpProblem,
+  bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
   COMBINE_TYPES, combineEditOptions, combineEditValues,
   cutOptionValues, extendPick, extendTargetValues, filletEdgesPick,
   filletEdgesValues, flattenEditValues, freeformEditValues,
@@ -908,6 +908,12 @@ export function installTree(ctx) {
   function moveBar(target) {
     const here = barState.slots[barState.current]?.target ?? null;
     if (!target || barMoving || sameBarTarget(target, here)) return;
+    // Une commande ouverte tient des arêtes et des faces de la pièce telle
+    // qu'elle est : la barre attend, la saisie n'est pas perdue.
+    if (panel.applicable) {
+      say("Terminez ou annulez d'abord la commande ouverte", true);
+      return;
+    }
     previousBarTarget = here;
     barMoving = true;
     Promise.resolve(refresh(target.op === "tip_to_end"
@@ -2877,6 +2883,8 @@ export function installTree(ctx) {
    *  encore, et l'aperçu le montre réédité. Sans la vue au rang (refusée)
    *  ni zone, seuls ses réglages se rééditent, sur la pièce d'aujourd'hui.
    *
+   *  `zone` et `groups` peuvent être des fonctions : lues une fois la
+   *  pièce à son rang, elles y prennent les noms des corps.
    *  `zone` : `{ label, row, changed(v), missing, select?() }` — `changed`
    *  rend `{}` (inchangée), les valeurs `set_params` du re-choix, ou null
    *  (vide) ; `select` donne à la vue ce que la zone contient.
@@ -2888,7 +2896,9 @@ export function installTree(ctx) {
       ? await call("rank_view", { feature: feature.name }).catch(() => null)
       : null;
     if (atRank) await refresh(Promise.resolve(atRank));
-    const pick = atRank ? zone : null;
+    const read = (part) => (typeof part === "function" ? part() : part);
+    const pick = atRank ? read(zone) : null;
+    const ownGroups = read(groups);
     const build = (v) => {
       const own = values(v);
       if (own === null || !pick) return own;
@@ -2908,8 +2918,8 @@ export function installTree(ctx) {
       icon,
       title: title ?? feature.label,
       ...(note ? { note } : {}),
-      groups: pick?.after ? [...groups, ...zoneGroups]
-        : [...zoneGroups, ...groups],
+      groups: pick?.after ? [...ownGroups, ...zoneGroups]
+        : [...zoneGroups, ...ownGroups],
       hint: (v) => (build(v) ? null : missing(v)),
       onChange: (v, how) => {
         onValues?.(v);
@@ -3059,20 +3069,21 @@ export function installTree(ctx) {
     const { body_op: kind, op_state: state } = feature;
     return editAtRank(feature, {
       icon: BODY_OP_ICONS[kind],
-      ...(kind === "insert" ? {} : { zone: {
+      ...(kind === "insert" ? {} : { zone: () => ({
         label: "Corps",
         row: bodyOpEditZone(() => ctx.lastTree, state),
         changed: (v) => bodyOpBodiesValues(v, state),
         missing: (v) => (bodyOpBodiesValues(v, state) === null
           ? BODIES_MISSING : bodyOpProblem(kind, v)),
-      } }),
-      groups: bodyOpEditGroups(kind, state, { chooseFile: async () => {
-        const path = await ctx.pickFile?.("component");
-        if (!path) return;
-        panel.close({ silent: true });
-        refresh(call("set_params",
-          { feature: feature.name, values: { path } }));
-      } }),
+      }) }),
+      groups: () => bodyOpEditGroups(kind, edgeAtRank(state, ctx.lastTree), {
+        chooseFile: async () => {
+          const path = await ctx.pickFile?.("component");
+          if (!path) return;
+          panel.close({ silent: true });
+          refresh(call("set_params",
+            { feature: feature.name, values: { path } }));
+        } }),
       values: (v) => bodyOpEditValues(kind, v, state),
       problem: (v) => bodyOpProblem(kind, v),
     });
@@ -3305,15 +3316,15 @@ export function installTree(ctx) {
       }
       return values;
     };
-    const zone = kind ? {
+    const zone = kind ? () => ({
       label: "Corps à répéter",
       row: bodyZoneRow("sources", {
-        value: patternSourcesPick(pattern, tree),
+        value: patternSourcesPick(pattern, ctx.lastTree),
         allows: (pick) => (ctx.lastTree?.bodies ?? []).some(
           (body) => body.name === pick.name && body.has_solid === true) }),
       changed: (v) => patternSourcesValues(v.sources, pattern),
       missing: "Choisissez au moins un corps à répéter",
-    } : {
+    }) : {
       label: "Fonctions à répéter",
       row: { type: "selection", key: "features", accepts: ["feature"],
              multiple: true, hint: "Cliquez les fonctions dans l'arbre",
@@ -3331,10 +3342,10 @@ export function installTree(ctx) {
       zone,
       onValues: (v) => arrow?.update(v),
       onClosed: () => arrow?.close(),
-      groups: [...patternEditGroups(pattern, typeKey, dims,
-                                    { bodies: !!kind,
-                                      skips: tree?.can_skip !== false }),
-               ...bodyChoiceGroups(feature, tree)],
+      groups: () => [
+        ...patternEditGroups(edgeAtRank(pattern, ctx.lastTree), typeKey, dims,
+          { bodies: !!kind, skips: tree?.can_skip !== false }),
+        ...bodyChoiceGroups(feature, tree)],
       values: (v) => {
         const own = patternEditValues(v, pattern, typeKey);
         return own && withBodyChoices({ ...changedDims(v), ...own }, v,
@@ -3348,8 +3359,7 @@ export function installTree(ctx) {
       arrow.update({
         dirKind: Number.isInteger(pattern?.edge) ? "edge" : "axis",
         axis: pattern?.axis ?? "X",
-        edge: Number.isInteger(pattern?.edge)
-          ? { kind: "edges", edges: [pattern.edge] } : null,
+        edge: edgePick(pattern),
         reversed: !!pattern?.reversed,
         length: length ? String(length.expr ?? length.value) : null,
       });
