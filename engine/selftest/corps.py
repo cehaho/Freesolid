@@ -1039,7 +1039,7 @@ def p360_combiner_plusieurs_corps(self, mark, report, etat):
     def failing(*args, **kwargs):
         if fails:
             fails.pop()
-            raise KernelError("calcul impossible")
+            raise KernelError("corps inconnu : {}".format("essai"))
         return recompute(self, *args, **kwargs)
 
     self._recompute = failing
