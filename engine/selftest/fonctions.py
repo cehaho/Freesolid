@@ -3624,11 +3624,17 @@ def p103_fusionner_a_la_reedition(self, mark, report, etat):
     edges = [i for i, e in enumerate(a.Shape.Edges)
              if all(v.Point.x >= 30 - 1e-6 for v in e.Vertexes)]
     call("add_fillet", radius=1, edges=edges[:1])
+    fillet = a.Tip
     kept = volume(a)
+    # Le congé perd son arête, partie avec le volume : accepté, en erreur.
+    # Ctrl+Z la lui rend.
     answer = unmerge(lone)
-    refusals.append(answer.get("ok") is False)
+    lost = [row["name"] for row in self.get_tree()["features"]
+            if row.get("error")]
+    call("undo")
     report["p103_refus"] = (
         all(refusals) and clean() and volume(a) == kept
+        and answer.get("ok") is True and lost == [fillet.Name]
         and lone.getParentGeoFeatureGroup() is a
         and not any(row.get("error") for row in self.get_tree()["features"]))
 
@@ -4650,8 +4656,8 @@ def p113_habillage_reedite_ses_aretes(self, mark, report, etat):
         changed and list(fillet.Base[1]) == ["Edge1", "Edge3"] and clean())
 
     # Un chanfrein après le congé, sur une arête que le congé a faite :
-    # re-choisir les arêtes du congé la ferait disparaître — refusé, en
-    # nommant le chanfrein. Le chanfrein, lui, passe à une face ; une
+    # re-choisir les arêtes du congé la fait disparaître — accepté, le
+    # chanfrein en erreur. Le chanfrein, lui, passe à une face ; une
     # arête inconnue, des arêtes pour une extrusion : refusées.
     self.new_part("Habillage et sa suite")
     self.add_rect_sketch(20, 20)
@@ -4666,10 +4672,15 @@ def p113_habillage_reedite_ses_aretes(self, mark, report, etat):
     self.add_pad(20)
     broken = call("set_params", feature=fillet.Name,
                   values={"edges": [0, 2, 4, 6]})
-    report["p113_refus_si_la_suite_perd_son_arete"] = (
-        entry(self.get_tree(), chamfer.Name).get("dressup") == {"edges": [5]}
-        and broken.get("ok") is False
-        and chamfer.Label in str(broken.get("error"))
+    row = entry(self.get_tree(), chamfer.Name)
+    marked = (broken.get("ok") is True and row.get("error") is True
+              and chamfer.Label in str(row.get("problem"))
+              and not row.get("suppressed")
+              and row.get("dressup") == {"edges": []})
+    call("undo")
+    report["p113_la_suite_perd_son_arete"] = (
+        marked and entry(self.get_tree(), chamfer.Name).get("dressup")
+        == {"edges": [5]}
         and list(fillet.Base[1]) == ["Edge1", "Edge3"] and clean())
     top = next(i for i, f in enumerate(chamfer.Base[0].Shape.Faces)
                if abs(f.CenterOfMass.z - 10) < 1e-6)
@@ -8873,19 +8884,187 @@ def p180_inserer_avant_un_habillage(self, mark, report, etat):
               if f.Surface.TypeId == "Part::GeomCylinder"]
     report["p180_arete_coupee_en_deux"] = (
         bool(reply.get("ok")) and len(rounds) == 2)
-    # L'arête vraiment emportée : toujours refusé, la pièce intacte.
-    pad = bloc("Insertion refusée")
+    # L'arête vraiment emportée : accepté, le congé en erreur et sans effet.
+    pad = bloc("Insertion qui emporte l'arête")
     self.add_fillet(radius=5, edges=upright(100, 60))
     before = volume()
     self.set_tip(pad)
     reply = hole(100, 60, 15)
     self.tip_to_end()
-    report["p180_arete_disparue_refusee"] = (
-        not reply.get("ok") and abs(volume() - before) < 1e-3)
+    row = next(f for f in self.get_tree()["features"]
+               if f["type"] == "PartDesign::Fillet")
+    cut = self._require_body().Tip.Shape
+    marked = (bool(reply.get("ok")) and row["error"] is True
+              and not row.get("suppressed") and cut.isValid()
+              and len([f for f in cut.Faces
+                       if f.Surface.TypeId == "Part::GeomCylinder"]) == 1)
+    dispatch(self, "undo", {})
+    self.tip_to_end()
+    report["p180_arete_disparue_en_erreur"] = (
+        marked and abs(volume() - before) < 1e-3
+        and not self.rebuild_errors()["errors"])
+
+def p210_habillage_qui_perd_des_aretes(self, mark, report, etat):
+    mark("p210: un habillage suit un corps déplacé, et survit à ses arêtes")
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    def upright(*points):
+        return [i for x, y in points for i, e in enumerate(
+            self._require_body().Tip.Shape.Edges)
+            if len(e.Vertexes) == 2 and all(
+                abs(v.X - x) < 1e-3 and abs(v.Y - y) < 1e-3
+                for v in e.Vertexes)]
+
+    def bloc(name):
+        self.new_part(name)
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(sketch, 0, 0, 100, 60)
+        self.sketch_finish(sketch)
+        self.add_pad(20)
+        return self._require_body().Tip.Name
+
+    def cut(draw):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        draw(sketch)
+        self.sketch_finish(sketch)
+        reply = call("add_pocket", through=True, reversed=True, sketch=sketch)
+        return bool(reply.get("ok")), self._require_body().Tip.Name
+
+    def notch(sketch):
+        self.sketch_add_rectangle(sketch, 80, 40, 110, 70)
+
+    def state():
+        """(volume, rayons des arrondis, ligne de l'habillage)."""
+        shape = self._require_body().Tip.Shape
+        row = next(f for f in self.get_tree()["features"]
+                   if f["type"] in ("PartDesign::Fillet",
+                                    "PartDesign::Thickness",
+                                    "PartDesign::Draft"))
+        rounds = [f for f in shape.Faces
+                  if f.Surface.TypeId == "Part::GeomCylinder"]
+        return shape.Volume, len(rounds), row
+
+    def side_face():
+        return next(i for i, f in enumerate(
+            self._require_body().Tip.Shape.Faces)
+            if abs(f.CenterOfMass.x - 100) < 1e-6)
+
+    def same(volume):
+        return (abs(state()[0] - volume) < 1e-3
+                and not self.rebuild_errors()["errors"])
+
+    # Déplacer, tourner, mettre à l'échelle avant l'habillage : il suit.
+    # Supprimer le travail sur le corps : il revient.
+    dresses = {
+        "conge": lambda: self.add_fillet(radius=5, edges=upright((100, 60))),
+        "coque": lambda: self.add_thickness(
+            thickness=2, face=self._top_face_id()),
+        "depouille": lambda: self.add_draft(angle=3, face=side_face()),
+    }
+    for name, dress in dresses.items():
+        pad = bloc("Corps déplacé, " + name)
+        dress()
+        before = state()[0]
+        good = []
+        for params in ({"dx": 10}, {"mode": "rotate", "angle": 30}):
+            self.set_tip(pad)
+            good.append(bool(call("add_move_bodies", **params).get("ok")))
+            host = next(f["name"] for f in self.get_tree()["features"]
+                        if f.get("body_op"))
+            self.tip_to_end()
+            good.append(same(before))
+            call("delete_feature", feature=host)
+            good.append(same(before))
+        report["p210_suit_le_deplacement_" + name] = all(good)
+    arc = (1 - math.pi / 4) * 25
+    pad = bloc("Corps mis à l'échelle")
+    self.add_fillet(radius=5, edges=upright((100, 60)))
+    self.set_tip(pad)
+    call("add_scale_bodies", factor=2)
+    self.tip_to_end()
+    report["p210_suit_l_echelle"] = same(8 * 120000 - arc * 40)
+
+    # Une arête sur deux disparaît : l'autre reste, avec un avertissement.
+    pad = bloc("Une arête sur deux")
+    self.add_fillet(radius=5, edges=upright((0, 0), (100, 60)))
+    whole = state()[0]
+    self.set_tip(pad)
+    ok, pocket = cut(notch)
+    self.tip_to_end()
+    volume, rounds, row = state()
+    listed = self.rebuild_errors()["errors"]
+    report["p210_garde_les_autres"] = (
+        ok and rounds == 1 and row.get("warning") is True
+        and row["error"] is False and row["label"] in row["problem"]
+        and [e["name"] for e in listed] == [row["name"]]
+        and listed[0]["warning"] is True)
+    # Gardé dans le fichier ; l'entaille supprimée, l'arête revient.
+    path = os.path.join(tempfile.mkdtemp(), "arete.FCStd")
+    self.save_part(path)
+    self.open_part(path)
+    kept = state()
+    call("delete_feature", feature=pocket)
+    report["p210_rouvrir_et_revenir"] = (
+        kept[2].get("warning") is True and abs(kept[0] - volume) < 1e-3
+        and same(whole))
+
+    # Tout disparaît : en erreur, traversé ; la suite et l'amont vivent.
+    pad = bloc("Tout a disparu")
+    self.add_fillet(radius=5, edges=upright((100, 60)))
+    fillet = self._require_body().Tip.Name
+    whole = state()[0]
+    self.set_tip(pad)
+    ok, pocket = cut(notch)
+    self.tip_to_end()
+    volume, rounds, row = state()
+    lost = (ok and rounds == 0 and row["error"] is True
+            and not row.get("suppressed") and row["dressup"] == {"edges": []}
+            and abs(volume - (120000 - 20 * 20 * 20)) < 1e-3)
+    call("set_params", feature=pad, values={"length": 30})
+    lost = lost and abs(state()[0] - 1.5 * volume) < 1e-3
+    call("undo")
+    # Désactivé puis réactivé, il est toujours en erreur.
+    call("set_suppressed", features=[fillet])
+    off = state()[2]
+    call("set_suppressed", features=[fillet], suppressed=False)
+    lost = (lost and off.get("suppressed") is True and not off["error"]
+            and state()[2]["error"] is True)
+    report["p210_tout_perdu_en_erreur"] = lost
+    # Rééditer : d'autres arêtes, un rayon refusé laisse l'erreur en place.
+    call("rank_view", feature=fillet)
+    corner = upright((0, 60))
+    refused = call("set_params", feature=fillet,
+                   values={"edges": corner, "radius": 900})
+    still = state()[2]["error"]
+    call("set_params", feature=fillet, values={"edges": corner})
+    volume2, rounds, row = state()
+    report["p210_rechoisir"] = (
+        refused.get("ok") is False and still is True and rounds == 1
+        and row["error"] is False and "problem" not in row
+        and abs(volume2 - (volume - arc * 20)) < 1e-3)
+    call("undo")
+    call("delete_feature", feature=pocket)
+    report["p210_revient_seul"] = same(whole)
+    # Réordonner : un congé ne passe pas avant ce qu'il arrondit.
+    bloc("Congé avant son bossage")
+    self.add_fillet(radius=5, edges=upright((100, 60)))
+    ok, pocket = cut(notch)
+    edges = upright((80, 40))
+    self.add_fillet(radius=2, edges=edges)
+    last = self._require_body().Tip.Name
+    before = state()[0]
+    reply = call("reorder_feature", feature=last, target=pocket)
+    report["p210_reordonner_refuse"] = (
+        ok and reply.get("ok") is False and same(before))
 
 
-def p198_pas_fins(self, mark, report, etat):
-    mark("p198: trou taraudé à pas fin")
+def p201_pas_fins(self, mark, report, etat):
+    mark("p201: trou taraudé à pas fin")
     from engine.kernel import dispatch
     self.new_part("Pas fins")
     self.add_rect_sketch(60, 40)
@@ -8924,7 +9103,7 @@ def p198_pas_fins(self, mark, report, etat):
           and hole.HoleCutType == "ISO 4762")
     # Le jeu de passage ne garde pas le pas.
     self.set_params(hole.Name, {"std": "passage", "cut": "none"})
-    report["p198_pas_fins"] = (
+    report["p201_pas_fins"] = (
         ok and state()["size"] == "M10"
         and abs(float(hole.Diameter) - 11) < 1e-9)
     # Toutes les tailles du panneau existent dans FreeCAD.
@@ -8940,11 +9119,11 @@ def p198_pas_fins(self, mark, report, etat):
                                              "size": size}})
         if not answer.get("ok") or state()["size"] != size:
             missing.append(size)
-    report["p198_tailles_du_panneau"] = len(listed) > 30 and not missing
+    report["p201_tailles_du_panneau"] = len(listed) > 30 and not missing
 
 
-def p199_filet_dessine(self, mark, report, etat):
-    mark("p199: le filet d'un trou taraudé se dessine, sans géométrie")
+def p202_filet_dessine(self, mark, report, etat):
+    mark("p202: le filet d'un trou taraudé se dessine, sans géométrie")
     self.new_part("Filet dessiné")
     self.add_rect_sketch(100, 60)
     self.add_pad(20)
@@ -8980,7 +9159,7 @@ def p199_filet_dessine(self, mark, report, etat):
           and abs(max(p[2] for p in helix) - 20) < 1e-6
           and all(abs(p[2] - 20) < 1e-6 for p in ring)
           and len(body.Shape.Faces) == faces)
-    report["p199_filet_du_trou"] = ok
+    report["p202_filet_du_trou"] = ok
 
     # Répété, puis coupé par une rainure : chaque copie garde son filet,
     # rien ne flotte dans la rainure.
@@ -8994,13 +9173,13 @@ def p199_filet_dessine(self, mark, report, etat):
     ok = (ok and cut and not [p for p in cut
                               if p[1] > -20 + 1e-3 and p[2] > 15 + 1e-3]
           and [p for p in cut if p[1] < -21 and p[2] > 16])
-    report["p199_repete_et_rogne"] = bool(ok)
+    report["p202_repete_et_rogne"] = bool(ok)
 
     # Le corps déplacé emporte ses filets, et le trou lisse reste lisse.
     before = threads()
     self.add_move_bodies([body.Name], dx=7, dy=3, dz=50)
     moved = threads()
-    report["p199_corps_deplace"] = bool(
+    report["p202_corps_deplace"] = bool(
         # À la limite de la rainure, un point bascule selon la version.
         before and abs(len(moved) - len(before)) <= 6
         and abs(max(p[2] for p in moved) - max(p[2] for p in before) - 50)
@@ -9017,7 +9196,7 @@ def p199_filet_dessine(self, mark, report, etat):
             if abs(math.hypot(p[0], p[1]) - 4) < 1e-6}
     drawn = bool(threads())
     self.set_suppressed([body.Tip.Name], True)
-    report["p199_traversant_et_desactive"] = (
+    report["p202_traversant_et_desactive"] = (
         drawn and ends == {0.0, 20.0} and threads() == [])
 
     # Dans un assemblage, le filet suit le composant.
@@ -9032,7 +9211,7 @@ def p199_filet_dessine(self, mark, report, etat):
     drawn = self.tessellate_assembly()["components"][0].get("threads")
     flat = drawn["positions"] if drawn else []
     spots = [flat[i:i + 3] for i in range(0, len(flat), 3)]
-    report["p199_en_assemblage"] = bool(
+    report["p202_en_assemblage"] = bool(
         spots and abs(min(p[2] for p in spots) - 10) < 1e-3
         and abs(max(p[2] for p in spots) - 30) < 1e-3
         and all(math.hypot(p[0] - 30, p[1]) < 4 + 1e-3 for p in spots))

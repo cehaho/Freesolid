@@ -7,6 +7,7 @@ from engine.extrude import (ExtrudeError, cavity_plan, check_cavity,
                             extrude_state, offset_factor, start_settings,
                             start_state, thin_cap_offsets, thin_offsets,
                             thin_settings)
+from engine.extrudeends import ray_meets_box
 from engine.refplanes import curve_spot
 
 
@@ -220,3 +221,16 @@ def test_place_sur_une_courbe():
     assert curve_spot([10, 30], 12.5) == (0, 5.0)
     assert curve_spot([10, 30], 62.5) == (1, 15.0)
     assert curve_spot([10, 30], 100) == (1, 30.0)
+
+
+def test_rayon_dans_la_boite():
+    # Le tri rapide de « jusqu'au corps » : ne pas écarter une face que le
+    # rayon touche, même de bord ou dans une boîte plate.
+    box = ((10, -5, -5), (20, 5, 5))
+    assert ray_meets_box((0, 0, 0), (1, 0, 0), *box)
+    assert not ray_meets_box((0, 0, 0), (-1, 0, 0), *box)
+    assert not ray_meets_box((0, 6, 0), (1, 0, 0), *box)
+    assert ray_meets_box((0, 5, 0), (1, 0, 0), *box)
+    assert ray_meets_box((15, 0, 0), (0, 0, -1), *box)
+    assert ray_meets_box((0, 0, 0), (1, 0, 0), (10, -5, -5), (10, 5, 5))
+    assert ray_meets_box((0, 0, 0), (0.8, 0.6, 0), (8, 6, 0), (8, 6, 0))

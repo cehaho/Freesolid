@@ -25,12 +25,16 @@ importent le noyau à l'appel.
 
 import json
 
+from engine.insertfollow import InsertFollowMixin, source_names
+from engine.pickrepair import match_pick, split_sub
+
 BODYOP_PROP = "FreeSolidBodyOp"
 #: Sur une étape cachée ou la base d'un corps né : le nom de l'hôte.
 BODYOP_OF = "FreeSolidBodyOpOf"
 
 BODYOP_LABELS = {
-    "move": "Déplacer/Copier des corps",
+    # Court : le dossier montre « Déplacer/Copier1[2] » en entier.
+    "move": "Déplacer/Copier",
     "scale": "Échelle",
     "split": "Fractionner",
     "insert": "Pièce insérée",
@@ -44,7 +48,7 @@ _DEFAULTS = {
     "scale": {"factor": 1.0, "fx": None, "fy": None, "fz": None,
               "about": "centroid"},
     "split": {"plane": None, "datum": None, "surface": None},
-    "insert": {"path": "", "x": 0.0, "y": 0.0, "z": 0.0},
+    "insert": {"path": "", "x": 0.0, "y": 0.0, "z": 0.0, "follow": True},
 }
 
 _MAX_COPIES = 1000
@@ -94,6 +98,7 @@ def clean_params(op, params, before=None):
             out[key] = _finite(out[key])
             if out[key] is None:
                 return None, "position invalide"
+        out["follow"] = bool(out["follow"])
         return out, None
     if out["about"] not in ("centroid", "origin"):
         return None, "centre inconnu : {}".format(out["about"])
@@ -173,7 +178,7 @@ def member_order(op, sources, copies, born):
     return list(sources)
 
 
-class BodyOpsMixin:
+class BodyOpsMixin(InsertFollowMixin):
     """Ops : déplacer/copier, échelle, fractionner, insérer une pièce."""
 
     # ---------- création ----------
@@ -195,7 +200,7 @@ class BodyOpsMixin:
     def add_part(self, path, x=0.0, y=0.0, z=0.0):
         """Insérer les corps d'un autre fichier dans la pièce. Leur
         géométrie est gardée ici : la pièce s'ouvre sans l'autre fichier,
-        que la réédition relit à la demande (``reload``)."""
+        relu quand il change (``engine/insertfollow.py``)."""
         from engine.kernel import KernelError
         if self._assembly:
             raise KernelError("dans un assemblage, insérez un composant")
@@ -223,6 +228,7 @@ class BodyOpsMixin:
         self._resolve_body_op(spec)
         doc = self._require_doc()
         empty = not self._body_has_solid(self._require_body())
+        noted = dict(self._picks or {})
         host = doc.addObject("App::FeaturePython", "BodyOp")
         host.Label = (os.path.splitext(os.path.basename(spec["path"]))[0]
                       if op == "insert" else self._t(BODYOP_LABELS[op]))
@@ -236,6 +242,7 @@ class BodyOpsMixin:
             self._recompute()
         except KernelError:
             self._drop_body_op(host)
+            self._picks = noted
             self._recompute()
             raise
         if op == "insert" and empty:
@@ -315,6 +322,8 @@ class BodyOpsMixin:
         if problem:
             raise KernelError(problem)
         spec.update(op=op, bodies=before["bodies"])
+        if op == "insert":
+            spec["stamp"] = before.get("stamp")
         if names is not None:
             if not isinstance(names, (list, tuple)):
                 raise KernelError("bodies : une liste de corps attendue")
@@ -333,6 +342,7 @@ class BodyOpsMixin:
         else:
             self._resolve_body_op(spec, host)
         link = host.FreeSolidTool
+        shapes = self._inserted_snapshot(host) if op == "insert" else []
         self._store_body_op(host, spec)
         try:
             self._sync_body_op(host, force=True, reload=reload,
@@ -343,6 +353,7 @@ class BodyOpsMixin:
             host.FreeSolidTool = link
             if op != "insert":
                 self._sync_body_op(host, force=True)
+            self._restore_inserted(shapes)
             self._recompute()
             raise
         self._keep_active_body()
@@ -388,11 +399,12 @@ class BodyOpsMixin:
         if spec["op"] == "insert":
             if born and not reload:
                 return self._shift_inserted(born, spec, moved)
-            steps, wanted = {}, self._inserted_shapes(spec)
-        else:
-            bases = {name: self._body_op_base(host, doc.getObject(name))
-                     for name in spec["bodies"]}
-            steps, wanted = self._body_op_shapes(spec, bases)
+            return self._sync_inserted(
+                host, spec, moved,
+                renamed=moved is not None and moved["path"] != spec["path"])
+        bases = {name: self._body_op_base(host, doc.getObject(name))
+                 for name in spec["bodies"]}
+        steps, wanted = self._body_op_shapes(spec, bases)
         parts = self._body_op_parts(host)
         doomed = [body for key, body in born.items() if key not in wanted]
         self._confirm_dropped_copies(host, doomed)
@@ -407,8 +419,11 @@ class BodyOpsMixin:
         for name, shape in steps.items():
             part = parts.get(name)
             if part is None:
-                self._add_body_op_part(host, doc.getObject(name),
-                                       bases[name], shape)
+                body = doc.getObject(name)
+                part = self._add_body_op_part(host, body, bases[name], shape)
+                carry = self._body_op_carry(spec, bases.values())
+                if carry is not None:
+                    self._carry_picks(body, part, bases[name].Shape, carry)
                 changed = True
             elif not getattr(part, "Suppressed", False):
                 if self._put_shape(part, shape, force):
@@ -504,6 +519,9 @@ class BodyOpsMixin:
         avait avant elle."""
         body = part.getParentGeoFeatureGroup()
         base = part.BaseFeature
+        if base is not None:
+            self._carry_picks(body, part, part.Shape,
+                              same_rank(part.Shape, base.Shape))
         if body.Tip is part:
             body.Tip = base
         self._relink_chain(body, [part], base)
@@ -609,6 +627,21 @@ class BodyOpsMixin:
                     "{} ({})".format(body.Label, index + 1), looks)
                 step = placement.multiply(step)
         return {}, born
+
+    def _body_op_carry(self, spec, bases):
+        """Où la fonction mène ce qu'elle change, ``forme -> forme`` ; None
+        quand elle ne bouge rien (copies, coupe)."""
+        shapes = [base.Shape for base in bases]
+        uniform = True
+        if spec["op"] == "scale":
+            matrix, uniform = self._scale_matrix(spec, shapes)
+        elif spec["op"] == "move" and not spec["copies"]:
+            matrix = self._move_placement(spec, shapes).toMatrix()
+        else:
+            return None
+        if uniform:
+            return lambda shape: shape.transformed(matrix, True, True)
+        return lambda shape: shape.transformGeometry(matrix)
 
     @staticmethod
     def _op_center(spec, shapes):
@@ -739,19 +772,6 @@ class BodyOpsMixin:
 
     # ---------- pièce insérée ----------
 
-    def _inserted_shapes(self, spec):
-        """Les corps du fichier, posés à la position demandée."""
-        import FreeCAD as App
-        # Le déplacement passe dans la géométrie : la base d'un corps ne suit
-        # pas le placement de la forme qu'elle prend.
-        shift = App.Matrix()
-        shift.move(App.Vector(spec["x"], spec["y"], spec["z"]))
-        return {("file", str(i)): (shape.transformed(shift, True), label,
-                                   looks)
-                for i, (label, shape, looks) in enumerate(
-                    self._read_part_bodies(self._inserted_path(spec)),
-                    start=1)}
-
     def _inserted_path(self, spec):
         """Le fichier d'une pièce insérée : son chemin, sinon le fichier du
         même nom à côté de la pièce."""
@@ -770,26 +790,11 @@ class BodyOpsMixin:
                 continue
         raise KernelError("fichier introuvable : {}".format(spec["path"]))
 
-    def _shift_inserted(self, born, spec, before):
-        """Redépose une pièce insérée sans relire son fichier."""
-        import FreeCAD as App
-        if before is None:
-            return False
-        shift = App.Vector(*[spec[k] - before[k] for k in "xyz"])
-        if shift.Length < 1e-12:
-            return False
-        matrix = App.Matrix()
-        matrix.move(shift)
-        for body in born.values():
-            frozen = self._born_shape(body)
-            frozen.Shape = frozen.Shape.transformed(matrix, True)
-        return True
-
     def _read_part_bodies(self, path):
-        """``[(nom, forme, aspect)]`` des corps d'un .FCStd, tels que sa
-        barre de retour les laisse ; à défaut de corps, les formes finales
-        de l'atelier Part. Gardés tant que le fichier ne change pas :
-        l'aperçu les redemande à chaque saisie."""
+        """Les corps ``{name, label, shape, names, looks}`` d'un .FCStd,
+        tels que sa barre de retour les laisse ; à défaut de corps, les
+        formes finales de l'atelier Part. Gardés tant que le fichier ne
+        change pas : l'aperçu les redemande à chaque saisie."""
         import os
         from engine.files import _baked, part_leaves
         from engine.kernel import KernelError, _explain
@@ -829,19 +834,21 @@ class BodyOpsMixin:
                     body = source.getObject(name)
                     shape = body.Shape.copy()
                     shape.Placement = body.getGlobalPlacement()
-                    found.append((self._body_title(body), shape,
+                    found.append((name, self._body_title(body), shape,
                                   self._body_looks(body)))
             else:
                 for leaf in part_leaves(source.Objects):
                     if leaf.Shape.Solids:
                         shape = leaf.Shape.copy()
                         shape.Placement = leaf.getGlobalPlacement()
-                        found.append((leaf.Label, shape, []))
+                        found.append((leaf.Name, leaf.Label, shape, []))
             if not found:
                 raise KernelError(
                     "ni corps PartDesign ni solide dans {}".format(path))
-            found = [(label, _plain(_baked(shape)), looks)
-                     for label, shape, looks in found]
+            found = [{"name": name, "label": label, "looks": looks,
+                      "names": source_names(shape),
+                      "shape": _plain(_baked(shape))}
+                     for name, label, shape, looks in found]
         finally:
             self._doc, self._body = saved
             if source is not None:
@@ -881,7 +888,9 @@ class BodyOpsMixin:
         if tool is not None:
             state["tool_label"] = tool.Label
         if spec["op"] == "insert":
+            state["follow"] = spec.get("follow") is not False
             state["file"] = ntpath.basename(spec["path"])
+            state["file_state"] = self._inserted_state(host, spec)
         return state
 
     def _body_op_ghost(self, host):
@@ -917,6 +926,20 @@ def copy_key_of(host, key):
     """Repère d'un corps né d'une fonction (``bodypattern.copy_key``)."""
     from engine.bodypattern import copy_key
     return copy_key(host, *key)
+
+
+def same_rank(old, new):
+    """``forme -> forme`` : la face ou l'arête de ``new`` au rang qu'elle a
+    dans ``old``. Un déplacement ou une échelle garde les rangs."""
+    def carry(part):
+        kind = part.ShapeType
+        olds, news = ((old.Edges, new.Edges) if kind == "Edge"
+                      else (old.Faces, new.Faces))
+        names = match_pick((kind, part), old)
+        if len(olds) != len(news) or not names:
+            return part
+        return news[split_sub(names[0])[1] - 1]
+    return carry
 
 
 def _stable_names(shape):

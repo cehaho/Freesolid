@@ -57,6 +57,7 @@ from engine.sketchshare import SketchShareMixin
 from engine.sketchlayers import SketchLayersMixin
 from engine.docprops import DocPropsMixin
 from engine.vertexchamfer import VertexChamferMixin
+from engine.multifillet import MultiFilletMixin
 from engine.rib import RibMixin
 from engine.pickrepair import PickRepairMixin
 from engine.sketchpattern import SketchPatternMixin
@@ -332,7 +333,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, SkipInstancesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -361,6 +362,9 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, Thread
         # Réédition au rang d'une fonction : où la barre était avant
         # (``rank_view``), None hors de cette vue.
         self._rank_view = None
+        # Corps actif que la barre de retour a quitté, et celui qui le
+        # remplace (``_leave_unborn_body``).
+        self._unborn_body = None
         # Vrai le temps d'une requête confirmée (``NeedsConfirm``).
         self._confirmed = False
         self._reset_face_match()
@@ -487,8 +491,17 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, Thread
             obj.Label = "{}{}".format(base, max(taken, default=0) + 1)
             labels.append(obj.Label)
 
-    def _recompute(self):
+    def _recompute(self, moving_bar=False):
+        """Reconstruit, et refuse une fonction en erreur.
+
+        Une fonction sous la barre de retour n'est pas dans la pièce
+        affichée : remontée, la barre peut lui ôter ce dont elle dépend
+        dans un autre corps (« jusqu'au corps »). ``moving_bar`` l'admet.
+        Ensuite, seules celles qui étaient déjà en erreur le restent sans
+        refus : une opération n'en casse pas une de plus.
+        """
         doc = self._require_doc()
+        waiting = set() if moving_bar else self._broken_below_bar()
         self._number_new_labels(doc)
         self._sync_revolution_axes()
         self._sync_bar_booleans()
@@ -503,6 +516,7 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, Thread
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
+            changed = self._refresh_multi_fillets() or changed
             changed = self._refresh_removals() or changed
             changed = self._refresh_body_ops() or changed
             changed = self._refresh_repetitions() or changed
@@ -519,10 +533,28 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, Thread
                   and not self._is_internal_tool(o)
                   and not self._emptied_by_suppression(o)
                   and not self._plugins.run_tolerates_invalid(self, o)]
+        if broken and (moving_bar or waiting):
+            rolled = self._rolled_names()
+            waiting = rolled if moving_bar else waiting & rolled
+            for body in self._history_bodies():
+                # FreeCAD saute un corps dont une fonction est en erreur,
+                # même sous sa pointe : il montrerait sa matière d'avant.
+                if any(o.Name in waiting and o in broken for o in body.Group):
+                    body.recompute()
+            broken = [o for o in broken if o.Name not in waiting]
         if broken:
             raise KernelError(" ; ".join(
                 self._broken_message(obj) for obj in broken))
         self._note_picks()
+
+    def _broken_below_bar(self):
+        """Fonctions en erreur sous la barre de retour, avant de
+        reconstruire."""
+        if self._assembly:
+            return set()
+        broken = {o.Name for o in self._require_doc().Objects
+                  if "Invalid" in (o.State or ()) or self._frozen_failed(o)}
+        return broken & self._rolled_names() if broken else broken
 
     def _drop_failed_feature(self, body, doc, feature, previous_tip):
         """Retire une fonction refusée et rend la pointe au solide d'avant.
@@ -541,6 +573,8 @@ class Kernel(SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, Thread
         entre parenthèses. Sinon le texte brut, ou « en erreur ».
         """
         frozen = getattr(self, "_frozen_failures", {}).get(obj.Name)
+        if frozen is not None and self._is_multi_fillet(obj):
+            return self._fillet_message(obj, frozen)
         if frozen is not None:
             return "{} : sa forme ne se recalcule plus ({})".format(
                 obj.Label, frozen)
@@ -1356,13 +1390,15 @@ _DIRTY_OPS = frozenset({"undo", "redo", "sketch_move",
 #: Lectures qui gardent la vue au rang d'une fonction (``rank_view``) :
 #: celles que le panneau de réédition et la vue font pendant qu'il est
 #: ouvert. Toute autre opération rend d'abord la barre où elle était.
-#: L'aperçu annule tout ce qu'il fait ; la chaîne d'arêtes ne fait que
-#: lire la pièce affichée, la flèche de profondeur la fonction rééditée.
+#: L'aperçu annule tout ce qu'il fait ; la chaîne d'arêtes, les repères
+#: des flèches et la mesure ne font que lire la pièce affichée, dont le
+#: client donne les numéros, la flèche de profondeur la fonction rééditée.
 _RANK_VIEW_READS = frozenset({
     "rank_view", "rank_view_end", "get_tree", "tessellate",
     "tessellate_edges", "remove_bodies_info", "get_params", "progress",
     "document_status", "undo_history", "material_library", "list_variables",
-    "preview", "edge_chain", "feature_drag_info",
+    "preview", "edge_chain", "feature_drag_info", "face_drag_info",
+    "pattern_frame", "face_frame", "sketch_frame", "measure",
 })
 
 
@@ -1460,6 +1496,9 @@ def _dispatch(kernel, op, params):
         # ne s'enregistre ni ne s'annule sur la vue au rang d'une fonction.
         kernel._end_rank_view()
     doc = kernel._doc if _transactional(kernel, op) else None
+    # Une op refusée, ou un aperçu, rend la pièce : les erreurs relevées en
+    # route partent avec elle.
+    failures = dict(getattr(kernel, "_frozen_failures", None) or {})
     if doc is not None or op == "preview":
         # Ce que prend chaque habillage, avant que l'opération ne change
         # la pièce (un noyau de test peut ne pas le savoir).
@@ -1480,13 +1519,17 @@ def _dispatch(kernel, op, params):
     except (KernelError, PluginError) as exc:
         _abort(doc)
         _settle(doc)
+        kernel._frozen_failures = failures
         return protocol.err(str(exc),
                             confirm=getattr(exc, "question", "") or "")
     except Exception as exc:  # noqa: BLE001 - the envelope is the handler
         _abort(doc)
         _settle(doc)
+        kernel._frozen_failures = failures
         return protocol.err(_explain(exc),
                             hint="erreur moteur non traduite — à signaler")
+    if op == "preview":
+        kernel._frozen_failures = failures
     if doc is not None:
         try:
             doc.commitTransaction()

@@ -5,6 +5,7 @@
 // fonction de l'arbre (`op_state`), vide à la création. Les paramètres de
 // la création sont aussi ceux de `set_params`.
 
+import { FILE_STATES } from "../insertedparts.js";
 import { num } from "../num.js";
 import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
 
@@ -175,14 +176,22 @@ export const bodyOpProblem = (kind, v) => KINDS[kind].problem(v);
 
 export const BODIES_MISSING = "Choisissez au moins un corps";
 
-/** Groupes de la réédition, hors zone des corps. */
-export function bodyOpEditGroups(kind, state) {
+/** Groupes de la réédition, hors zone des corps. `chooseFile` : le bouton
+ *  qui remplace le fichier d'une pièce insérée. */
+export function bodyOpEditGroups(kind, state, { chooseFile } = {}) {
   const groups = KINDS[kind].groups(state);
   if (kind !== "insert") return groups;
   return [...groups, { label: "Fichier", rows: [
     { type: "note", readonly: true, text: state.file ?? "" },
+    ...(FILE_STATES[state.file_state] ? [{ type: "note", readonly: true,
+      text: FILE_STATES[state.file_state] }] : []),
+    { type: "check", key: "follow", label: "Suivre le fichier",
+      value: state.follow !== false },
     { type: "check", key: "reload", label: "Relire le fichier",
-      value: false }] }];
+      value: false },
+    ...(chooseFile ? [{ type: "buttons", items: [
+      { label: "Choisir un autre fichier…", onClick: chooseFile }] }] : []),
+  ] }];
 }
 
 /** Ce qui change : les réglages, seulement s'ils diffèrent ; null si la
@@ -199,7 +208,10 @@ export function bodyOpEditValues(kind, v, state) {
     ? Math.abs(a - b) < 1e-9 : a === b);
   const unchanged = Object.keys(params).every((k) => same(params[k], state[k]))
     && !(kind === "scale" && params.factor !== undefined && state.fx != null);
-  return { ...(unchanged ? {} : params), ...(v.reload ? { reload: true } : {}) };
+  const follow = kind === "insert" && !!v.follow !== (state.follow !== false);
+  return { ...(unchanged ? {} : params),
+           ...(follow ? { follow: !!v.follow } : {}),
+           ...(v.reload ? { reload: true } : {}) };
 }
 
 /** Les corps re-choisis : `{}` si ce sont les mêmes, null si vide. */

@@ -1,6 +1,6 @@
 """Habillage : congé, chanfrein, coque, dépouille, chanfrein de sommet.
 
-Méthodes : solids.py, vertexchamfer.py.
+Méthodes : solids.py, multifillet.py, vertexchamfer.py.
 """
 
 from engine.ops._base import Op, Req
@@ -68,7 +68,8 @@ def _rejouer_depouille(kernel, feat, sketch, cote):
 
 
 OPS = (
-    Op("add_fillet", Req(("radius", float)),
+    # radii : le rayon propre de certains éléments, [{edge|face, radius}].
+    Op("add_fillet", Req(("radius", float), optional={"radii": list}),
        undo=True, preview=True, creates="PartDesign::Fillet", indexed=True,
        replay=_rejouer_conge),  # edges et faces (listes d'ids), ou face
     Op("add_chamfer", Req(("size", float), optional={

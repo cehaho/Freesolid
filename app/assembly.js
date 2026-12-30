@@ -2,6 +2,7 @@
 // `assemblyState` et `asmGroup` restent dans main.js (le survol et le
 // menu les lisent) et sont mis à jour via ctx.
 
+import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
 import { num } from "./num.js";
 
@@ -159,6 +160,7 @@ export function installAssembly(ctx) {
     ctx.lastClearedSelections = false;
     startProgressWatch();
     let ok = false;
+    let problem = null;
     try {
       const tree = await treePromise;
       if (gen !== ctx.viewGen) return;
@@ -169,6 +171,7 @@ export function installAssembly(ctx) {
         if (gen !== ctx.viewGen) return;
         showAssemblyMeshes(meshes);
       } else {
+        problem = newTreeProblem(ctx.lastTree, tree);
         renderTree(tree);
         await updateViewport(gen);
         if (gen !== ctx.viewGen) return;
@@ -180,7 +183,9 @@ export function installAssembly(ctx) {
     } finally {
       stopProgressWatch();
     }
-    if (ok) say("À jour.");
+    // Accepté, mais une fonction y a perdu des arêtes : on le dit.
+    if (problem) sayUntilAck(problem);
+    else if (ok) say("À jour.");
   }
 
   function renderAssemblyTree(tree) {
@@ -291,17 +296,23 @@ export function installAssembly(ctx) {
   // Le dialogue de fichiers, comme pour ouvrir : une pièce après l'autre,
   // Annuler termine. La suivante arrive à côté des autres (moteur).
   async function insertComponents() {
+    let left = 0; // corps restés hors de l'assemblage : dit sous le dialogue
+    const leftOut = () => t("Un seul corps inséré : {k} autre(s) corps de "
+      + "cette pièce restent hors de l'assemblage.", { k: left });
     for (;;) {
       const first = !ctx.assemblyState?.components.length;
-      say(first
+      if (left) say(leftOut(), true);
+      else say(first
         ? "Premier composant : il sera fixé à l'origine"
         : "Composant suivant — Annuler pour terminer");
       const path = await ctx.pickFile?.("component");
       if (!path) {
-        say("À jour.");
+        if (!left) say("À jour.");
         return;
       }
-      await refreshAssembly(call("insert_component", { path }));
+      const inserted = call("insert_component", { path });
+      await refreshAssembly(inserted);
+      left = (await inserted.catch(() => null))?.left_out ?? 0;
     }
   }
 

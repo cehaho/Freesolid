@@ -99,6 +99,16 @@ def friendly_error(text: str) -> str | None:
     return None
 
 
+def lost_picks_message(label: str, lost: int, everything: bool) -> str:
+    """Un habillage dont ``lost`` éléments ont disparu, ou tous."""
+    if everything:
+        return _fill("{} : Les arêtes ou les faces choisies ont toutes "
+                     "disparu, la fonction est sans effet. Rééditez-la pour "
+                     "en choisir d'autres.", (label,))
+    return _fill("{} : Des arêtes ou des faces choisies ont disparu ({}), "
+                 "les autres sont gardées.", (label, lost))
+
+
 def _opaque(kind: str, raw: str, lowered: str) -> bool:
     if not raw or "command not done" in lowered:
         return True

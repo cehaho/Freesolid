@@ -92,6 +92,16 @@ class EquationsMixin:
         if getattr(obj, "FreeSolidVchamferspec", ""):
             # Un chanfrein de sommet : ses distances, et son coin.
             return self._set_vertex_chamfer_params(obj, dict(values))
+        if self._is_multi_fillet(obj):
+            # Un congé à plusieurs rayons : ses rayons, ses éléments.
+            return self._set_multi_fillet_params(obj, dict(values))
+        if obj.TypeId == "PartDesign::Fillet" and "radii" in values:
+            # Un congé ordinaire : des rayons par élément le remplacent.
+            values = dict(values)
+            done = self._split_fillet_radii(obj, values)
+            if done is not None:
+                return done
+            values.pop("radii")
         if self._combine_spec(obj) is not None:
             # Un « Combiner » : son opération, son corps outil.
             return self._set_combine_params(obj, dict(values))
@@ -236,6 +246,12 @@ class EquationsMixin:
         previous = []  # (prop, ancienne expression ou None, ancienne valeur)
         if targets is not None:
             previous.append(("Base", None, obj.Base))
+            (self._picks or {}).pop(obj.Name, None)
+            if getattr(obj, "FreeSolidLostPicks", None) is not None:
+                # Re-choisis : ce qui avait disparu est oublié.
+                previous += [(prop, None, getattr(obj, prop)) for prop in (
+                    "FreeSolidLostPicks", "FreeSolidLostAll", "Suppressed")]
+                self._set_lost(obj, [])
             try:
                 obj.Base = (self._pick_base(obj), targets)
             except Exception as exc:  # noqa: BLE001
@@ -579,9 +595,11 @@ class EquationsMixin:
                 invalid = self._invalid_dressup_message(obj)
                 if invalid is not None:
                     raise KernelError(invalid)
-            if shelled and not self._settle_shell(obj):
+            if (shelled and not self._lost_all(obj)
+                    and not self._settle_shell(obj)):
                 raise KernelError(shell_too_thick_message())
             if ((draft_neutral or (draft and draft_reversed is not None))
+                    and not self._lost_all(obj)
                     and self._draft_without_effect(obj)):
                 raise KernelError(self._DRAFT_NO_EFFECT)
             if obj.TypeId in self._EXTRUDE_KINDS:

@@ -1288,6 +1288,7 @@
   #tree li.child { padding-left: 40px; }
   #tree li.sel-comp { color: var(--accent); background: var(--panel-2); }
   #tree li.error { color: var(--error); }
+  #tree li.warning .tree-problem { color: var(--warn); }
   #tree li .kind { color: var(--ink-2); }
   /* Barre de retour arrière : un trait discret, accentué au survol ; le
      libellé reste dans le DOM (lecteurs d'écran), l'aide est dans title. */
@@ -1421,6 +1422,7 @@
     flex: none; padding: 0 8px; border: none; border-radius: var(--radius-s);
     background: none; color: var(--error); cursor: pointer; font: inherit;
   }
+  #errors-badge.warning { color: var(--warn); }
   #errors-badge:hover { background: var(--hover); }
   footer .err.sticky { cursor: pointer; }
   footer .push { margin-left: auto; }
@@ -1454,7 +1456,7 @@
     box-shadow: 0 10px 28px rgba(0,0,0,0.5);
     min-width: 190px; padding: var(--space-1);
   }
-  #view-menu { overflow-y: auto; }
+  #view-menu, #ctxmenu { overflow-y: auto; }
   #rich-tip {
     position: fixed; z-index: 60; max-width: 300px; pointer-events: none;
     padding: 6px 9px; background: var(--panel); color: var(--ink);

@@ -73,6 +73,26 @@ export function canModifyMenuTarget(feature, { surface = false } = {}) {
   return (surface ? surfaceEditor(feature) : featureEditor(feature)) !== null;
 }
 
+/** Ouvre `el` sous le curseur, en entier : au-dessus quand la place manque
+ *  dessous, défilant quand elle manque partout. */
+function placeMenu(el, event) {
+  el.style.maxHeight = "none";
+  el.style.display = "block";
+  const header = document.querySelector("header");
+  const place = placeViewMenu({
+    x: event.clientX,
+    y: event.clientY,
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    topLimit: header ? header.getBoundingClientRect().bottom : 0,
+  });
+  el.style.left = `${place.left}px`;
+  el.style.top = `${place.top}px`;
+  el.style.maxHeight = `${place.maxHeight}px`;
+}
+
 /** Branche les deux menus. Renvoie les ouvertures appelées par l'arbre,
  *  la sélection et les fenêtres. */
 export function installContextMenu(ctx) {
@@ -95,9 +115,7 @@ export function installContextMenu(ctx) {
   const OWN_ITEMS = new Set(["ctx-bar-back", "ctx-bar-delete", "ctx-flat"]);
 
   function showMenuAt(event) {
-    menuEl.style.display = "block";
-    menuEl.style.left = Math.min(event.clientX, window.innerWidth - 200) + "px";
-    menuEl.style.top = event.clientY + "px";
+    placeMenu(menuEl, event);
   }
 
   /** Menu réduit à `ids` ; `off` : entrées grisées. */
@@ -647,21 +665,7 @@ export function installContextMenu(ctx) {
       }
       viewMenuEl.appendChild(row);
     }
-    viewMenuEl.style.maxHeight = "none";
-    viewMenuEl.style.display = "block";
-    const header = document.querySelector("header");
-    const place = placeViewMenu({
-      x: event.clientX,
-      y: event.clientY,
-      width: viewMenuEl.offsetWidth,
-      height: viewMenuEl.offsetHeight,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      topLimit: header ? header.getBoundingClientRect().bottom : 0,
-    });
-    viewMenuEl.style.left = `${place.left}px`;
-    viewMenuEl.style.top = `${place.top}px`;
-    viewMenuEl.style.maxHeight = `${place.maxHeight}px`;
+    placeMenu(viewMenuEl, event);
   });
   document.addEventListener("click", hideViewMenu);
   document.addEventListener("keydown", (event) => {

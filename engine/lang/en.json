@@ -699,6 +699,8 @@
  "La fonction sur laquelle elle s'appuie est désactivée ou en erreur. Réactivez-la ou corrigez-la d'abord.": "The feature it is built on is suppressed or in error. Unsuppress or fix it first.",
  "{} : Une arête qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses arêtes.": "{}: An edge it used is gone. Edit the feature to pick its edges again.",
  "Une arête qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses arêtes.": "An edge it used is gone. Edit the feature to pick its edges again.",
+ "{} : Les arêtes ou les faces choisies ont toutes disparu, la fonction est sans effet. Rééditez-la pour en choisir d'autres.": "{}: The chosen edges or faces are all gone, the feature has no effect. Edit it to pick others.",
+ "{} : Des arêtes ou des faces choisies ont disparu ({}), les autres sont gardées.": "{}: Some chosen edges or faces are gone ({}), the others are kept.",
  "{} : Une face qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses faces.": "{}: A face it used is gone. Edit the feature to pick its faces again.",
  "Une face qu'elle utilisait a disparu. Rééditez la fonction pour choisir de nouveau ses faces.": "A face it used is gone. Edit the feature to pick its faces again.",
  "Axe de référence": "Reference axis",
@@ -805,7 +807,7 @@
  "l'axe de révolution doit être une arête droite": "the revolution axis must be a straight edge",
  "révolution : plan milieu et deux directions s'excluent": "revolution: mid-plane and two directions are exclusive",
  "révolution : les deux angles dépassent un tour": "revolution: the two angles exceed one turn",
- "Déplacer/Copier des corps": "Move/Copy Bodies",
+ "Déplacer/Copier": "Move/Copy",
  "Échelle": "Scale",
  "Fractionner": "Split",
  "Pièce insérée": "Inserted Part",
@@ -880,5 +882,13 @@
  "Trou taraudé M{}": "Tapped hole M{}",
  "Perçage M{}": "Hole M{}",
  "Lamage M{}": "Counterbore M{}",
- "Fraisage M{}": "Countersink M{}"
+ "Fraisage M{}": "Countersink M{}",
+ "rayons par élément : liste attendue": "radii per element: a list is expected",
+ "rayons par élément : une arête ou une face, et son rayon": "radii per element: an edge or a face, and its radius",
+ "congé à plusieurs rayons : des valeurs numériques, pas d'équation": "multiple-radius fillet: numeric values only, no equations",
+ "congé incomplet — la forme est absente": "incomplete fillet — its shape is missing",
+ "un rayon vise un élément qui n'est pas choisi": "a radius targets an element that is not picked",
+ "deux faces voisines ont des rayons différents : donnez le sien à leur arête commune, en la choisissant aussi": "two adjacent faces have different radii: pick their shared edge too, and give it its own radius",
+ "des arêtes qui se suivent sans angle prennent le même rayon": "edges that run smoothly into each other take the same radius",
+ "Congé — ajout": "Fillet — add"
 }

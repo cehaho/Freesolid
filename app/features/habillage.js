@@ -2,6 +2,7 @@
 // dépouille.
 
 import { t } from "../i18n.js";
+import { pickedElements } from "../panel.js";
 import { num, plainNumber } from "../num.js";
 import {
   dressup,
@@ -129,8 +130,10 @@ export function dressupPickValues(sel, dressup) {
 
 /** Zone des faces ouvertes d'une coque qu'on réédite. */
 export function shellFacesPick(faces) {
+  // Toutes disparues : une zone vide, qui montre son aide.
+  if (!faces?.length) return null;
   return { kind: "face",
-           items: (faces ?? []).map((face) => ({ kind: "face", face })) };
+           items: faces.map((face) => ({ kind: "face", face })) };
 }
 
 /** Valeurs `set_params` des faces ouvertes : `{}` si elles n'ont pas
@@ -264,19 +267,65 @@ export function draftFacesValues(zone, before) {
   return shellFacesValues(zone, before);
 }
 
-/** Congé qu'on réédite : son rayon. */
-export function filletEditRows(feature) {
-  return [measureRow("radius", "Rayon",
-                     chamferFieldValue(feature.params, "radius", 3), "mm")];
+/** Rayon commun, puis un rayon par élément si la case est cochée.
+ *  `radii` : `{ e3: "5" }`, les éléments qui ont le leur. */
+export function filletRows(radiusRow, radii = {}) {
+  return [
+    radiusRow,
+    { type: "check", key: "multi", label: "Plusieurs rayons",
+      value: Object.keys(radii).length > 0 },
+    { type: "radii", key: "radii", of: "sel", base: "radius", value: radii,
+      showIf: (v) => !!v.multi },
+  ];
 }
 
-/** Valeurs `set_params` du rayon : `{}` s'il n'a pas changé, null s'il
- *  est invalide. */
+/** Les rayons propres du panneau, tels que le moteur les prend :
+ *  `[{ edge | face, radius }]` ; null si l'un d'eux est invalide. */
+export function filletRadii(v) {
+  if (!v.multi) return [];
+  const out = [];
+  for (const { key, kind, id } of pickedElements(v.sel)) {
+    const text = String(v.radii?.[key] ?? "").trim();
+    if (!text) continue;
+    const radius = plainNumber(text);
+    if (!(radius > 0)) return null;
+    out.push({ [kind]: id, radius });
+  }
+  return out;
+}
+
+/** Rayon commun affiché : celui du congé, ou de ses cotes. */
+function filletStored(feature) {
+  return feature.multi_fillet ? { numeric: feature.multi_fillet.radius }
+    : storedMeasure(feature.params, "radius", 3);
+}
+
+/** Congé qu'on réédite : son rayon, et ceux de ses éléments. */
+export function filletEditRows(feature) {
+  const spec = feature.multi_fillet;
+  const radii = Object.fromEntries((spec?.radii ?? []).map(
+    (item) => [`e${item.edge}`, String(item.radius)]));
+  return filletRows(measureRow("radius", "Rayon", spec ? spec.radius
+    : chamferFieldValue(feature.params, "radius", 3), "mm"), radii);
+}
+
+/** Valeurs `set_params` des rayons : `{}` s'ils n'ont pas changé, null si
+ *  l'un d'eux est invalide. Sans zone (la pièce n'est pas à son rang), les
+ *  rayons par élément restent. */
 export function filletEditValues(v, feature) {
-  const stored = storedMeasure(feature.params, "radius", 3);
+  const stored = filletStored(feature);
   const radius = readMeasure(v.radius, stored, { min: 0, max: Infinity });
   if (radius == null) return null;
-  return sameMeasure(radius, stored) ? {} : { radius };
+  const values = sameMeasure(radius, stored) ? {} : { radius };
+  if (v.sel == null) return values;
+  const radii = filletRadii(v);
+  if (radii === null) return null;
+  const text = (list) => JSON.stringify(list.map((item) => [
+    item.edge ?? null, item.face ?? null, item.radius]).sort());
+  if (text(radii) !== text(feature.multi_fillet?.radii ?? [])) {
+    values.radii = radii;
+  }
+  return values;
 }
 
 /** Chanfrein de sommet : une distance égale, ou une par arête. */
@@ -433,13 +482,15 @@ export const HABILLAGE = [
     accepts: ["edges", "face"],
     hint: "Cliquez des arêtes ou des faces (un second clic retire)",
     group: "Paramètres du congé",
-    rows: [{ type: "number", key: "radius", label: "Rayon", value: 3,
-             unit: "mm", min: 0.01 }],
+    rows: filletRows({ type: "number", key: "radius", label: "Rayon",
+                       value: 3, unit: "mm", min: 0.01 }),
     build: (v) => {
       const radius = num(v.radius);
-      return radius > 0
+      const radii = filletRadii(v);
+      return radius > 0 && radii
         ? { op: "add_fillet",
-            params: { ...dressupParams(v.sel), radius } }
+            params: { ...dressupParams(v.sel), radius,
+                      ...(radii.length ? { radii } : {}) } }
         : null;
     },
   }),

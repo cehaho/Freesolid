@@ -88,6 +88,7 @@ export {
   dressupPickValues,
   filletEditRows,
   filletEditValues,
+  filletRadii,
   shellBuild,
   shellEditGroups,
   shellEditValues,
