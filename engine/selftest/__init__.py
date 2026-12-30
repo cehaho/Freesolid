@@ -304,6 +304,8 @@ def _etapes():
         plans.p185_plans_a_plusieurs_appuis,
         plans.p186_depart_et_arret_d_extrusion,
         assemblage.p152_piece_reenregistree_relue,
+        plans.p215_barre_entre_deux_corps,
+        assemblage.p216_corps_insere,
         document.p155_feuille_de_mise_en_plan,
         corps.p196_deplacer_un_corps,
         corps.p197_copier_des_corps,

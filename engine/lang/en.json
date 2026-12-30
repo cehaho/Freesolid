@@ -807,7 +807,7 @@
  "l'axe de révolution doit être une arête droite": "the revolution axis must be a straight edge",
  "révolution : plan milieu et deux directions s'excluent": "revolution: mid-plane and two directions are exclusive",
  "révolution : les deux angles dépassent un tour": "revolution: the two angles exceed one turn",
- "Déplacer/Copier des corps": "Move/Copy Bodies",
+ "Déplacer/Copier": "Move/Copy",
  "Échelle": "Scale",
  "Fractionner": "Split",
  "Pièce insérée": "Inserted Part",

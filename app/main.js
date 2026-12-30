@@ -1211,6 +1211,10 @@ document.addEventListener("keydown", (event) => {
     beginRenameSelected();
     return;
   }
+  if ((event.ctrlKey || event.metaKey) && (event.key === "a" || event.key === "A")
+      && !/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) {
+    event.preventDefault(); // pas les textes de toute l'interface
+  }
   if (sketchMode.active) {
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
     if (applyViewNudge(event)) return;
@@ -1265,6 +1269,13 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.key === "Escape" && closeViewMenus()) return;
+  // Commande ouverte : Tab va à sa première valeur, comme dans les
+  // modeleurs courants. Il masquait le corps, et la sélection partait.
+  if (event.key === "Tab" && panel.active
+      && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (panel.focusValue(event.shiftKey) || pointerInView) event.preventDefault();
+    return;
+  }
   if (event.key === "Tab" && pointerInView && !ctx.assemblyState
       && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
@@ -1299,10 +1310,11 @@ document.addEventListener("keydown", (event) => {
       event.preventDefault();
       pasteFeature();
     }
-  } else if ((event.ctrlKey || event.metaKey)
-             && (event.key === "z" || event.key === "y")) {
+  } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey
+             && ["z", "Z", "y", "Y"].includes(event.key)) {
+    // Verr. maj donne « Z » et « Y » sans Maj.
     event.preventDefault();
-    refreshAny(call(event.key === "z" ? "undo" : "redo"));
+    refreshAny(call(event.key.toLowerCase() === "z" ? "undo" : "redo"));
   } else if (event.key === "Escape" && planePicking) {
     pendingFeature = null;
     cancelPlanePick();

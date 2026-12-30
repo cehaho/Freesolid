@@ -14,6 +14,24 @@ _ARRIVAL_PROP = "FreeSolidArrival"
 _GRID = 6
 
 
+def ray_meets_box(point, way, low, high, slack=1e-3):
+    """La demi-droite partant de ``point`` dans le sens ``way`` passe-t-elle
+    dans la boîte ``low``–``high``, élargie de ``slack`` ? Tri rapide avant
+    un vrai calcul de distance, bien plus long."""
+    near, far = 0.0, float("inf")
+    for p, d, a, b in zip(point, way, low, high):
+        a, b = a - slack, b + slack
+        if abs(d) < 1e-12:
+            if not a <= p <= b:
+                return False
+            continue
+        t1, t2 = sorted(((a - p) / d, (b - p) / d))
+        near, far = max(near, t1), min(far, t2)
+        if near > far:
+            return False
+    return True
+
+
 class ExtrudeEndsMixin:
     """Méthodes de add_pad, add_pocket et de leur réédition."""
 
@@ -248,10 +266,17 @@ class ExtrudeEndsMixin:
         reach = 2 * shape.BoundBox.DiagonalLength + max(
             (p - shape.BoundBox.Center).Length for p in points)
         first, every = [], set()
+        faces = []
+        for rank, face in enumerate(shape.Faces):
+            box = face.BoundBox
+            faces.append((rank, face, (box.XMin, box.YMin, box.ZMin),
+                          (box.XMax, box.YMax, box.ZMax)))
         for point in points:
             ray = Part.makeLine(point, point + way * reach)
             stops = []
-            for rank, face in enumerate(shape.Faces):
+            for rank, face, low, high in faces:
+                if not ray_meets_box(point, way, low, high):
+                    continue
                 gap, pairs, _ = face.distToShape(ray)
                 if gap < 1e-6:
                     every.add(rank)
