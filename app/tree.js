@@ -51,6 +51,7 @@ import { isGraphFeature, isRepeatFeature } from "./graph.js";
 import {
   sketchFaceValues, sketchPlaneChoice, sketchPlaneOptions, sketchPlaneValues,
 } from "./sketchplane.js";
+import { FILE_STATES } from "./insertedparts.js";
 import { featureEditor, isFrozen, surfaceEditor } from "./editkind.js";
 import {
   REFERENCE_ICONS,
@@ -1591,6 +1592,14 @@ export function installTree(ctx) {
     row.appendChild(document.createTextNode(feature.label));
     row.title = `${feature.kind} — `
       + t("double-clic : modifier · clic droit : modifier, barre de retour, renommer, supprimer");
+    const fileState = feature.op_state?.file_state;
+    if (FILE_STATES[fileState]) {
+      const mark = document.createElement("span");
+      mark.className = "tree-note";
+      mark.textContent = { changed: " ⟳", missing: " ?", locked: " *" }[fileState];
+      row.appendChild(mark);
+      row.title = `${t(FILE_STATES[fileState])}\n\n${row.title}`;
+    }
     if (feature.copies?.length) {
       row.title += "\n" + t("Corps créés : {b}",
                              { b: feature.copies.join(", ") });
@@ -1699,6 +1708,7 @@ export function installTree(ctx) {
     // Esquisse sortie de sa fonction : pas une ligne à réordonner.
     if (!lifted) row.dataset.hist = feature.name;
     if (feature.error) row.classList.add("error");
+    if (feature.warning) row.classList.add("warning");
     if (rolledBack) row.classList.add("rolled-back");
     if (feature.suppressed) row.classList.add("suppressed");
     if (ctx.selectedFeatureName === feature.name) row.classList.add("sel");
@@ -1741,6 +1751,13 @@ export function installTree(ctx) {
     if (feature.scope?.length) {
       row.title += "\n" + t("Creuse aussi : {b}",
                              { b: feature.scope.join(", ") });
+    }
+    if (feature.problem) {
+      const mark = document.createElement("span");
+      mark.className = "tree-problem";
+      mark.textContent = " ⚠";
+      row.appendChild(mark);
+      row.title = `${feature.problem}\n\n${row.title}`;
     }
     if (feature.comment) {
       const note = document.createElement("span");
@@ -2717,7 +2734,7 @@ export function installTree(ctx) {
     const faces = feature.shell?.faces;
     return editAtRank(feature, {
       icon: "shell",
-      zone: faces?.length ? {
+      zone: faces ? {
         label: "Faces à supprimer",
         row: { type: "selection", key: "faces", accepts: ["face"],
                multiple: true,
@@ -2783,7 +2800,7 @@ export function installTree(ctx) {
     const faces = feature.draft?.faces;
     return editAtRank(feature, {
       icon: "draft",
-      zone: faces?.length ? {
+      zone: faces ? {
         label: "Faces à dépouiller",
         row: { type: "selection", key: "faces", accepts: ["face"],
                multiple: true,
@@ -2830,8 +2847,9 @@ export function installTree(ctx) {
 
   /** Zone d'un congé ou d'un chanfrein : ses arêtes, ou sa face. */
   function dressupZone(feature, label) {
+    // Vide quand tout ce qu'il prenait a disparu : la zone reste, à remplir.
     const value = dressupPick(feature.dressup);
-    if (!value) return null;
+    if (!value && !feature.dressup) return null;
     return {
       label,
       row: { type: "selection", key: "sel", accepts: ["edges", "face"],
@@ -2839,7 +2857,7 @@ export function installTree(ctx) {
              hint: "Cliquez des arêtes ou des faces (un second clic retire)", value },
       changed: (v) => dressupPickValues(v.sel, feature.dressup),
       missing: "Cliquez des arêtes ou des faces (un second clic retire)",
-      select: () => (value.kind === "edges"
+      select: () => value && (value.kind === "edges"
         ? ctx.selectEdgeIds?.(value.edges) : ctx.selectFaceId?.(value.face)),
     };
   }
@@ -3049,7 +3067,13 @@ export function installTree(ctx) {
         missing: (v) => (bodyOpBodiesValues(v, state) === null
           ? BODIES_MISSING : bodyOpProblem(kind, v)),
       } }),
-      groups: bodyOpEditGroups(kind, state),
+      groups: bodyOpEditGroups(kind, state, { chooseFile: async () => {
+        const path = await ctx.pickFile?.("component");
+        if (!path) return;
+        panel.close({ silent: true });
+        refresh(call("set_params",
+          { feature: feature.name, values: { path } }));
+      } }),
       values: (v) => bodyOpEditValues(kind, v, state),
       problem: (v) => bodyOpProblem(kind, v),
     });

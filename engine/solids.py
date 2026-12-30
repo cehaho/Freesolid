@@ -324,6 +324,7 @@ class SolidsMixin:
                 or any(getattr(obj, prop, "") for prop in (
                     "FreeSolidCutsurface", "FreeSolidVchamferspec",
                     "FreeSolidRibspec", "FreeSolidSpatspec",
+                    "FreeSolidMultifillet",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",
                     "FreeSolidRepeatJson", self._THIN_HELPER))):
@@ -3078,7 +3079,17 @@ class SolidsMixin:
             self._recompute()
         raise KernelError(message)
 
-    def add_fillet(self, radius, face=None, edges=None, faces=None):
+    def add_fillet(self, radius, face=None, edges=None, faces=None,
+                   radii=None):
+        """Congé. ``radii`` : le rayon propre de certains éléments choisis,
+        ``[{"edge": id, "radius": r}, {"face": id, "radius": r}]`` ; les
+        autres prennent ``radius`` (multifillet.py)."""
+        if radii:
+            picked = list(faces or []) + ([] if face is None else [face])
+            tree, radius = self._add_multi_fillet(radius, edges, picked,
+                                                  radii)
+            if tree is not None:
+                return tree
         return self._dressup("PartDesign::Fillet", "Radius", radius,
                              face=face, edges=edges, faces=faces)
 
@@ -3154,6 +3165,8 @@ class SolidsMixin:
         if faces:
             # Des arêtes et des faces, ou plusieurs faces.
             return {"edges": edges, "faces": faces}
+        if getattr(obj, "FreeSolidLostAll", False):
+            return {"edges": []}  # tout a disparu : la zone revient vide
         return None
 
     #: Ce qui se re-choisit à la réédition, par genre : les clés de

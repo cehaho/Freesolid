@@ -489,8 +489,11 @@ class RemoveBodiesMixin:
 
     def _keep_active_body(self):
         """Le corps actif n'est jamais un corps supprimé : on passe au
-        corps où il est fondu, sinon au premier corps qui reste."""
+        corps où il est fondu, sinon au premier corps qui reste. Ni un
+        corps que la barre de retour n'a pas encore atteint : les
+        fonctions suivantes s'appliquent à la pièce affichée."""
         removed = self._removed_names()
+        self._leave_unborn_body(removed)
         if self._body is None or self._body.Name not in removed:
             return
         absorbed = self._absorbed_bodies()
@@ -507,6 +510,36 @@ class RemoveBodiesMixin:
             if body.Name not in removed:
                 self._body = body
                 return
+
+    def _leave_unborn_body(self, removed):
+        """Barre de retour au-dessus de la première fonction du corps
+        actif : le corps de la dernière fonction au-dessus d'elle le
+        remplace, jusqu'à ce qu'elle redescende."""
+        doc = self._require_doc()
+        body = self._body
+        left, stand_in = (doc.getObject(name or "")
+                          for name in self._unborn_body or ("", ""))
+        if left is not None and stand_in is not None and body is stand_in:
+            if getattr(left, "Tip", None) is None:
+                return
+            body = self._body = left
+        self._unborn_body = None
+        if (body is None or getattr(body, "Tip", None) is not None
+                or not any(o.isDerivedFrom("PartDesign::Feature")
+                           for o in body.Group)):
+            return
+        rolled = self._features_after_tips()
+        order_of = self._tree_order()
+        born = [(order_of.get(o.Name, -1), other)
+                for other in self._history_bodies()
+                if other.Name not in removed
+                for o in other.Group if other.Tip is not None
+                and o.isDerivedFrom("PartDesign::Feature")
+                and o.Name not in rolled]
+        if born:
+            stand_in = max(born, key=lambda pair: pair[0])[1]
+            self._unborn_body = (body.Name, stand_in.Name)
+            self._body = stand_in
 
     def _removal_rows(self, entry):
         """Lignes d'arbre des suppressions de corps, avec les noms qu'elles

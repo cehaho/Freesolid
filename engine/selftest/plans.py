@@ -427,3 +427,83 @@ def p186_depart_et_arret_d_extrusion(self, mark, report, etat):
         and seen["box"][1] == (5.0, 15.0, 1000.0)
         and _near(seen["box_volume"], 488)
         and all(isinstance(r, str) for r in seen["start_refus"]))
+
+
+def p215_barre_entre_deux_corps(self, mark, report, etat):
+    mark("p215: barre de retour — au-dessus de ce qu'un autre corps attend")
+    from engine.kernel import dispatch
+
+    def rect(x1, y1, x2, y2, plane="XY"):
+        sketch = self.sketch_start(plane=plane)["sketch"]
+        self.sketch_add_rectangle(sketch, x1, y1, x2, y2)
+        self.sketch_finish(sketch)
+        return sketch
+
+    def volume():
+        return self.mass_properties()["volume_mm3"]
+
+    def near(value, wanted):
+        return abs(value - wanted) < 1e-3
+
+    def rows():
+        tree = self.get_tree()
+        return {f["name"]: f for f in tree["features"]
+                + tree["other_features"]}
+
+    # Une plaque et sa tour ; à côté, un bloc relié à la tour par un
+    # bossage « jusqu'au corps », qui fond les deux corps.
+    self.new_part("Barre entre deux corps")
+    self.add_pad(10, sketch=rect(20, 0, 80, 60))
+    base = self._require_body().Tip.Name
+    first = self._require_body().Name
+    self.add_pad(40, sketch=rect(40, 20, 60, 40))
+    self.add_pad(40, sketch=rect(-20, 20, 0, 40), merge=False)
+    second = self._require_body().Name
+    sketch = self.sketch_start(plane="YZ")["sketch"]
+    self.sketch_add_rectangle(sketch, 25, 25, 35, 35)
+    self.sketch_finish(sketch)
+    made = dispatch(self, "add_pad", {
+        "sketch": sketch, "cond": "corps", "to_body": first})
+    arm = [o.Name for o in self._doc.Objects
+           if o.TypeId == "PartDesign::Pad"][-1]
+    whole = volume()
+    report["p215_relie_les_corps"] = made.get("ok") is True
+
+    # Au rang de la plaque : elle seule se montre, active, sans erreur
+    # criée pour ce qui attend sous la barre ; puis tout revient.
+    ranked = dispatch(self, "set_tip", {"feature": base})
+    alone = (ranked.get("ok") is True and near(volume(), 36000)
+             and self._require_body().Name == first)
+    quiet = not any(f.get("error") for f in rows().values()) \
+        and not self.rebuild_errors()["errors"]
+    # Et la pièce se modifie là où est la barre.
+    drilled = dispatch(self, "add_pocket", {
+        "through": True, "midplane": True, "sketch": rect(25, 5, 35, 15)})
+    dug = near(volume(), 35000)
+    back = dispatch(self, "tip_to_end", {})
+    report["p215_barre_au_dessus"] = alone and quiet
+    report["p215_modifier_sous_la_barre"] = (
+        drilled.get("ok") is True and dug and back.get("ok") is True
+        and near(volume(), whole - 1000)
+        and self._require_body().Name == second
+        and not self.rebuild_errors()["errors"])
+
+    # La réédition au rang aussi ; les repères des flèches et la mesure
+    # lisent la pièce affichée sans rendre la barre.
+    shown = dispatch(self, "rank_view", {"feature": base})
+    dispatch(self, "rank_view_end", {})
+    shown2 = dispatch(self, "rank_view", {"feature": arm})
+    frame = dispatch(self, "pattern_frame", {"axis": "X"})
+    face = dispatch(self, "face_frame", {"face": 0})
+    held = self._rank_view is not None
+    dispatch(self, "rank_view_end", {})
+    report["p215_vue_au_rang"] = (
+        shown.get("ok") is True and shown2.get("ok") is True
+        and frame.get("ok") is True and face.get("ok") is True and held
+        and near(volume(), whole - 1000))
+    # Une fonction au-dessus de la barre, elle, se refuse toujours.
+    dispatch(self, "set_tip", {"feature": base})
+    report["p215_refus_au_dessus"] = (
+        dispatch(self, "add_fillet", {"radius": 500, "edges": [0]})
+        .get("ok") is not True and near(volume(), 36000))
+    dispatch(self, "tip_to_end", {})

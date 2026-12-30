@@ -1,6 +1,6 @@
 """Perçage normalisé : une taille (M6, M8…) au lieu d'un diamètre.
 
-FreeCAD porte les tables (filetage ISO à pas gros, jeux de passage de
+FreeCAD porte les tables (filetages ISO à pas gros et fins, jeux de passage de
 l'ISO 273, têtes ISO 4762 et ISO 10642) dans ``PartDesign::Hole`` : ce
 module ne choisit que les propriétés, il ne recopie aucune cote. Le fichier
 reste un perçage FreeCAD ordinaire.
@@ -9,7 +9,7 @@ Les mots du formulaire :
 
 - ``std`` : ``libre`` (diamètre saisi), ``passage`` (trou lisse qui laisse
   passer la vis) ou ``taraude`` (avant-trou d'un filetage) ;
-- ``size`` : ``M6`` ; ``fit`` : l'ajustement du jeu de passage ;
+- ``size`` : ``M6``, ou ``M8x1`` pour un pas fin ; ``fit`` : l'ajustement du jeu de passage ;
 - ``threadDepth`` : la profondeur du filetage d'un trou borgne ;
 - ``headCustom`` : le lamage ou le fraisage a ses propres cotes, au lieu de
   celles de la norme.
@@ -28,6 +28,7 @@ HEADS = {"none": ("None", "None"),
 
 STANDARDS = ("libre", "passage", "taraude")
 THREAD_TYPE = "ISOMetricProfile"
+FINE_TYPE = "ISOMetricFineProfile"
 THREAD_CLASS = "6H"
 
 #: Ce que ``set_params`` reçoit en plus des cotes.
@@ -39,6 +40,8 @@ _RESTORE_ORDER = ("ThreadType", "ThreadSize", "Threaded", "ThreadClass",
                   "ThreadFit", "Diameter", "HoleCutType",
                   "HoleCutCustomValues", "HoleCutDiameter", "HoleCutDepth",
                   "HoleCutCountersinkAngle", "ThreadDepthType", "ThreadDepth")
+
+_HEAD_PROPS = ("HoleCutDiameter", "HoleCutDepth", "HoleCutCountersinkAngle")
 
 #: Nom dans l'arbre, par standard puis par tête.
 _LABELS = {"taraude": "Trou taraudé M{}", "none": "Perçage M{}",
@@ -68,9 +71,16 @@ def tapped_blind(hole):
             and str(getattr(hole, "DepthType", "")) == "Dimension")
 
 
+def size_word(entry, fine):
+    """Taille de FreeCAD (``M8x1.25``, ``M8x1.0``) -> celle du formulaire :
+    ``M8`` au pas gros, ``M8x1`` au pas fin."""
+    name, _, pitch = str(entry).partition("x")
+    return "{}x{:g}".format(name, float(pitch)) if fine else name
+
+
 def standard_of(hole):
     """``{std, size, fit, headCustom}``, ou None si le panneau ne sait pas
-    le dire (pas fin, filetage en pouces, jeu saisi à la main)."""
+    le dire (filetage en pouces, jeu saisi à la main)."""
     head = head_of(hole)
     if head is None:
         return None
@@ -81,12 +91,13 @@ def standard_of(hole):
                 "headCustom": head[1]}
     fits = {value: word for word, value in FITS.items()}
     fit = fits.get(str(getattr(hole, "ThreadFit", "")))
-    if (str(hole.ThreadType) != THREAD_TYPE or fit is None
+    kind = str(hole.ThreadType)
+    if (kind not in (THREAD_TYPE, FINE_TYPE) or fit is None
             or getattr(hole, "UseCustomThreadClearance", False)):
         return None
     tapped = bool(getattr(hole, "Threaded", False))
     return {"std": "taraude" if tapped else "passage",
-            "size": str(hole.ThreadSize).split("x")[0],
+            "size": size_word(hole.ThreadSize, tapped and kind == FINE_TYPE),
             "fit": None if tapped else fit, "headCustom": head[1]}
 
 
@@ -118,6 +129,9 @@ class HoleStandardMixin:
         if std == "libre":
             custom = True  # sans taille, pas de tête normalisée
         exprs = dict(hole.ExpressionEngine or [])
+        kept = {"HoleCutType": str(hole.HoleCutType),
+                **{prop: self._prop_float(hole, prop)
+                   for prop in _HEAD_PROPS}}
         if previous is not None:
             # ``_restore_props`` remonte la liste : le type en dernier.
             previous.extend(
@@ -132,9 +146,10 @@ class HoleStandardMixin:
                     hole.Diameter = diameter
             else:
                 hole.setExpression("Diameter", None)
-                if not is_driven(hole):
-                    hole.ThreadType = THREAD_TYPE
-                hole.ThreadSize = self._hole_thread_size(hole, size)
+                if std == "passage":
+                    # Le pas ne change pas le jeu de passage.
+                    size = str(size or "").partition("x")[0]
+                self._set_thread_size(hole, size)
                 hole.Threaded = std == "taraude"
                 if std == "taraude":
                     if THREAD_CLASS in hole.getEnumerationsOfProperty(
@@ -144,11 +159,15 @@ class HoleStandardMixin:
                     hole.ThreadFit = FITS[fit]
             if cut == "none":
                 hole.HoleCutType = "None"
-            elif (cut, custom) != (cut_now, now["headCustom"]):
+            elif ((cut, custom) != (cut_now, now["headCustom"])
+                  or str(hole.HoleCutType) != kept["HoleCutType"]):
                 hole.HoleCutType = HEADS[cut][0 if custom else 1]
+                if custom and (cut, custom) == (cut_now, now["headCustom"]):
+                    # Changer de table de tailles a remis la tête à zéro.
+                    for prop in _HEAD_PROPS:
+                        setattr(hole, prop, kept[prop])
             if cut != "none" and not custom:
-                for prop in ("HoleCutDiameter", "HoleCutDepth",
-                             "HoleCutCountersinkAngle"):
+                for prop in _HEAD_PROPS:
                     hole.setExpression(prop, None)
             if std != "taraude":
                 hole.setExpression("ThreadDepth", None)
@@ -158,13 +177,19 @@ class HoleStandardMixin:
             raise KernelError(_explain(exc))
 
     @staticmethod
-    def _hole_thread_size(hole, size):
-        """``M6`` -> la taille de FreeCAD (``M6x1.0``)."""
+    def _set_thread_size(hole, size):
+        """Pose ``M6`` (pas gros) ou ``M8x1`` (pas fin)."""
         from engine.kernel import KernelError
-        word = str(size or "").strip().upper()
-        for entry in hole.getEnumerationsOfProperty("ThreadSize") or ():
-            if entry.split("x")[0] == word:
-                return entry
+        word = str(size or "").strip().lower().replace(",", ".")
+        for kind in (FINE_TYPE, THREAD_TYPE):
+            if ("x" in word) != (kind == FINE_TYPE):
+                continue
+            if str(hole.ThreadType) != kind:
+                hole.ThreadType = kind
+            for entry in hole.getEnumerationsOfProperty("ThreadSize") or ():
+                if size_word(entry, kind == FINE_TYPE).lower() == word:
+                    hole.ThreadSize = entry
+                    return
         raise KernelError(
             "perçage : taille « {} » inconnue — attendu : M6, M8…".format(
                 size or ""))

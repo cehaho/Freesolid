@@ -128,7 +128,9 @@ class AssemblyMixin:
                     _explain(exc)))
 
     def insert_component(self, path):
-        """Insérer une pièce : lien vers le premier corps de son fichier.
+        """Insérer une pièce : lien vers le premier corps de son fichier
+        qui existe encore — pas un corps fondu dans un autre ou supprimé.
+        ``left_out`` : combien d'autres corps restent hors du composant.
 
         La pièce reste un fichier séparé — la modifier puis rouvrir
         l'assemblage met à jour toutes ses instances, comme dans
@@ -180,8 +182,8 @@ class AssemblyMixin:
                 part_doc = App.openDocument(path)
             opened_here = True
             self._setup_doc(part_doc)
-        bodies = [o for o in part_doc.Objects
-                  if o.TypeId == "PartDesign::Body"]
+        bodies = self._living_bodies(part_doc)
+        left_out = max(0, len(bodies) - 1)
         if not bodies:
             # Une pièce de l'atelier Part : le lien vise sa forme finale.
             from engine.files import part_leaves
@@ -220,7 +222,30 @@ class AssemblyMixin:
             doc.recompute()
             self._place_beside(link, existing)
         doc.recompute()
-        return self.assembly_tree()
+        tree = self.assembly_tree()
+        if left_out:
+            tree["left_out"] = left_out
+        return tree
+
+    def _living_bodies(self, source):
+        """Corps de la pièce ``source`` tels que sa barre de retour les
+        laisse, ceux qui ont de la matière d'abord ; tous à défaut."""
+        bodies = [o for o in source.Objects
+                  if o.TypeId == "PartDesign::Body"]
+        if len(bodies) < 2:
+            return bodies
+        saved = (self._doc, self._body)
+        try:
+            # Le noyau lit cette pièce le temps de la lire.
+            self._doc, self._body = source, bodies[0]
+            alive = [source.getObject(name)
+                     for name in self._alive_inventory()["bodies"]]
+        except Exception:  # noqa: BLE001 — fichier d'une autre source
+            alive = []
+        finally:
+            self._doc, self._body = saved
+        solid = [b for b in alive if b is not None and b.Shape.Solids]
+        return solid or [b for b in bodies if b.Shape.Solids] or bodies
 
     @staticmethod
     def _linked_from(doc, part_doc):
@@ -819,6 +844,7 @@ class AssemblyMixin:
         composant, pas par face (v1). Sans ``deviation``, celle de la
         qualité d'image de l'assemblage."""
         from . import protocol
+        App = self._app()
         doc = self._require_assembly()
         angle = None
         if deviation is None:
@@ -838,8 +864,15 @@ class AssemblyMixin:
                 vertices, triangles = face.tessellate(float(deviation))
                 faces.append(
                     (i, [(v.x, v.y, v.z) for v in vertices], triangles))
-            components.append({"name": obj.Name, "label": obj.Label,
-                               "mesh": protocol.pack_mesh(faces)})
+            component = {"name": obj.Name, "label": obj.Label,
+                         "mesh": protocol.pack_mesh(faces)}
+            threads = protocol.pack_edges(
+                (i, [obj.Placement.multVec(App.Vector(*p)) for p in points])
+                for i, points in self._thread_lines(linked))
+            if threads["indices"]:
+                component["threads"] = {"positions": threads["positions"],
+                                        "indices": threads["indices"]}
+            components.append(component)
         return {"components": components}
 
     def check_interference(self):

@@ -28,6 +28,7 @@ Périmètre complet et critère « fait » : [esquisse.md](esquisse.md).
 |---|---|---|
 | Gravure / embossage de texte | ✅ **fait** | makeWireString + corps outil combiné dans l'historique ; police système auto-détectée |
 | Congé à rayon variable | ❌ | décision 2026-08 : refusé tant que PartDesign ne le porte pas nativement — la voie `Part::Fillet` (validée par sonde : paramétrique, rayons R1/R2, suit le corps) vivrait hors de la chaîne PartDesign (finition terminale, arêtes par indice) ; pas de fonction bricolée |
+| Congé à plusieurs rayons (un rayon constant par arête) | ✅ **fait** | depuis le 2026-12-29 (`engine/multifillet.py`) : `Part::Fillet` rangé dans la chaîne du corps par un booléen, donc pas une finition terminale ; ses arêtes suivent la pièce par les noms topologiques de FreeCAD. Des rayons enchaînés en `PartDesign::Fillet` ne donnent pas la même pièce : un coin à trois rayons échoue |
 | Congé de face, congé plein | ❌ | OCCT fragile là-dessus (cf. segfault déjà rencontré) |
 | Nervure | ✅ **fait** | esquisse ouverte (une ligne ou plusieurs bout à bout), épaisseur, parallèle ou normale à l'esquisse, côté ; la matière s'étend jusqu'à la pièce. Fonction additive dont le moteur calcule la forme (pas de PartDesign::Rib), recalculée à chaque reconstruction et quand l'esquisse change ; répétable comme un bossage |
 | Échelle (scale) | ✅ **fait** | une fonction de l'arbre, d'un facteur ou par axe ; de même Déplacer/Copier des corps, Fractionner et Insérer une pièce |
