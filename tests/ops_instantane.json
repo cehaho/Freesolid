@@ -38,7 +38,7 @@
   "add_split_bodies": {"requis": [], "types": [], "optionnels": [["bodies", "list"], ["plane", "str"], ["datum", "str"], ["surface", "str"]]},
   "add_sketch3d": {"requis": ["spec"], "types": [["spec", "dict"]], "optionnels": []},
   "add_surface_cut": {"requis": ["surface"], "types": [["surface", "str"]], "optionnels": []},
-  "add_sweep": {"requis": ["profile", "spine"], "types": [["profile", "str"], ["spine", "str"]], "optionnels": [["merge", "bool"], ["body", "str"], ["bodies", "list"], ["orientation", "str"], ["guide", "str"], ["corner", "str"]]},
+  "add_sweep": {"requis": ["spine"], "types": [["spine", "str"]], "optionnels": [["profile", "str"], ["diameter", "float"], ["twist", "float"], ["merge", "bool"], ["body", "str"], ["bodies", "list"], ["orientation", "str"], ["guide", "str"], ["corner", "str"]]},
   "add_table_pattern": {"requis": ["offsets"], "types": [["offsets", "list"]], "optionnels": [["features", "list"]]},
   "add_text": {"requis": ["text", "face"], "types": [["text", "str"], ["face", "int"]], "optionnels": []},
   "add_thickness": {"requis": ["thickness"], "types": [["thickness", "float"]], "optionnels": [["face", "int"], ["faces", "list"], ["outward", "bool"]]},

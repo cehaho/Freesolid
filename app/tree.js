@@ -23,7 +23,7 @@ import {
   extrudeEditInitial, extrudeEditProblem, extrudeEditValues, extrudeGroups,
   bodyChoiceGroups, bodyChoiceValues, extrudeMergeProblem,
   loftEndGroups, loftGuideGroup, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
-  sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
+  sweepEditValues, sweepOptionGroups, sweepProblem, sweepProfileRows, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
   shellEditValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
@@ -143,6 +143,7 @@ export const PARAM_LABELS = {
   height: ["Hauteur", "mm"],
   radius: ["Rayon", "mm"],
   size: ["Distance", "mm"],
+  twist: ["Torsion", "°"],
   size2: ["Seconde distance", "mm"],
   angle: ["Angle", "°"],
   thinT: ["Épaisseur", "mm"],
@@ -2685,25 +2686,24 @@ export function installTree(ctx) {
    *  zones. */
   function editSweep(feature) {
     const swept = feature.swept;
+    const problem = (v) => sweepProblem(v, feature.params);
     const tree = ctx.lastTree;
     return editAtRank(feature, {
       icon: TREE_ICONS[feature.type_key] ?? "sweep",
       zone: {
         label: "Profil",
-        row: { type: "selection", key: "profile", accepts: ["sketch"],
-               hint: "Cliquez l'esquisse du profil dans l'arbre",
-               value: sweptPick(swept.profile) },
-        changed: (v) => sweepEditValues(v, swept),
-        missing: sweepProblem,
+        rows: sweepProfileRows(swept, feature.params),
+        changed: (v) => sweepEditValues(v, swept, feature.params),
+        missing: problem,
       },
       groups: [{ label: "Trajectoire", rows: [
         { type: "selection", key: "spine", accepts: ["sketch", "surface"],
           hint: "Puis la trajectoire : une esquisse ou une spline 3D",
           value: sweptPick(swept.spine) }] },
-               ...sweepOptionGroups(swept),
+               ...sweepOptionGroups(swept, feature.params),
                ...bodyChoiceGroups(feature, tree)],
       values: (v) => withBodyChoices({}, v, feature, tree),
-      problem: sweepProblem,
+      problem,
     });
   }
 

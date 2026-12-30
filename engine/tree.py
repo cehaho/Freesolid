@@ -1129,8 +1129,10 @@ class TreeMixin:
         labels = {o.Name: o.Label for o in body.Group}
         # Les esquisses du corps, puis celles d'autres corps qu'une
         # fonction d'ici prend par un liant : elles se rangent sous elle.
+        # Le profil rond d'un balayage, caché, reste hors arbre.
         sketches = [o for o in body.Group
-                    if o.TypeId == "Sketcher::SketchObject"]
+                    if o.TypeId == "Sketcher::SketchObject"
+                    and not self._is_thin_helper(o)]
         for name, owner in consumed.items():
             other = self._doc.getObject(name)
             if (owner in labels and other is not None

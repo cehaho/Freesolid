@@ -20,7 +20,7 @@ class EquationsMixin:
                        "Thickness", "Thickness2", "CapThickness", "Value",
                        "Occurrences",
                        "Diameter", "Depth", "HoleCutDiameter",
-                       "HoleCutDepth", "Pitch", "Height")
+                       "HoleCutDepth", "Pitch", "Height", "Twist")
 
     # Genres dont une propriété porte le nom d'une cote sans en être une :
     # la taille d'affichage d'un plan ou d'un axe de référence (l'interface
@@ -759,6 +759,9 @@ class EquationsMixin:
             from engine.revolvesides import has_second_angle
             two = has_second_angle(obj)
             return self._EDITABLE_PROPS + (("Angle2",) if two else ())
+        if getattr(obj, "TypeId", "") in ("PartDesign::AdditivePipe",
+                                          "PartDesign::SubtractivePipe"):
+            return self._sweep_sizes(obj)
         if getattr(obj, "TypeId", "") in self._EXTRUDE_KINDS:
             # Extrusion : la profondeur du côté 2 quand il existe.
             two = str(getattr(obj, "SideType", "")) == "Two sides"

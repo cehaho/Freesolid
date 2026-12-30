@@ -170,9 +170,10 @@ OPS = (
                                        # start, end : none | normal
                                        # guides : esquisses, courbes 3D
     # orientation follow | fixed | curvature | guide (avec ``guide``) ;
-    # corner miter | round.
-    Op("add_sweep", Req(("profile", str), ("spine", str),
-                        optional={"merge": bool, "body": str,
+    # corner miter | round. ``diameter`` : un profil rond, sans ``profile``.
+    Op("add_sweep", Req(("spine", str),
+                        optional={"profile": str, "diameter": float,
+                                  "twist": float, "merge": bool, "body": str,
                                   "bodies": list, "orientation": str,
                                   "guide": str, "corner": str}),
        undo=True, preview=True,

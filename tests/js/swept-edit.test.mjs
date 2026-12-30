@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   loftEndGroups, loftEnds, loftGuideGroup, loftGuides,
   loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
-  FEATURES, sweepEditValues, sweepOptionGroups, sweepProblem, sweptPick,
+  FEATURES, sweepEditValues, sweepOptionGroups, sweepProblem, sweepProfileRows, sweptPick,
 } from "../../app/features.js";
 
 const sketch = (name) => ({ kind: "sketch", name, label: name });
@@ -175,5 +175,73 @@ describe("options d'un balayage", () => {
     const v = { ...values(sweepOptionGroups(other)), ...picks };
     assert.equal(v.orientation, "file");
     assert.deepEqual(sweepEditValues(v, other), {});
+  });
+});
+
+describe("profil rond et torsion d'un balayage", () => {
+  const entry = FEATURES.find((f) => f.button === "btn-sweep");
+  const shown = (groups) => Object.fromEntries(groups.flatMap((g) => g.rows)
+    .filter((r) => r.key).map((r) => [r.key, r.value]));
+  const opened = (swept, params) => ({
+    ...shown([{ rows: sweepProfileRows(swept, params) },
+              ...sweepOptionGroups(swept, params)]),
+    spine: sketch("S") });
+  const drawn = { kind: "sweep", profile: { name: "P", label: "Carré" },
+                  spine: { name: "S", label: "Trajectoire" },
+                  orientation: "follow", corner: "miter" };
+  const round = { ...drawn, profile: null, diameter: 6 };
+
+  it("rond : un diamètre, pas d'esquisse ni d'orientation", () => {
+    const v = { ...opened(), profileKind: "round", diameter: "8",
+                orientation: "fixed", twist: 90 };
+    const { bodies: _, ...params } = entry.build(v, {}).params;
+    assert.deepEqual(params, { diameter: 8, spine: "S",
+      orientation: "follow", corner: "miter", subtractive: false });
+    assert.equal(entry.build({ ...v, diameter: 0 }, {}), null);
+    assert.match(sweepProblem({ ...v, diameter: "" }), /diamètre/);
+    assert.match(sweepProblem({ ...v, spine: null }), /trajectoire/);
+    const [kind, zone, diameter] = sweepProfileRows();
+    assert.equal(kind.value, "sketch");
+    assert.ok(zone.showIf(kind) && !zone.showIf({ profileKind: "round" }));
+    assert.ok(diameter.showIf({ profileKind: "round" }));
+  });
+
+  it("torsion : dans les deux sens, seulement en suivant la trajectoire",
+     () => {
+    const v = { ...opened(), profile: sketch("P"), twist: "-90" };
+    assert.equal(entry.build(v, {}).params.twist, -90);
+    assert.equal("twist" in entry.build({ ...v, twist: 0 }, {}).params, false);
+    assert.equal("twist" in entry.build(
+      { ...v, orientation: "fixed" }, {}).params, false);
+    const row = sweepOptionGroups()[0].rows.find((r) => r.key === "twist");
+    assert.equal(row.min, undefined);
+    assert.ok(row.showIf({ orientation: "follow" }));
+    assert.ok(!row.showIf({ orientation: "guide" }));
+  });
+
+  it("réédition : le rond et la torsion reviennent, équation comprise", () => {
+    const params = [{ key: "diameter", value: 6 }];
+    const v = opened(round, params);
+    assert.equal(v.profileKind, "round");
+    assert.deepEqual(sweepEditValues(v, round, params), {});
+    assert.deepEqual(sweepEditValues({ ...v, diameter: 7 }, round, params),
+                     { diameter: 7 });
+    assert.deepEqual(sweepEditValues(
+      { ...v, profileKind: "sketch", profile: sketch("P") }, round, params),
+                     { profile: "P" });
+    const driven = [{ key: "twist", value: 90, expr: "Variables.T * 2" }];
+    const twisted = { ...drawn, twist: 90 };
+    const w = opened(twisted, driven);
+    assert.equal(w.twist, "Variables.T * 2");
+    assert.deepEqual(sweepEditValues(w, twisted, driven), {});
+    assert.deepEqual(sweepEditValues({ ...w, twist: "45" }, twisted, driven),
+                     { twist: 45 });
+    // Une autre orientation, ou un rond : la torsion s'en va.
+    assert.deepEqual(
+      sweepEditValues({ ...w, orientation: "fixed" }, twisted, driven),
+      { twist: 0, orientation: "fixed" });
+    assert.deepEqual(sweepEditValues(
+      { ...w, profileKind: "round", diameter: 4 }, twisted, driven),
+                     { twist: 0, diameter: 4 });
   });
 });

@@ -54,6 +54,7 @@ def _etapes():
     """Les étapes dans l'ordre d'exécution, celles des plugins comprises."""
     from engine.selftest import (
         assemblage,
+        balayage,
         conges,
         corps,
         document,
@@ -330,6 +331,8 @@ def _etapes():
         conges.p205_conge_plusieurs_rayons,
         conges.p230_conge_plusieurs_rayons_perd_des_aretes,
         conges.p242_conge_rayon_variable,
+        balayage.p320_balayage_profil_rond,
+        balayage.p321_torsion_du_balayage,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,
