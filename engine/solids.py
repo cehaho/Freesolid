@@ -323,7 +323,7 @@ class SolidsMixin:
         if (obj.TypeId != "PartDesign::Boolean"
                 or any(getattr(obj, prop, "") for prop in (
                     "FreeSolidCutsurface", "FreeSolidVchamferspec",
-                    "FreeSolidRibspec", "FreeSolidSpatspec",
+                    "FreeSolidRibspec", "FreeSolidSpatspec", "FreeSolidMirspec",
                     "FreeSolidMultifillet",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",

@@ -1744,6 +1744,7 @@ export function installTree(ctx) {
           : feature.rib ? "rib"
           : feature.sketch_pattern ? "sketch_pattern"
           : feature.table_pattern ? "table_pattern"
+          : feature.body_mirror ? "mirror"
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
@@ -3204,6 +3205,23 @@ export function installTree(ctx) {
     });
   }
 
+  /** Symétrie de corps fusionnée : son plan, re-choisi sur la pièce à
+   *  son rang. */
+  function editBodyMirror(feature) {
+    const mirror = feature.body_mirror;
+    return editAtRank(feature, {
+      icon: "mirror",
+      zone: {
+        ...patternEditGroups(mirror, "mirror")[0],
+        changed: (v) => patternEditValues(v, mirror, "mirror"),
+        missing: "Cliquez une face plane ou un plan de référence",
+      },
+      groups: [],
+      values: () => ({}),
+      problem: () => "Cliquez une face plane ou un plan de référence",
+    });
+  }
+
   /** Nervure : épaisseur, direction et côté ; son esquisse se réédite
    *  à part (double-clic sur elle). */
   function editRib(feature) {
@@ -3438,6 +3456,7 @@ export function installTree(ctx) {
     rib: editRib,
     sketch_pattern: editSketchPattern,
     table_pattern: editTablePattern,
+    body_mirror: editBodyMirror,
     reference: (feature) => editReference(feature),
     text: editText,
     surface_cut: (feature) => editSurfaceCut(feature),

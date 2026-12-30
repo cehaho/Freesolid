@@ -91,7 +91,8 @@ class TreeMixin:
         finally:
             self._picks_strict = False
         broken = [o.Label for b in self._history_bodies() for o in b.Group
-                  if "Invalid" in (o.State or ()) or self._fillet_failed(o)]
+                  if "Invalid" in (o.State or ()) or self._fillet_failed(o)
+                  or self._merged_mirror_failed(o)]
         if broken:
             raise KernelError(
                 "réordonner : l'arbre ne se reconstruit plus ({}) — une "
@@ -1473,6 +1474,11 @@ class TreeMixin:
             if table is not None:
                 # Répétition pilotée par table : décalages et fonctions.
                 item["table_pattern"] = table
+            mirrored = self._merged_mirror_state(obj)
+            if mirrored is not None:
+                # Symétrie de corps fusionnée : son plan se re-choisit.
+                item["kind"] = self._t("Symétrie de corps")
+                item["body_mirror"] = mirrored
             deleted = getattr(obj, "FreeSolidDeletefaces", "")
             if deleted:
                 item["delete_face"] = {"faces": [
