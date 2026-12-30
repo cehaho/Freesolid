@@ -64,6 +64,8 @@ class ClipboardMixin:
                 twin = doc.copyObject(solid, False)
                 self._unrank(twin)
                 body.addObject(twin)
+                if getattr(twin, self._LOFT_TURNED, False):
+                    self._turn_loft(twin, False)
                 twin.Profile = (copy, [""])
                 self._paste_follow(twin, copy, sketch, followers)
                 if "Loft" in twin.TypeId:

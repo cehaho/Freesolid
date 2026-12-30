@@ -9680,3 +9680,173 @@ def p235_courbes_guides_du_lissage(self, mark, report, etat):
             "sorti": out.get("error"), "seul": apart,
             "revenu": again.get("error"), "entier": whole,
             "creuse": cut.get("error"), "enleve": hollow, "outil": tool}
+
+
+def p236_conge_sur_un_lissage(self, mark, report, etat):
+    mark("p236: un congé prend sur le bord d'un lissage, dans les deux sens")
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def plane(z):
+        self.add_datum_plane(base="XY", offset=z)
+        return [o for o in self._doc.Objects
+                if o.TypeId == "PartDesign::Plane"][-1]
+
+    def sketch(draw, datum):
+        name = self.sketch_start(datum=datum.Name)["sketch"]
+        draw(name)
+        self.sketch_finish(name)
+        return name
+
+    def circle(r, x=0):
+        return lambda name: self.sketch_add_circle(name, x, 0, r)
+
+    def square(half):
+        return lambda name: self.sketch_add_rectangle(name, -half, -half,
+                                                      half, half)
+
+    def start(*levels):
+        self.new_part("Lissage et congé")
+        return [plane(z) for z in levels]
+
+    def order(loft):
+        return [p["name"] for p in self._swept_spec(loft)["profiles"]]
+
+    def rim(z):
+        """Les arêtes du bout à la hauteur ``z``."""
+        return [i for i, e in enumerate(self._require_body().Shape.Edges)
+                if abs(e.BoundBox.ZMin - z) < 1e-4
+                and abs(e.BoundBox.ZMax - z) < 1e-4]
+
+    def rounds(*levels):
+        """Congé sur chaque bout, puis annulé : plus petit et valide."""
+        out = []
+        for z in levels:
+            before = self._require_body().Shape.Volume
+            answer = dispatch(self, "add_fillet",
+                              {"radius": 1, "edges": rim(z)})
+            shape = self._require_body().Shape
+            out.append(answer.get("ok") is True and shape.isValid()
+                       and before * 0.9 < shape.Volume < before)
+            if answer.get("ok"):
+                dispatch(self, "undo", {})
+        return out
+
+    # Deux et trois profils, dans les deux sens, extrémités contraintes,
+    # boucle droite : le congé prend, l'ordre lu reste celui choisi.
+    seen = {}
+    for name, levels, draws, options in (
+            ("montant", (0, 30), (circle(10), circle(6)), {}),
+            ("descendant", (30, 0), (circle(6), circle(10)), {}),
+            ("carres", (0, 30), (square(10), square(6)), {}),
+            ("trois", (0, 15, 30), (circle(10), circle(14), circle(8)), {}),
+            ("droit", (0, 30), (circle(10), circle(6)), {"ruled": True}),
+            ("normal", (0, 30), (circle(10), circle(6)),
+             {"start": "normal"})):
+        planes = start(*levels)
+        names = [sketch(d, p) for d, p in zip(draws, planes)]
+        dispatch(self, "add_loft", {"sketches": names, **options})
+        loft = self._require_body().Tip
+        spec = self._swept_spec(loft)
+        seen[name] = (order(loft) == names
+                      and spec["start"] == options.get("start", "none")
+                      and spec["end"] == "none"
+                      and rounds(0, 30) == [True, True])
+    report["p236_formes"] = all(seen.values()) or seen
+
+    # Réédité, sorti de son corps et revenu, copié, rouvert : l'ordre et
+    # la contrainte restent, l'annulation aussi.
+    low, middle, high = start(0, 15, 30)
+    a, b = sketch(circle(10), low), sketch(circle(6), high)
+    c = sketch(circle(12), middle)
+    self.add_loft([a, b], start="normal")
+    body = self._require_body()
+    loft = body.Tip
+    volume = body.Shape.Volume
+
+    def edit(**values):
+        return dispatch(self, "set_params",
+                        {"feature": loft.Name, "values": values})
+    steps = {"trois": edit(profiles=[a, c, b]).get("ok") is True
+             and order(loft) == [a, c, b]
+             and self._loft_ends(loft)["start"] == "normal"
+             and rounds(0, 30) == [True, True]}
+    steps["refus"] = (edit(profiles=[a, a]).get("ok") is False
+                      and order(loft) == [a, c, b])
+    steps["retour"] = (edit(profiles=[a, b]).get("ok") is True
+                       and order(loft) == [a, b]
+                       and abs(body.Shape.Volume - volume) < 1e-3)
+    pasted = dispatch(self, "paste_feature",
+                      {"feature": loft.Name, "plane": "XZ"})
+    twin = self._require_body().Tip
+    steps["copie"] = (pasted.get("ok") is True and twin is not loft
+                      and self._loft_ends(twin)["start"] == "normal"
+                      and abs(twin.AddSubShape.Volume - volume) < 1e-3)
+    if pasted.get("ok"):
+        dispatch(self, "undo", {})
+    loft = self._require_body().Tip
+    handle, path = tempfile.mkstemp(suffix=".FCStd")
+    os.close(handle)
+    self.save_part(path)
+    self.open_part(path)
+    os.unlink(path)
+    loft = self._require_body().Tip
+    steps["rouvert"] = (order(loft) == [a, b]
+                        and rounds(0, 30) == [True, True])
+    report["p236_suite"] = all(steps.values()) or [
+        steps, pasted.get("error")]
+
+    # Avec une courbe guide : le congé prend, et le lissage relié à
+    # rebours suit encore sa guide et ses profils.
+    low, high = start(0, 30)
+    a, b = sketch(circle(10), low), sketch(circle(10), high)
+    rail = self.sketch_start(plane="XZ")["sketch"]
+    self.sketch_add_spline(rail, [[10, 0], [15, 15], [10, 30]])
+    self.sketch_finish(rail)
+    self.add_loft([a, b], guides=[rail])
+    body = self._require_body()
+    loft = body.Tip
+    spec = self._swept_spec(loft)
+    held = [getattr(loft, self._LOFT_TURNED) is True,
+            order(loft) == [a, b],
+            [g["name"] for g in spec["guides"]] == [rail],
+            rounds(0, 30) == [True, True]]
+    body = self._require_body()
+    loft = body.Tip
+    volume = body.Shape.Volume
+    curve = self._doc.getObject(rail)
+    curve.AttachmentOffset = self._app().Placement(
+        self._app().Vector(0.005, 0, 0), self._app().Rotation())
+    self._recompute()
+    held += [body.Shape.isValid(), 0 < body.Shape.Volume - volume < 20]
+    bare = dispatch(self, "set_params", {"feature": loft.Name,
+                                         "values": {"guides": []}})
+    held += [bare.get("ok") is True, order(loft) == [a, b],
+             abs(body.Shape.Volume - 9424.778) < 0.01,
+             rounds(0, 30) == [True, True]]
+    report["p236_guide"] = all(held) or held
+
+    # Une esquisse posée sur le bout du haut y reste, même quand un plan
+    # déplacé change le sens du lissage.
+    low, high = start(0, 30)
+    a, b = sketch(circle(10), low), sketch(circle(6), high)
+    self.add_loft([a, b])
+    loft = self._require_body().Tip
+    cap = next(i for i, f in enumerate(self._require_body().Shape.Faces)
+               if abs(f.BoundBox.ZMin - 30) < 1e-4)
+    top = self.sketch_start(face=cap)["sketch"]
+    self.sketch_add_circle(top, 0, 0, 3)
+    self.sketch_finish(top)
+
+    def height():
+        return self._doc.getObject(top).getGlobalPlacement().Base.z
+    kept = [height()]
+    dispatch(self, "set_params", {"feature": loft.Name,
+                                  "values": {"ruled": True}})
+    kept.append(height())
+    dispatch(self, "set_params", {"feature": high.Name,
+                                  "values": {"offset": -30}})
+    kept.append(height())
+    report["p236_esquisse_au_bout"] = (
+        [round(z, 3) for z in kept] == [30, 30, -30]) or kept

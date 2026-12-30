@@ -69,7 +69,7 @@ class SketchShareMixin:
                 return None, []
             sk, subs = support[0][0], support[0][1]
             return sk, [s for s in subs if s]
-        profile = getattr(feature, "Profile", None)
+        profile = self._first_profile(feature)
         if isinstance(profile, tuple):
             sk = profile[0]
             subs = [s for s in (profile[1] if len(profile) > 1 else ()) if s]
@@ -92,6 +92,8 @@ class SketchShareMixin:
             names = []
         else:
             names = [name for i in chosen for name in wires[i]["edges"]]
+        if getattr(feature, self._LOFT_TURNED, False):
+            self._turn_loft(feature, False)
         copy = self._profile_copy_of(feature)
         if copy is not None:
             copy.Support = [(sk, tuple(names) or ("",))]

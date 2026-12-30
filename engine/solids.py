@@ -529,10 +529,16 @@ class SolidsMixin:
         return next((h for h in helpers if h.TypeId == "PartDesign::Line"),
                     None)
 
+    def _first_profile(self, feature):
+        """Le lien ``Profile`` ; pour un lissage relié à rebours, celui du
+        premier profil choisi."""
+        if getattr(feature, self._LOFT_TURNED, False):
+            return self._loft_links(feature)[0]
+        return getattr(feature, "Profile", None)
+
     def _profile_copy_of(self, feature):
         """Le liant d'une esquisse d'un autre corps, profil de ``feature``."""
-        profile = getattr(feature, "Profile", None)
-        linked = profile[0] if isinstance(profile, tuple) else profile
+        linked = self._as_object(self._first_profile(feature))
         if getattr(linked, "FreeSolidProfileCopy", False):
             return linked
         return None
@@ -1628,6 +1634,9 @@ class SolidsMixin:
         values = dict(values)
         picks = {key: values.pop(key) for key in keys if key in values}
         doc = self._require_doc()
+        turned = loft and bool(getattr(obj, self._LOFT_TURNED, False))
+        if loft:
+            self._turn_loft(obj, False)
         props = (("Profile", "Sections", "Ruled", "Closed") if loft
                  else ("Profile", "Spine", "AuxiliarySpine",
                        "AuxiliaryCurvilinear", "Mode", "Transition"))
@@ -1683,6 +1692,9 @@ class SolidsMixin:
                 if {"profiles", "start", "end", "guides"} & set(picks):
                     made += self._set_loft_ends(obj, ends)
                     made += self._set_loft_guides(obj, wanted)
+                # À rebours comme avant : les fonctions d'après gardent
+                # les numéros de ses faces.
+                self._turn_loft(obj, turned)
             else:
                 spec = self._swept_spec(obj) or {}
                 profile = str(picks.get("profile")
@@ -1724,11 +1736,15 @@ class SolidsMixin:
         except Exception as exc:  # noqa: BLE001
             if not loft:
                 exc = self._sweep_failure(obj, exc)
+            else:
+                self._turn_loft(obj, False)
             for prop, value in saved:
                 try:
                     setattr(obj, prop, value)
                 except Exception:  # noqa: BLE001
                     pass
+            if loft:
+                self._turn_loft(obj, turned)
             for helper in made:
                 try:
                     doc.removeObject(helper.Name)

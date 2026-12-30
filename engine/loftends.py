@@ -19,6 +19,8 @@ class LoftEndsMixin:
     _LOFT_END_GAP = 0.001
     #: Marque d'une copie : « start » ou « end ».
     _LOFT_END = "FreeSolidLoftEnd"
+    #: Sur un lissage : ses profils sont reliés du dernier au premier.
+    _LOFT_TURNED = "FreeSolidLoftTurned"
 
     def _loft_links(self, obj):
         """Les profils d'un lissage, dans l'ordre, sans les copies cachées
@@ -27,8 +29,55 @@ class LoftEndsMixin:
         if guided:
             return list(guided)
         links = [obj.Profile] + list(obj.Sections or [])
+        if getattr(obj, self._LOFT_TURNED, False):
+            links.reverse()
         return [link for link in links
                 if not getattr(self._as_object(link), self._LOFT_END, "")]
+
+    def _turn_loft(self, obj, turned):
+        """Relie les profils de ``obj`` dans l'ordre choisi, ou à rebours
+        (``turned``)."""
+        if self._LOFT_TURNED not in obj.PropertiesList:
+            obj.addProperty("App::PropertyBool", self._LOFT_TURNED,
+                            "FreeSolid", "Profils reliés à rebours")
+            obj.setEditorMode(self._LOFT_TURNED, 2)
+        if bool(getattr(obj, self._LOFT_TURNED)) == bool(turned):
+            return
+        links = []
+        for link in reversed([obj.Profile] + list(obj.Sections or [])):
+            subs = [s for s in (link[1] if isinstance(link, (list, tuple))
+                                and len(link) > 1 else ()) if s]
+            links.append((self._as_object(link), subs or [""]))
+        obj.Profile = links[0]
+        obj.Sections = links[1:]
+        setattr(obj, self._LOFT_TURNED, bool(turned))
+
+    def _refresh_loft_sense(self, turned):
+        """Remet à l'endroit les lissages que FreeCAD rend retournés.
+
+        Selon le sens de ses profils, un lissage qui commence un corps
+        sort en solide retourné : bon volume, mais un congé ou un
+        chanfrein sur lui donne une pièce invalide. Relié à rebours, il a
+        la même forme, à l'endroit, mais d'autres numéros de faces : pas
+        touché dès que quelque chose le suit (une esquisse sur son bout
+        passerait à l'autre). Un lissage d'avant, sans la marque, attend
+        sa réédition. ``turned`` : ceux déjà vus par ce recalcul, une fois
+        suffit. Vrai si l'un a changé."""
+        changed = False
+        for obj in self._require_doc().Objects:
+            if (self._LOFT_TURNED not in obj.PropertiesList
+                    or obj.Name in turned
+                    or getattr(obj, "Suppressed", False)
+                    or "Invalid" in (obj.State or ())
+                    or any(user.TypeId != "PartDesign::Body"
+                           for user in obj.InList)):
+                continue
+            solids = obj.Shape.Solids
+            if solids and all(s.Orientation == "Reversed" for s in solids):
+                turned.add(obj.Name)
+                self._turn_loft(obj, not getattr(obj, self._LOFT_TURNED))
+                changed = True
+        return changed
 
     def _loft_ends(self, obj):
         """``{"start": …, "end": …}`` d'un lissage."""
@@ -82,6 +131,7 @@ class LoftEndsMixin:
         Rend les objets cachés neufs ; les anciens ne servent plus, à
         l'appelant de les ôter (``_drop_loft_ends``)."""
         from engine.kernel import KernelError
+        self._turn_loft(obj, False)
         profiles = [self._as_object(link) for link in self._loft_links(obj)]
         made = []
         links = list(profiles)

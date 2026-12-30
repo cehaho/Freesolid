@@ -513,11 +513,13 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         doc.recompute()
         self._repair_all_picks()
         self._frozen_failures = {}
+        turned = set()
         # Formes figées (suppression de face), copies d'un réseau de
         # corps, outils des corps concernés : ils suivent les fonctions
         # d'avant, une passe par niveau d'imbrication.
         for _ in range(8):
-            changed = self._refresh_edge_axes()
+            changed = self._refresh_loft_sense(turned)
+            changed = self._refresh_edge_axes() or changed
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed

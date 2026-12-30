@@ -708,6 +708,8 @@ class LoftGuidesMixin:
                 "({})".format(_explain(exc)))
 
     def _place_loft_sections(self, obj, sections):
+        if getattr(obj, self._LOFT_TURNED, False):
+            setattr(obj, self._LOFT_TURNED, False)
         obj.Profile = sections[0]
         self._set_link(obj, "Sections", list(sections[1:]))
 
@@ -740,6 +742,8 @@ class LoftGuidesMixin:
                     continue
                 helpers = [self._as_object(link) for link in
                            [obj.Profile] + list(obj.Sections)]
+                if getattr(obj, self._LOFT_TURNED, False):
+                    helpers.reverse()
                 # Autant de sections qu'à la création.
                 sections = self._guide_sections(
                     profiles, curves,
