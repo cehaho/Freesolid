@@ -474,6 +474,8 @@
  "nouveau corps : la révolution se donne par son angle, aucune face ne l'arrête": "new body: the revolve is set by its angle, no face stops it",
  "capture refusée : {} s'arrête sur une face": "capture refused: {} ends at a face",
  "une révolution arrêtée par une face ne se colle pas encore": "a revolve that ends at a face cannot be pasted yet",
+ "{} : Le modeleur n'a pas su réunir ces formes, de la matière manque. Évitez que le balayage ou les copies se recoupent d'aussi près.": "{}: The modeler could not join these shapes, some material is missing. Keep the sweep or the copies from overlapping so closely.",
+ "{} : Le profil est déjà dans le plan de la face d'arrivée. Choisissez « Une direction » et un angle de 180°.": "{}: The profile already lies in the plane of the target face. Choose “One Direction” and an angle of 180°.",
  "{} : En tournant, une partie du profil ne rencontre pas la face d'arrivée. Choisissez une face plus grande ou réduisez le profil.": "{}: While turning, part of the profile misses the target face. Choose a larger face or reduce the profile.",
  "{} : L'axe de révolution traverse le profil. Écartez le profil de l'axe ou, pour une paroi mince, changez le côté de l'épaisseur.": "{}: The revolve axis crosses the profile. Move the profile away from the axis or, for a thin wall, change the thickness side.",
  "{} : Le modeleur n'a pas pu tourner ce profil. Jusqu'à une face, le profil doit la rencontrer en tournant : inversez la direction ou choisissez une autre face.": "{}: The modeler could not revolve this profile. Up to a face, the profile must meet it while turning: reverse the direction or choose another face.",
