@@ -53,8 +53,10 @@
 //         cliquée, ou tout juste apparue — prend les clics de la vue.
 //       { type: "text", key, label, value?, placeholder?, unit? }
 //       { type: "radii", key, of, base } — une valeur par élément de la
-//         zone d'arêtes `of` : values[key] = { e3: "5", f2: "4" } ; vide,
-//         l'élément prend la valeur commune `base`, écrite en gris
+//         zone d'arêtes ou de faces `of` : values[key] = { e3: "5", f2: "4" } ; vide,
+//         l'élément prend la valeur commune `base`, écrite en gris ;
+//         empty?, common? — la consigne d'une zone vide et l'infobulle
+//         d'une valeur vide, par défaut celles du congé
 //       { type: "list", items: [{ label, onDelete?, onEdit?, editable? }], empty? }
 //       { type: "note", text, readonly?, onClick? }
 //       { type: "points", key, value: [[x, y, z]…], extra? } — liste
@@ -116,8 +118,10 @@ export function edgeSetPick(current, kind, value) {
 /** Les éléments d'une zone d'arêtes et de faces, un par ligne : leur clé
  *  (`e3`, `f2`), leur genre et leur numéro. */
 export function pickedElements(value) {
-  const faces = value?.kind === "face" && value.face != null ? [value.face]
-    : (value?.kind === "edges" ? value.faces ?? [] : []);
+  const faces = value?.items
+    ? value.items.map((item) => item.face).filter((face) => face != null)
+    : value?.kind === "face" && value.face != null ? [value.face]
+      : (value?.kind === "edges" ? value.faces ?? [] : []);
   const edges = value?.kind === "edges" ? value.edges ?? [] : [];
   return [...edges.map((id) => ({ key: `e${id}`, kind: "edge", id })),
           ...faces.map((id) => ({ key: `f${id}`, kind: "face", id }))];
@@ -966,7 +970,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     const wrap = el("div", "plist ppoints");
     const items = pickedElements(active.values[row.of]);
     if (!items.length) {
-      wrap.append(el("div", "pnote", "Choisissez d'abord des arêtes"));
+      wrap.append(el("div", "pnote",
+        row.empty ?? "Choisissez d'abord des arêtes"));
     }
     for (const item of items) {
       const line = el("div", "plist-item ppoint");
@@ -990,7 +995,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         return input;
       };
       const start = field(item.key, String(active.values[row.base] ?? ""),
-                          t("Vide : le rayon commun"));
+                          t(row.common ?? "Vide : le rayon commun"));
       start.dataset.base = row.base;
       line.append(name, start);
       if (item.kind === "edge") {

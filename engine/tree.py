@@ -1455,6 +1455,14 @@ class TreeMixin:
                 item["kind"] = label_for_type("PartDesign::Fillet", self.lang)
                 item["dressup"] = {"edges": fillet.pop("edges")}
                 item["multi_fillet"] = fillet
+            shell = (self._multi_shell_state(obj)
+                     if self._is_multi_shell(obj) else None)
+            if shell is not None:
+                # De même pour une coque à plusieurs épaisseurs.
+                item["type_key"] = type_key_for("PartDesign::Thickness")
+                item["kind"] = label_for_type("PartDesign::Thickness",
+                                              self.lang)
+                item["shell"] = shell
             vchamfer = getattr(obj, "FreeSolidVchamferspec", "")
             if vchamfer:
                 from engine.vertexchamfer import parse_spec

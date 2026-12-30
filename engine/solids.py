@@ -324,7 +324,7 @@ class SolidsMixin:
                 or any(getattr(obj, prop, "") for prop in (
                     "FreeSolidCutsurface", "FreeSolidVchamferspec",
                     "FreeSolidRibspec", "FreeSolidSpatspec", "FreeSolidMirspec",
-                    "FreeSolidMultifillet",
+                    "FreeSolidMultifillet", "FreeSolidMultishell",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",
                     "FreeSolidRepeatJson", self._THIN_HELPER))):
@@ -3060,10 +3060,12 @@ class SolidsMixin:
             raise KernelError("indiquez la distance de la direction 2")
 
     def add_thickness(self, face=None, thickness=None, faces=None,
-                      outward=False):
+                      outward=False, thicknesses=None):
         """Coque : évide la pièce, les faces choisies deviennent des
         ouvertures. Vers l'intérieur par défaut ; ``outward`` ajoute
-        l'épaisseur à l'extérieur (la pièce d'origine devient le vide)."""
+        l'épaisseur à l'extérieur (la pièce d'origine devient le vide).
+        ``thicknesses`` : l'épaisseur propre de certaines faces,
+        ``[{"face": id, "thickness": e}]`` (multishell.py)."""
         from engine.kernel import (
             KernelError,
             label_for_type,
@@ -3077,6 +3079,11 @@ class SolidsMixin:
                 "coque : cliquez au moins une face à ouvrir")
         if thickness is None or float(thickness) <= 0:
             raise KernelError("coque : épaisseur invalide")
+        if thicknesses:
+            tree = self._add_multi_shell(picked, thickness, thicknesses,
+                                         outward)
+            if tree is not None:
+                return tree
         body = self._require_body()
         doc = self._require_doc()
         tip = getattr(body, "Tip", None)

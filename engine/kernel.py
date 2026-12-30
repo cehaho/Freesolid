@@ -61,6 +61,7 @@ from engine.sketchlayers import SketchLayersMixin
 from engine.docprops import DocPropsMixin
 from engine.vertexchamfer import VertexChamferMixin
 from engine.multifillet import MultiFilletMixin
+from engine.multishell import MultiShellMixin
 from engine.rib import RibMixin
 from engine.pickrepair import PickRepairMixin
 from engine.sketchpattern import SketchPatternMixin
@@ -340,7 +341,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, SkipInstancesMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, SkipInstancesMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -531,6 +532,7 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
             changed = self._refresh_loft_guides() or changed
             changed = self._refresh_sweeps() or changed
             changed = self._refresh_multi_fillets() or changed
+            changed = self._refresh_multi_shells() or changed
             changed = self._refresh_removals() or changed
             changed = self._refresh_body_ops() or changed
             changed = self._refresh_repetitions() or changed
@@ -588,7 +590,8 @@ class Kernel(MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleSta
         entre parenthèses. Sinon le texte brut, ou « en erreur ».
         """
         frozen = getattr(self, "_frozen_failures", {}).get(obj.Name)
-        if frozen is not None and self._is_multi_fillet(obj):
+        if frozen is not None and (self._is_multi_fillet(obj)
+                                   or self._is_multi_shell(obj)):
             return self._fillet_message(obj, frozen)
         if frozen is not None and stops_at_face(obj):
             return ("{} : En tournant, une partie du profil ne rencontre "
