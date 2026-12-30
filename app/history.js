@@ -95,19 +95,42 @@ export function undoStepLabel(op) {
   return "Modification";
 }
 
-/** Nombre de lignes d'arbre en erreur (fonctions, leurs esquisses,
- *  surfaces), chacune comptée une fois. */
-export function countTreeErrors(tree) {
-  const names = new Set();
+/** Les lignes d'arbre (fonctions de tous les corps, leurs esquisses,
+ *  surfaces) que garde `keep`, chacune une fois : nom -> ligne. */
+function treeRows(tree, keep) {
+  const rows = new Map();
   const visit = (items) => {
     for (const item of items ?? []) {
-      if (item.error) names.add(item.name);
+      if (keep(item) && !rows.has(item.name)) rows.set(item.name, item);
       visit(item.children);
     }
   };
   visit(tree?.features);
+  visit(tree?.other_features);
   visit(tree?.surfaces);
-  return names.size;
+  return rows;
+}
+
+/** Nombre de lignes d'arbre en erreur. */
+export function countTreeErrors(tree) {
+  return treeRows(tree, (item) => item.error).size;
+}
+
+/** Nombre de lignes qui portent un avertissement (un congé dont une arête
+ *  a disparu, les autres gardées). */
+export function countTreeWarnings(tree) {
+  return treeRows(tree, (item) => item.warning && !item.error).size;
+}
+
+/** Ce que l'arbre `after` signale et que `before` ne disait pas : le
+ *  premier message, ou null. L'opération a réussi, mais une fonction y a
+ *  perdu ses arêtes. */
+export function newTreeProblem(before, after) {
+  const known = treeRows(before, (item) => item.problem);
+  for (const [name, item] of treeRows(after, (it) => it.problem)) {
+    if (known.get(name)?.problem !== item.problem) return item.problem;
+  }
+  return null;
 }
 
 /** Libellé d'esquisse dans l'arbre : (-) encore libre, (+) en trop. */

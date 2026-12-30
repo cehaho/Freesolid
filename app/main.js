@@ -41,7 +41,9 @@ import {
   assignShortcut, comboLabel, comboOf, installRichTips, readShortcuts,
   writeShortcuts,
 } from "./shortcuts.js";
-import { countTreeErrors, undoStepLabel } from "./history.js";
+import {
+  countTreeErrors, countTreeWarnings, newTreeProblem, undoStepLabel,
+} from "./history.js";
 import {
   datumPlaneBuild,
   datumPlaneGroups,
@@ -1999,9 +2001,11 @@ async function refresh(treePromise) {
   lastClearedSelections = false;
   startProgressWatch();
   let ok = false;
+  let problem = null;
   try {
     const tree = await treePromise;
     if (gen !== viewGen) return;
+    problem = newTreeProblem(lastTree, tree);
     // L'opération a réussi : l'erreur d'avant (gardée jusqu'au clic) n'a
     // plus lieu d'être.
     statusSticky = false;
@@ -2015,7 +2019,9 @@ async function refresh(treePromise) {
   } finally {
     stopProgressWatch();
   }
-  if (ok) say("À jour.");
+  // Accepté, mais une fonction y a perdu des arêtes : on le dit.
+  if (problem) sayUntilAck(problem);
+  else if (ok) say("À jour.");
 }
 
 /** Le document en cours peut-il être abandonné (nouveau, ouvrir) ? S'il
@@ -2076,8 +2082,12 @@ document.getElementById("btn-undo-list").addEventListener("click", async (event)
 const errorsBadge = document.getElementById("errors-badge");
 ctx.treeHooks = [(tree) => {
   const count = countTreeErrors(tree);
-  errorsBadge.hidden = count === 0;
-  errorsBadge.textContent = t("⚠ {n} erreur(s)", { n: count });
+  const warnings = countTreeWarnings(tree);
+  errorsBadge.hidden = count + warnings === 0;
+  errorsBadge.classList.toggle("warning", count === 0);
+  errorsBadge.textContent = count
+    ? t("⚠ {n} erreur(s)", { n: count })
+    : t("⚠ {n} avertissement(s)", { n: warnings });
 }];
 
 // Gestes de la souris : glisser au bouton droit dans la vue.

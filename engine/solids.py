@@ -3134,6 +3134,8 @@ class SolidsMixin:
         if faces:
             # Des arêtes et des faces, ou plusieurs faces.
             return {"edges": edges, "faces": faces}
+        if getattr(obj, "FreeSolidLostAll", False):
+            return {"edges": []}  # tout a disparu : la zone revient vide
         return None
 
     #: Ce qui se re-choisit à la réédition, par genre : les clés de

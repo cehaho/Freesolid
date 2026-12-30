@@ -259,7 +259,9 @@ class DocPropsMixin:
         if obj is None:
             return False
         if "Suppressed" in getattr(obj, "PropertiesList", ()):
-            return bool(obj.Suppressed)
+            # Un habillage qui a perdu toutes ses arêtes est traversé de même,
+            # mais il est en erreur, pas désactivé (pickrepair.py).
+            return bool(obj.Suppressed) and not self._lost_all(obj)
         return bool(getattr(obj, _DISABLED_PROP, False))
 
     def _emptied_by_suppression(self, obj):
@@ -293,6 +295,8 @@ class DocPropsMixin:
         l'utilisateur a désactivée, si ce n'est pas ``obj``)."""
         disabled = bool(disabled)
         if "Suppressed" in obj.PropertiesList:
+            if self._lost_all(obj):
+                obj.FreeSolidLostAll = False  # désactivé pour de bon
             obj.Suppressed = disabled
         else:
             if _DISABLED_PROP not in obj.PropertiesList:
@@ -538,6 +542,12 @@ class DocPropsMixin:
         waiting = self._broken_below_bar()
         for obj in doc.Objects:
             state = obj.State or ()
+            lost = self._lost_problem(obj)
+            if lost is not None and "Invalid" not in state:
+                out.append({"name": obj.Name, "label": obj.Label,
+                            "kind": self._t_kind(obj), "message": lost[0],
+                            "warning": not lost[1]})
+                continue
             if (("Invalid" not in state and "Error" not in state
                     and not self._frozen_failed(obj))
                     or obj.Name in waiting):
