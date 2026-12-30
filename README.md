@@ -5,7 +5,7 @@ engine. Your files stay standard `.FCStd` documents that open in FreeCAD.
 
 > **Early prototype.** Usable for simple parts; some features are
 > missing or may break, and files may not reopen across versions. Feedback
-> is welcome in the [issues](https://github.com/Emilien-Etadam/Freesolid/issues).
+> is welcome in the [issues](https://github.com/cehaho/Freesolid/issues).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/apercu-sombre.png">
@@ -18,7 +18,15 @@ The desktop app (`desktop/`, built with Tauri) needs no terminal: it finds
 FreeCAD on your machine (or offers to install it), runs the engine locally
 and updates itself from GitHub releases. Installers for Linux, Windows and
 macOS are on the
-[releases page](https://github.com/Emilien-Etadam/Freesolid/releases/latest).
+[latest release page](https://github.com/cehaho/Freesolid/releases/latest):
+
+- **Windows**: the `.exe` installer
+- **Linux**: the `.AppImage` (updates itself) or the `.deb`
+- **macOS**: the `.dmg`, `aarch64` for Apple Silicon, `x64` for Intel. The
+  app is not signed by Apple: on first launch, right-click → Open. A Mac
+  build can be missing from a release; take it from the
+  [previous ones](https://github.com/cehaho/Freesolid/releases).
+
 Details and the release procedure: [`desktop/README.md`](desktop/README.md).
 
 ## Features
@@ -26,8 +34,16 @@ Details and the release procedure: [`desktop/README.md`](desktop/README.md).
 - **Sketching** with constraints and a WASM solver (planegcs) running at
   ~60 fps while dragging; offset, mirror, patterns, fillet, trim; splines
   and conics; sketch images (background tracing)
-- **Part features**: extrude and cut, revolve, fillet, chamfer, shell,
-  draft, hole wizard, loft, sweep, helix, patterns, engraved text
+- **Part features**: extrude and cut (starting from a face or an offset, up
+  to a face, vertex or body), revolve, chamfer, shell, draft, rib, loft with
+  end conditions, sweep, helix, engraved text
+- **Fillets** with one radius per picked edge or face
+- **Holes**: standard metric sizes, counterbore and countersink, tapped
+  holes with coarse or fine pitch, thread drawn in the 3D view
+- **Patterns**: linear, circular, mirror, sketch-driven, table-driven and
+  variable, with instances to skip
+- **Reference geometry**: planes (offset, tangent to a cylinder…), axes,
+  points, coordinate systems
 - **Surfaces**: extruded, revolved, lofted, swept, filled and boundary
   surfaces, trim, knit, thicken, freeform — **parametric and editable**
   (double-click, expressions)
@@ -35,20 +51,26 @@ Details and the release procedure: [`desktop/README.md`](desktop/README.md).
   feature in its creation panel, its edges, faces, profiles or bodies
   re-picked on the part as it stood at that point of the history; a
   yellow live preview while creating and editing, with depth arrows to
-  drag; one rollback bar for the whole part, reference geometry included
+  drag; one rollback bar for the whole part, reference geometry included.
+  Fillets, chamfers, shells and drafts find their edges and faces again
+  when an earlier feature is inserted, moved or deleted
 - **3D sketches**: splines and polylines in space, snapped to the part,
   with axis, angle and length rules
-- **Multi-body parts** with per-body display colors
+- **Multi-body parts**: combine, move, copy, scale, split or delete bodies,
+  per-body display colors; insert another part, which follows its file
+- **Graph features**: a node flow with loops and lists that outputs a shape
 - **Equations** and expressions (global variables, driven dimensions);
   **configurations** with a configuration table
-- **Assemblies**: components, joints, MbD solver, interference check,
-  exploded view
-- **Drawings**: dimensioned DXF (Front / Top / Iso views), optional X/Y/Z
-  section
-- **Import/export**: STEP, IGES, STL, 3MF; open and save `.FCStd`
+- **Assemblies**: components linked to their files, editable joints, MbD
+  solver, interference check, exploded view; open a component's part and
+  come back to the assembly
+- **Drawings**: an A4 sheet on screen (Front / Top / Iso views, overall
+  dimensions, title block), printed or exported to DXF
+- **Files**: open and save `.FCStd`; import STEP and IGES; export STEP, STL
+  and 3MF
 - **`.SLDPRT` parts and Parasolid** (`.x_t`, `.x_b`): opened as plain
   geometry, one body per solid, with the built-in
-  [OpenSW](https://github.com/Emilien-Etadam/OpenSW) reader — see below
+  [OpenSW](https://github.com/cehaho/OpenSW) reader — see below
 
 ## Run from source
 
@@ -71,7 +93,7 @@ cd ~
 curl -L -o FreeCAD.AppImage https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Linux-x86_64.AppImage
 chmod +x FreeCAD.AppImage
 ./FreeCAD.AppImage --appimage-extract
-git clone https://github.com/Emilien-Etadam/Freesolid.git
+git clone https://github.com/cehaho/Freesolid.git
 cd Freesolid
 ~/squashfs-root/usr/bin/freecadcmd engine/server.py
 ```
@@ -112,7 +134,7 @@ When the terminal prints “FreeSolid engine ready”, open
 ### Opening `.SLDPRT` and Parasolid files
 
 Nothing to install: FreeSolid includes the reader from
-[OpenSW](https://github.com/Emilien-Etadam/OpenSW), by the same author, in
+[OpenSW](https://github.com/cehaho/OpenSW), by the same author, in
 `engine/vendor/sldprt/`. It decodes the file in pure Python and writes a
 STEP file, which FreeSolid then imports. Only the geometry comes in, one
 body per solid. The file's feature tree is not replayed, and no Parasolid
