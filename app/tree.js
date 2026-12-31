@@ -17,6 +17,7 @@ import { renameClickAction } from "./rename.js";
 import {
   chamferRows, chamferFieldValue, chamferEditValues, chamferProblem,
   draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
+  fullRoundZone,
   moveFaceEditValues, moveFaceGroups, moveFaceProblem, moveFaceZone,
   wrapEditValues, wrapFaceRow, wrapGroups, wrapProblem,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
@@ -1811,6 +1812,7 @@ export function installTree(ctx) {
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.move_face ? "move_face"
+            : feature.full_round ? "full_round"
             : feature.wrap ? "wrap"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
             : TREE_ICONS[feature.type_key];
@@ -2911,6 +2913,18 @@ export function installTree(ctx) {
     });
   }
 
+  /** Congé plein : ses trois faces, sur la pièce à son rang. */
+  function editFullRound(feature) {
+    const zone = fullRoundZone(feature.full_round);
+    return editAtRank(feature, {
+      icon: "full_round",
+      zone,
+      groups: [],
+      values: () => ({}),
+      problem: (v) => zone.missing(v),
+    });
+  }
+
   /** Enroulement : le panneau de la création, sa face sur la pièce à son
    *  rang ; son esquisse se redessine à part. */
   function editWrap(feature) {
@@ -3035,7 +3049,9 @@ export function installTree(ctx) {
       const chosen = pick.changed(v);
       return chosen === null ? null : { ...own, ...chosen };
     };
-    const zoneRows = pick ? pick.rows ?? [pick.row] : [];
+    // `groups` : plusieurs zones, chacune son titre.
+    const zoneRows = pick?.groups?.flatMap((group) => group.rows)
+      ?? (pick ? pick.rows ?? [pick.row] : []);
     // Les équations de la fonction, à leur place dans le panneau.
     const { build, plain } = withEquations(params ?? feature.params,
       [...ownGroups, { rows: zoneRows }], numbers);
@@ -3046,7 +3062,7 @@ export function installTree(ctx) {
     let applied = false;
     // La zone vient d'abord, ou après les autres groupes (`after`) ; elle
     // peut ne se montrer que selon eux (`showIf`).
-    const zoneGroups = pick ? [{ label: pick.label,
+    const zoneGroups = pick ? pick.groups ?? [{ label: pick.label,
       rows: zoneRows,
       ...(pick.showIf ? { showIf: pick.showIf } : {}) }] : [];
     panel.open({
@@ -3648,6 +3664,7 @@ export function installTree(ctx) {
     delete_face: (feature) => editDeleteFace(feature),
     replace_face: (feature) => editReplaceFace(feature),
     move_face: (feature) => editMoveFace(feature),
+    full_round: (feature) => editFullRound(feature),
     wrap: (feature) => editWrap(feature),
     combine: (feature) => editCombine(feature),
     chamfer: (feature) => editChamfer(feature),

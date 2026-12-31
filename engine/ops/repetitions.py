@@ -53,7 +53,8 @@ OPS = (
                                            "length2": float, "count2": int,
                                            "axis2": str, "edge2": int,
                                            "reversed2": bool,
-                                           "scope": list, "skip": list}),
+                                           "scope": list, "skip": list,
+                                           "edge_body": str}),
        undo=True, preview=True,
        no_replay="Originals n'est pas une cote"),
                                        # optional: axis (X|Y|Z), features
@@ -61,7 +62,7 @@ OPS = (
                                 optional={"features": list, "axis": str,
                                           "edge": int, "angle": float,
                                           "reversed": bool, "scope": list,
-                                          "skip": list}),
+                                          "skip": list, "edge_body": str}),
        undo=True, preview=True,
        no_replay="Originals n'est pas une cote"),
                                        # optional: angle (°), axis, features

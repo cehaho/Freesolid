@@ -357,6 +357,6 @@ Windows.
 | 111 | Assemblage : toutes les pièces sont remaillées à chaque affichage. | **Corrigé** : une pièce se maille une fois pour toutes ses instances, un déplacement ne refait rien (selftest p358). |
 
 Restent : la répétition d'une torsion est lente (4 rainures sur 180° : 8 à
-12 s ; 8 rainures : 48 s), le temps passe dans le booléen du modeleur ; la
-direction d'une répétition de fonctions se prend sur le corps actif
-seulement.
+12 s ; 8 rainures : 48 s), le temps passe dans le booléen du modeleur. La
+direction d'une répétition de fonctions se prend désormais aussi sur l'arête
+d'un autre corps (selftest p252), sauf la direction 2 et le remplissage.

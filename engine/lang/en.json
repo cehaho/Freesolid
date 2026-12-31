@@ -502,6 +502,7 @@
  "nouveau corps : la révolution se donne par son angle, aucune face ne l'arrête": "new body: the revolve is set by its angle, no face stops it",
  "capture refusée : {} s'arrête sur une face": "capture refused: {} ends at a face",
  "une révolution arrêtée par une face ne se colle pas encore": "a revolve that ends at a face cannot be pasted yet",
+ "« {} » dépend déjà de cette pièce : son arête ne peut pas la diriger": "“{}” already depends on this part: its edge cannot direct it",
  "« {} » ne se répète pas seul ici : une copie ne trouve pas la même arête ou la même face. Choisissez aussi la fonction qu'il habille": "“{}” cannot be patterned on its own here: a copy does not meet the same edge or face. Also select the feature it dresses",
  "{} : Le modeleur n'a pas su réunir ces formes, de la matière manque. Évitez que le balayage ou les copies se recoupent d'aussi près.": "{}: The modeler could not join these shapes, some material is missing. Keep the sweep or the copies from overlapping so closely.",
  "{} : Le profil est déjà dans le plan de la face d'arrivée. Choisissez « Une direction » et un angle de 180°.": "{}: The profile already lies in the plane of the target face. Choose “One Direction” and an angle of 180°.",
@@ -1081,5 +1082,19 @@
  "capture refusée : {} suit une arête ou un axe, ou garde l'intérieur de son profil": "capture refused: {} follows an edge or an axis, or keeps the inside of its profile",
  "« {} » suit une arête de son corps : elle ne se colle pas dans un autre": "“{}” follows an edge of its body: it cannot be pasted into another one",
  "Direction de l'extrusion": "Extrusion direction",
- "Profil dont l'intérieur reste": "Profile whose inside is kept"
+ "Profil dont l'intérieur reste": "Profile whose inside is kept",
+ "un congé plein demande un solide": "a full round fillet needs a solid",
+ "Congé plein": "Full Round Fillet",
+ "congé plein : cliquez la première face latérale": "full round fillet: click the first side face",
+ "congé plein : cliquez la face centrale": "full round fillet: click the center face",
+ "congé plein : cliquez la seconde face latérale": "full round fillet: click the second side face",
+ "choisissez trois faces différentes": "choose three different faces",
+ "une face du congé plein a disparu": "a face of the full round fillet has disappeared",
+ "les faces latérales doivent toucher la face centrale": "the side faces must touch the center face",
+ "ces trois faces n'ont pas d'arrondi simple — il faut des flancs plans, ou des faces rondes autour du même axe": "these three faces have no simple rounding — the sides must be planar, or round about the same axis",
+ "un flanc est trop court pour cet arrondi": "a side face is too short for this rounding",
+ "les deux flancs se touchent — choisissez-les de part et d'autre de la face centrale": "the two side faces touch — choose them on either side of the center face",
+ "l'arrondi ne couvre pas toute la face centrale — les flancs doivent la suivre d'un bout à l'autre, sans angle": "the rounding does not cover the whole center face — the sides must follow it from end to end, without a corner",
+ "le modeleur ne sait pas arrondir ces faces": "the modeler cannot round these faces",
+ "l'arrondi bute sur une face courbe qu'il ne sait pas suivre — posez-le avant le congé qui borde la face centrale": "the rounding runs into a curved face it cannot follow — add it before the fillet next to the center face"
 }

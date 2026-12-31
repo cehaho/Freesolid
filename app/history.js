@@ -61,6 +61,7 @@ export const STEP_LABELS = {
   add_curve3d: "Fonction", add_delete_face: "Fonction",
   add_graph_feature: "Fonction", add_repeat_feature: "Fonction",
   add_replace_face: "Fonction", add_move_face: "Déplacer une face",
+  add_full_round: "Congé plein",
   add_wrap: "Enroulement", add_sketch3d: "Fonction",
   add_surface_cut: "Fonction", add_vertex_chamfer: "Fonction",
   add_rib: "Fonction",

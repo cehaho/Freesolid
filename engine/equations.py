@@ -93,7 +93,8 @@ class EquationsMixin:
             # Une symétrie de corps fusionnée : son plan.
             return self._set_merged_mirror_params(obj, dict(values))
         if getattr(obj, "FreeSolidMovespec", ""):
-            # Déplacer la face : ses faces, son mouvement.
+            # Déplacer la face : ses faces, son mouvement ; un congé plein :
+            # ses trois faces.
             return self._set_move_face_params(obj, dict(values))
         if self._is_wrap(obj):
             # Un enroulement : sa face, son dessin, ses cotes.
