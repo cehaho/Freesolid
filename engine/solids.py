@@ -7,6 +7,9 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+from engine.refaxes import datum_axis_name
+
+
 class SolidsMixin:
     # -- fonctions volumiques ---------------------------------------------
 
@@ -239,74 +242,37 @@ class SolidsMixin:
                 + self._parked_tools(obj)
                 if t.TypeId == "PartDesign::Body"]
 
-    def add_boolean(self, tool, type="cut"):
-        """Combiner deux corps — Soustraire / Ajouter / Intersection.
+    def add_boolean(self, tool=None, type="cut", tools=None):
+        """Combiner des corps — Soustraire / Ajouter / Intersection.
 
-        S'applique au corps actif. Un ``PartDesign::Body`` outil est
-        absorbé (comportement PartDesign). Un outil qu'un plugin réclame
-        (``boolean_tool``) ne l'est pas : le plugin rend un corps outil
-        dérivé, qu'il tient à jour lui-même.
+        S'applique au corps actif ; ``tools`` : les corps outils (``tool`` :
+        un seul). Un ``PartDesign::Body`` outil est absorbé (comportement
+        PartDesign). Un outil qu'un plugin réclame (``boolean_tool``) ne
+        l'est pas : le plugin rend un corps outil dérivé, qu'il tient à
+        jour lui-même. L'intersection garde la matière commune à tous les
+        corps (``_apply_combine``).
         """
         from engine.kernel import KernelError
         body = self._require_body()
-        doc = self._require_doc()
-        tool_obj = doc.getObject(str(tool))
-        derived_names = []
-        hooked = self._plugins.run_boolean_tool(self, tool_obj)
-        if hooked is not None:
-            tool_obj = hooked
-            derived_names.append(tool_obj.Name)
-            base = getattr(tool_obj, "BaseFeature", None)
-            if base is not None:
-                derived_names.append(base.Name)
-        elif tool_obj is None or tool_obj.TypeId != "PartDesign::Body":
-            raise KernelError("corps outil inconnu : {}".format(tool))
-        else:
-            # Déjà fondu : FreeCAD l'ôterait sans bruit de son combiner.
-            self._refuse_gone_body(tool_obj)
-            self._refuse_held_body(tool_obj)
-        if tool_obj is body:
-            raise KernelError(
-                "un corps ne se combine pas avec lui-même — choisissez "
-                "un autre corps outil")
-        if body in (tool_obj.OutListRecursive or ()):
-            # Une copie de réseau de corps suit sa source : l'absorber
-            # dans la source bouclerait le graphe, sans erreur visible.
-            raise KernelError(
-                "« {} » suit le corps actif : les combiner ici le ferait "
-                "dépendre de lui-même — activez « {} » et prenez ce corps "
-                "comme outil".format(tool_obj.Label, tool_obj.Label))
-        types = {"cut": "Cut", "fuse": "Fuse", "common": "Common"}
-        labels = {"cut": self._t("Combiner — Soustraire"),
-                  "fuse": self._t("Combiner — Ajouter"),
-                  "common": self._t("Combiner — Intersection")}
-        boolean_type = types.get(str(type))
-        if boolean_type is None:
-            raise KernelError(
-                "opération inconnue « {} » — attendu cut, fuse ou "
-                "common".format(type))
-        feature = body.newObject("PartDesign::Boolean", "Boolean")
-        feature.Type = boolean_type
-        self._set_boolean_tools(feature, [tool_obj])
-        feature.Label = labels[str(type)]
-        boolean_phases = {
-            "cut": "Soustraire",
-            "fuse": "Ajouter",
-            "common": "Intersection",
-        }
-        self._report_progress(boolean_phases[str(type)])
+        kind = self._combine_kind(type)
+        names = self._combine_names(tool, tools)
+        made = []
+        feature = None
+        tip = body.Tip
         try:
+            found = self._combine_tools(names, body, made)
+            feature = body.newObject("PartDesign::Boolean", "Boolean")
+            feature.Label = self._t(self._COMBINE_LABELS[kind])
+            self._apply_combine(feature, kind, found)
+            self._report_progress({"cut": "Soustraire", "fuse": "Ajouter",
+                                   "common": "Intersection"}[kind])
             self._recompute()
         except KernelError:
-            try:
-                doc.removeObject(feature.Name)
-            except Exception:
-                pass
-            for name in derived_names:
-                try:
-                    doc.removeObject(name)
-                except Exception:
-                    pass
+            if feature is not None:
+                steps = [feature] + self._combine_helpers(feature)
+                body.Tip = tip
+                self._remove_all(steps)
+            self._remove_all(made)
             raise
         return self.get_tree()
 
@@ -315,9 +281,131 @@ class SolidsMixin:
                        "fuse": "Combiner — Ajouter",
                        "common": "Combiner — Intersection"}
 
+    def _combine_kind(self, kind):
+        from engine.kernel import KernelError
+        if str(kind) not in self._COMBINE_TYPES:
+            raise KernelError(
+                "opération inconnue « {} » — attendu cut, fuse ou "
+                "common".format(kind))
+        return str(kind)
+
+    @staticmethod
+    def _combine_names(tool, tools):
+        """Les noms des corps outils, sans doublon : ``tools``, ou ``tool``
+        seul."""
+        from engine.kernel import KernelError
+        if tools is None:
+            tools = [] if tool is None else [tool]
+        if not isinstance(tools, (list, tuple)):
+            raise KernelError("tools : une liste de corps attendue")
+        names = list(dict.fromkeys(str(name) for name in tools))
+        if not names:
+            raise KernelError("combiner : choisissez au moins un corps outil")
+        return names
+
+    def _combine_tools(self, names, body, made, own=None):
+        """Les corps outils nommés, contrôlés. ``made`` reçoit les objets
+        que les plugins dérivent, à ôter si la suite échoue ; ``own`` : le
+        combiner réédité, dont les outils ne sont pas refusés."""
+        from engine.kernel import KernelError
+        doc = self._require_doc()
+        held = self._combine_bodies(own) if own is not None else []
+        found = []
+        for name in names:
+            tool = doc.getObject(name)
+            hooked = self._plugins.run_boolean_tool(self, tool)
+            if hooked is not None:
+                tool = hooked
+                if getattr(tool, "BaseFeature", None) is not None:
+                    made.append(tool.BaseFeature)
+                made.append(tool)
+            elif tool is None or tool.TypeId != "PartDesign::Body":
+                raise KernelError("corps outil inconnu : {}".format(name))
+            elif tool not in held:
+                # Déjà fondu : FreeCAD l'ôterait sans bruit de son combiner.
+                if own is None:
+                    self._refuse_gone_body(tool)
+                self._refuse_held_body(tool, own=own)
+            if tool is body:
+                raise KernelError(
+                    "un corps ne se combine pas avec lui-même — choisissez "
+                    "un autre corps outil")
+            if body in (tool.OutListRecursive or ()):
+                # Une copie de réseau de corps suit sa source : l'absorber
+                # dans la source bouclerait le graphe, sans erreur visible.
+                raise KernelError(
+                    "« {} » suit le corps actif : les combiner ici le ferait "
+                    "dépendre de lui-même — activez « {} » et prenez ce corps "
+                    "comme outil".format(tool.Label, tool.Label))
+            found.append(tool)
+        return found
+
+    def _combine_helpers(self, obj):
+        """Les étapes cachées d'une intersection, une par corps outil après
+        le premier."""
+        return [h for h in self._thin_helpers(obj)
+                if h.TypeId == "PartDesign::Boolean"]
+
+    def _combine_bodies(self, obj):
+        """Tous les corps outils d'un « Combiner », étapes cachées
+        comprises."""
+        return [tool for step in [obj] + self._combine_helpers(obj)
+                for tool in self._boolean_tools(step)]
+
+    def _apply_combine(self, obj, kind, tools):
+        """Pose l'opération et les corps outils d'un « Combiner ».
+
+        Soustraire, Ajouter : tous les outils dans le même booléen. Une
+        intersection FreeCAD à plusieurs outils garde ce que le corps a de
+        commun avec leur réunion, pas la matière commune à tous : chaque
+        outil après le premier a donc son étape cachée, juste après la
+        fonction, qui la suit (désactiver, supprimer, barre de retour)."""
+        body = obj.getParentGeoFeatureGroup()
+        helpers = self._combine_helpers(obj)
+        # Un corps ne tient que dans un booléen : tous se vident d'abord.
+        for step in [obj] + helpers:
+            if self._PARKED_TOOLS in step.PropertiesList:
+                setattr(step, self._PARKED_TOOLS, "")
+            step.Group = []
+        obj.Type = self._COMBINE_TYPES[kind]
+        split = 1 if kind == "common" else len(tools)
+        self._set_boolean_tools(obj, tools[:split])
+        rest = tools[split:]
+        extra = helpers[len(rest):]
+        if extra:
+            base = extra[0].BaseFeature
+            if body.Tip in extra:
+                body.Tip = base
+            self._relink_chain(body, extra, base)
+            self._remove_all(extra)
+        for helper, tool in zip(helpers, rest):
+            self._set_boolean_tools(helper, [tool])
+        if len(rest) > len(helpers):
+            self._add_combine_helpers(body, obj, rest[len(helpers):])
+
+    def _add_combine_helpers(self, body, obj, tools):
+        """Les étapes cachées de plus : la pointe y passe le temps de
+        l'insertion, les fonctions suivantes se rebranchent sur elles, puis
+        elle revient (voir ``_insert_fuse``)."""
+        anchor = self._tip_with_helpers(obj)
+        tip = body.Tip
+        body.Tip = anchor
+        try:
+            for tool in tools:
+                helper = self._new_thin_helper(
+                    body, "PartDesign::Boolean", "CombineStep",
+                    self._COMBINE_LABELS["common"])
+                helper.Type = "Common"
+                self._set_boolean_tools(helper, [tool])
+                self._own_thin_helpers(obj, [helper])
+                helper.Suppressed = bool(getattr(obj, "Suppressed", False))
+        finally:
+            if tip is not anchor:
+                body.Tip = tip
+
     def _combine_spec(self, obj):
         """Ce qu'un « Combiner » prend (ligne d'arbre) : son opération et
-        son corps outil (None s'il vient d'un module), ou None pour un
+        ses corps outils (None si l'un vient d'un module), ou None pour un
         autre booléen — une fonction graphe ou une répétition variable,
         dont l'opération est enregistrée avec leur graphe."""
         if (obj.TypeId != "PartDesign::Boolean"
@@ -332,84 +420,48 @@ class SolidsMixin:
             return None
         kind = {v: k for k, v in self._COMBINE_TYPES.items()}.get(
             str(obj.Type))
-        tools = self._boolean_tools(obj)
-        if kind is None or len(tools) != 1:
+        tools = self._combine_bodies(obj)
+        if kind is None or not tools:
             return None
-        derived = self._is_internal_tool(tools[0])
+        derived = any(self._is_internal_tool(t) for t in tools)
         return {"type": kind,
-                "tool": None if derived else tools[0].Name,
-                "tool_label": self._body_title(tools[0])}
+                "tools": None if derived else [
+                    {"name": t.Name, "label": self._body_title(t)}
+                    for t in tools]}
 
     def _set_combine_params(self, obj, values):
         """``set_params`` d'un « Combiner », comme à la création : son
-        opération (``type``) et son corps outil (``tool``), que le corps
-        d'avant rend. Tout ou rien."""
+        opération (``type``) et ses corps outils (``tools``, ou ``tool``),
+        que ceux d'avant rendent. Tout ou rien."""
         from engine.kernel import KernelError, _explain
         for key in values:
-            if key not in ("type", "tool"):
+            if key not in ("type", "tool", "tools"):
                 raise KernelError("propriété non éditable : {}".format(key))
-        doc = self._require_doc()
-        body = obj.getParentGeoFeatureGroup()
-        kind = str(values.get("type", "")) or None
-        if kind is not None and kind not in self._COMBINE_TYPES:
-            raise KernelError(
-                "opération inconnue « {} » — attendu cut, fuse ou "
-                "common".format(kind))
-        old_tools = self._boolean_tools(obj)
-        saved = (obj.Type, obj.Label, list(obj.Group),
-                 getattr(obj, self._PARKED_TOOLS, None))
+        before = {v: k for k, v in self._COMBINE_TYPES.items()}[str(obj.Type)]
+        kind = self._combine_kind(values.get("type") or before)
+        old_tools = self._combine_bodies(obj)
+        label = obj.Label
         made = []
         try:
-            if kind is not None:
-                before = {v: k for k, v in self._COMBINE_TYPES.items()}.get(
-                    str(obj.Type))
-                obj.Type = self._COMBINE_TYPES[kind]
-                # Un nom donné par l'utilisateur reste ; celui par défaut
-                # suit l'opération.
-                if before and obj.Label == self._t(
-                        self._COMBINE_LABELS[before]):
-                    obj.Label = self._t(self._COMBINE_LABELS[kind])
-            if "tool" in values:
+            tools = old_tools
+            if "tool" in values or "tools" in values:
                 if any(self._is_internal_tool(t) for t in old_tools):
                     raise KernelError("le corps outil vient d'un module : "
                                       "il ne se re-choisit pas")
-                tool = doc.getObject(str(values["tool"]))
-                hooked = self._plugins.run_boolean_tool(self, tool)
-                if hooked is not None:
-                    made = [hooked] + ([hooked.BaseFeature]
-                                       if getattr(hooked, "BaseFeature",
-                                                  None) else [])
-                    tool = hooked
-                elif tool is None or tool.TypeId != "PartDesign::Body":
-                    raise KernelError("corps outil inconnu : {}".format(
-                        values["tool"]))
-                elif tool not in old_tools:
-                    self._refuse_held_body(tool, own=obj)
-                if tool is body:
-                    raise KernelError(
-                        "un corps ne se combine pas avec lui-même — "
-                        "choisissez un autre corps outil")
-                if body in (tool.OutListRecursive or ()):
-                    raise KernelError(
-                        "« {} » suit le corps actif : les combiner ici le "
-                        "ferait dépendre de lui-même — activez « {} » et "
-                        "prenez ce corps comme outil".format(
-                            tool.Label, tool.Label))
-                if self._PARKED_TOOLS in obj.PropertiesList:
-                    setattr(obj, self._PARKED_TOOLS, "")
-                obj.Group = []
-                self._set_boolean_tools(obj, [tool])
+                tools = self._combine_tools(
+                    self._combine_names(values.get("tool"),
+                                        values.get("tools")),
+                    obj.getParentGeoFeatureGroup(), made, own=obj)
+            # Un nom donné par l'utilisateur reste ; celui par défaut suit
+            # l'opération.
+            if label == self._t(self._COMBINE_LABELS[before]):
+                obj.Label = self._t(self._COMBINE_LABELS[kind])
+            self._apply_combine(obj, kind, tools)
             self._recompute()
         except Exception as exc:  # noqa: BLE001
-            obj.Type, obj.Label = saved[0], saved[1]
-            obj.Group = saved[2]
-            if saved[3] is not None:
-                setattr(obj, self._PARKED_TOOLS, saved[3])
-            for extra in made:
-                try:
-                    doc.removeObject(extra.Name)
-                except Exception:  # noqa: BLE001
-                    pass
+            obj.Label = label
+            self._apply_combine(obj, before, old_tools)
+            self._remove_all(made)
             try:
                 self._recompute()
             except KernelError:
@@ -435,11 +487,13 @@ class SolidsMixin:
 
     def add_pad(self, length=None, sketch=None, reversed=False,
                 midplane=False, thin=None, merge=True, body=None,
-                bodies=None, **conditions):
+                bodies=None, axis=None, **conditions):
         """Extrusion. ``conditions`` : voir ``engine.extrude`` —
         cond, face, offset, taper, cond2, length2, face2, offset2, taper2 ;
         ``vertex``, ``to_body``, ``start``, ``start_offset``,
         ``start_face`` : voir ``engine.extrudeends``.
+        ``axis`` : la direction, une arête droite du corps actif ou un axe
+        (``engine.extrudeaxis``) ; sans elle, la normale de l'esquisse.
         ``thin`` : paroi mince, voir ``engine.extrude.thin_settings``.
         ``merge`` faux : un nouveau corps ; ``body`` : le corps où
         fusionner, le corps actif par défaut ; ``bodies`` : d'autres corps
@@ -450,6 +504,7 @@ class SolidsMixin:
             profile = self._get_sketch(sketch)
         else:
             profile = self._latest_sketch()
+        active = self._body
         body, made, fused = self._result_body([profile], merge, body,
                                               conditions, bodies)
         tip = body.Tip  # les faces visées appartiennent à l'état d'avant
@@ -460,6 +515,8 @@ class SolidsMixin:
             helpers += self._profile_helpers(body, profile, helpers)
             pad = body.newObject("PartDesign::Pad", "Pad")
             self._link_profile(pad, profile, helpers)
+            helpers += self._set_pull(pad, tip if body is active else None,
+                                      axis)
             helpers += self._apply_extrude(
                 pad, "pad", tip, length=length, reversed=reversed,
                 midplane=midplane, **conditions)
@@ -522,19 +579,23 @@ class SolidsMixin:
                    if h.TypeId == "PartDesign::SubShapeBinder"]
         feature.Profile = binders[-1] if binders else profile
         axis = self._sketch_normal_axis(helpers)
-        if axis is not None:
+        # Une direction choisie l'emporte sur la normale.
+        if axis is not None and self._pull_line(feature) is None:
             feature.ReferenceAxis = (axis, [""])
 
-    @staticmethod
-    def _sketch_normal_axis(helpers):
-        return next((h for h in helpers if h.TypeId == "PartDesign::Line"),
-                    None)
+    def _sketch_normal_axis(self, helpers):
+        return next((h for h in helpers if h.TypeId == "PartDesign::Line"
+                     and not getattr(h, self._PULL, "")), None)
 
     def _first_profile(self, feature):
         """Le lien ``Profile`` ; pour un lissage relié à rebours, celui du
-        premier profil choisi."""
+        premier profil choisi ; pour un enlèvement qui garde l'intérieur,
+        celui que son profil caché entoure."""
         if getattr(feature, self._LOFT_TURNED, False):
             return self._loft_links(feature)[0]
+        frame = self._inside_profile(feature)
+        if frame is not None:
+            return getattr(frame, self._INSIDE)
         return getattr(feature, "Profile", None)
 
     def _profile_copy_of(self, feature):
@@ -706,6 +767,9 @@ class SolidsMixin:
                   and (side != "Two sides" or feature.Type2 == "Length"))
         tapered = any(abs(float(getattr(feature, prop, 0) or 0)) > 1e-9
                       for prop in ("TaperAngle", "TaperAngle2"))
+        if self._pull_line(feature) is not None:
+            raise KernelError("extrémités fermées : extrusion "
+                              "perpendiculaire à l'esquisse")
         if not borgne or tapered:
             raise KernelError(
                 "extrémités fermées : profondeur borgne, sans dépouille")
@@ -773,7 +837,7 @@ class SolidsMixin:
     def _thin_chain(self, obj):
         """Liants de paroi mince d'une fonction (du premier au dernier) et
         l'esquisse source : ``([], None)`` pour une fonction pleine."""
-        profile = getattr(obj, "Profile", None)
+        profile = self._first_profile(obj)
         linked = profile[0] if isinstance(profile, tuple) else profile
         chain = []
         while linked is not None and self._is_thin_helper(linked):
@@ -852,6 +916,7 @@ class SolidsMixin:
         esquisse d'un autre corps et ce qui fond d'autres corps restent.
         Le dispatch annule la transaction sur refus : tout ou rien."""
         from engine.kernel import KernelError
+        from engine.extrudeaxis import keep_inside_problem
         body = obj.getParentGeoFeatureGroup()
         doc = self._require_doc()
         if thin is not None and not isinstance(thin, dict):
@@ -865,6 +930,8 @@ class SolidsMixin:
         chain, root = self._thin_chain(obj)
         if not chain:
             root, subs = self._profile_of(obj)
+            if thin and self._inside_profile(obj) is not None:
+                raise KernelError(keep_inside_problem(None, thin=True))
             if thin and subs:
                 raise KernelError(
                     "paroi mince : elle prend toute l'esquisse — "
@@ -979,7 +1046,7 @@ class SolidsMixin:
                                              start_face).items():
             setattr(obj, name, value)
         if props.get("Offset"):
-            obj.Offset = props["Offset"] * self._offset_factor(obj)
+            self._set_face_offset(obj, props["Offset"])
         cond = params.get("cond")
         if cond not in ARRIVALS:
             return []
@@ -998,33 +1065,73 @@ class SolidsMixin:
             raise
         return [helper]
 
-    def _offset_factor(self, obj):
-        """Facteur ±1 entre le décalage client et ``Offset`` de ``obj``
-        (``engine.extrude.offset_factor``) : d'après la normale de la face
-        d'arrivée et le côté de l'esquisse où elle se trouve."""
-        from engine.extrude import offset_factor
-        kind = self._EXTRUDE_KINDS.get(getattr(obj, "TypeId", ""))
+    #: Décalage demandé avant la face d'arrivée (négatif : au-delà).
+    _FACE_OFFSET = "FreeSolidFaceOffset"
+
+    def _set_face_offset(self, obj, wanted):
+        """Pose le décalage client de la face d'arrivée : gardé tel quel,
+        et ``Offset`` au signe le plus courant ; ``_refresh_face_offsets``
+        le cale ensuite sur le résultat."""
+        if self._FACE_OFFSET not in obj.PropertiesList:
+            obj.addProperty("App::PropertyFloat", self._FACE_OFFSET,
+                            "FreeSolid", "Décalage avant la face", 4)
+        setattr(obj, self._FACE_OFFSET, float(wanted))
+        obj.Offset = -float(wanted)
+
+    def _refresh_face_offsets(self):
+        """FreeCAD pousse la face d'arrivée au-delà quand le centre du
+        profil tombe dessus, en deçà quand il tombe à côté : le signe de
+        ``Offset`` se cale sur le résultat. Vrai si l'un a changé."""
+        moved = False
+        for obj in self._require_doc().Objects:
+            wanted = getattr(obj, self._FACE_OFFSET, 0.0)
+            if (not wanted or str(getattr(obj, "Type", "")) != "UpToFace"
+                    or abs(abs(float(obj.Offset)) - abs(wanted)) > 1e-9):
+                continue
+            beyond = self._stops_beyond(obj)
+            if beyond is not None and beyond != (wanted < 0):
+                obj.Offset = -float(obj.Offset)
+                moved = True
+        return moved
+
+    def _client_offset(self, obj):
+        """Le décalage de ``obj`` dans les mots du panneau : positif avant
+        la face, négatif au-delà."""
+        size = abs(float(obj.Offset))
+        beyond = self._stops_beyond(obj)
+        if beyond is None:
+            beyond = float(obj.Offset) > 0
+        return -size if beyond else size
+
+    def _stops_beyond(self, obj):
+        """Vrai si ``obj`` dépasse sa face d'arrivée, faux s'il s'arrête
+        avant, None si rien ne le dit."""
+        if "Invalid" in (getattr(obj, "State", None) or ()) \
+                or not float(obj.Offset):
+            return None
         try:
             base, subs = obj.UpToFace
             face = base.Shape.getElement(subs[0])
-            u0, u1, v0, v1 = face.ParameterRange
-            normal = face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
-            profile = obj.Profile[0].Shape
-            plane = profile.findPlane()
-            axis = plane.Axis
-            # Vu de l'endroit d'où part la fonction, pas de l'esquisse.
-            center = profile.BoundBox.Center
+            if face.Surface.TypeId != "Part::GeomPlane":
+                # Une face courbe ne s'atteint que dessus.
+                return float(obj.Offset) > 0
+            normal = face.normalAt(0, 0)
+            origin = face.CenterOfMass
+            center = obj.Profile[0].Shape.BoundBox.Center
             sketch = self._profile_sketch(obj)
             if sketch is not None:
+                # Vu de l'endroit d'où part la fonction, pas de l'esquisse.
                 center = center + self._start_shift(
                     obj, center, sketch.Placement.Rotation.multVec(
                         self._app().Vector(0, 0, 1)))
-            toward = face.CenterOfMass - center
-            if toward.dot(axis) < 0:
-                axis = axis * -1
-            return offset_factor(kind, normal.dot(axis))
-        except Exception:  # noqa: BLE001
-            return 1.0
+            if (center - origin).dot(normal) > 0:
+                normal = normal * -1
+            reach = max(
+                (obj.Placement.multVec(v.Point) - origin).dot(normal)
+                for v in obj.AddSubShape.Vertexes)
+        except Exception:  # noqa: BLE001 — rien de mesurable
+            return None
+        return None if abs(reach) < 1e-7 else reach > 0
 
     #: Conditions d'une extrusion que ``set_params`` réédite : propriété
     #: (``Type`` et ``Type2`` reçoivent la condition de la création) ->
@@ -1040,8 +1147,8 @@ class SolidsMixin:
         mots de la création (``engine.extrude.extrude_state``), plus
         ``face`` : la face d'arrivée, numéro d'une face de la pièce à son
         rang (None sans elle), le sommet ou le corps d'arrivée
-        (``_arrival_state``) et le départ (``_start_state``). None
-        sinon."""
+        (``_arrival_state``), le départ (``_start_state``), la direction
+        (``_pull_state``) et ``keep_inside``. None sinon."""
         from engine.extrude import extrude_state
         kind = self._EXTRUDE_KINDS.get(getattr(obj, "TypeId", ""))
         if kind is None:
@@ -1061,8 +1168,10 @@ class SolidsMixin:
         if state is not None:
             state.update(self._arrival_state(obj))
             state.update(self._start_state(obj))
+            state.update(self._pull_state(obj))
+            state["keep_inside"] = self._inside_profile(obj) is not None
             if state["offset"]:
-                state["offset"] *= self._offset_factor(obj)
+                state["offset"] = self._client_offset(obj)
             state["face"] = self._arrival_face(obj)
             # Premier volume de son corps : aucun « jusqu'à » ne l'arrête.
             state["alone"] = getattr(obj, "BaseFeature", None) is None
@@ -1100,7 +1209,8 @@ class SolidsMixin:
                 "{} : conditions de fin que la réédition ne sait pas "
                 "changer".format(obj.Label))
         was = {key: state.pop(key) for key in
-               ("face", "alone") + self._EXTRUDE_END_KEYS}
+               ("face", "alone", "axis", "axis_label", "keep_inside")
+               + self._EXTRUDE_END_KEYS}
         was["cond"] = state["cond"]
         ends = dict(ends or {})
         for prop, value in options.items():
@@ -1178,11 +1288,6 @@ class SolidsMixin:
                 "deuxième direction : FreeCAD {} requis".format("1.1"))
         else:
             props["Midplane"] = side == "Symmetric"
-        # Le décalage se pose une fois la face d'arrivée en place : son
-        # signe FreeCAD en dépend (``_offset_factor``).
-        offset = props.pop("Offset", None)
-        if offset is not None:
-            props["Offset"] = offset
         for prop, value in props.items():
             previous.append((prop, exprs_before.get(prop),
                              getattr(obj, prop, None)))
@@ -1190,8 +1295,12 @@ class SolidsMixin:
                 obj.setExpression(prop, None)
             except Exception:  # noqa: BLE001
                 pass
-            if prop == "Offset" and value:
-                value = value * self._offset_factor(obj)
+            if prop == "Offset" and (value or getattr(
+                    obj, self._FACE_OFFSET, 0.0)):
+                previous.append((self._FACE_OFFSET, None,
+                                 getattr(obj, self._FACE_OFFSET, 0.0)))
+                self._set_face_offset(obj, value)
+                continue
             try:
                 setattr(obj, prop, value)
             except Exception as exc:  # noqa: BLE001
@@ -1201,15 +1310,28 @@ class SolidsMixin:
 
     def add_pocket(self, length=None, through=False, reversed=False,
                    sketch=None, midplane=False, cond=None, thin=None,
-                   bodies=None, **conditions):
+                   bodies=None, axis=None, keep_inside=False, **conditions):
         """Enlèvement extrudé de la dernière esquisse.
 
         Sans longueur (ou ``through``) : « À travers tout », l'option
         par défaut d'un enlèvement. ``cond`` et les autres conditions :
         voir ``engine.extrude``. ``bodies`` : les autres corps qu'il
         creuse, sans liste ceux qu'il traverse (``_cut_others``).
+        ``axis`` : sa direction, comme l'extrusion. ``keep_inside`` : il
+        garde ce que le profil entoure et ôte le reste ; sans ``bodies``,
+        du corps actif seulement.
         """
         from engine.kernel import KernelError
+        from engine.extrudeaxis import keep_inside_problem
+        if cond is None:
+            cond = "travers" if (through or length is None) else "borgne"
+        if keep_inside:
+            problem = keep_inside_problem(cond, conditions.get("cond2"),
+                                          bool(thin))
+            if problem:
+                raise KernelError(problem)
+            # Tout ce qui entoure le profil y passerait.
+            bodies = [] if bodies is None else bodies
         body = self._require_body()
         tip = body.Tip
         profile = (self._get_sketch(sketch) if sketch is not None
@@ -1225,9 +1347,9 @@ class SolidsMixin:
             raise
         pocket = body.newObject("PartDesign::Pocket", "Pocket")
         self._link_profile(pocket, profile, helpers)
-        if cond is None:
-            cond = "travers" if (through or length is None) else "borgne"
         try:
+            helpers += self._set_pull(pocket, tip, axis)
+            helpers += self._set_keep_inside(pocket, bool(keep_inside))
             helpers += self._apply_extrude(
                 pocket, "pocket", tip, cond=cond, length=length,
                 reversed=reversed, midplane=midplane, **conditions)
@@ -1241,6 +1363,7 @@ class SolidsMixin:
         try:
             self._recompute()
             self._check_body_arrival(pocket)
+            self._check_inside_left(pocket)
             self._cut_others(body, pocket, bodies)
         except KernelError:
             self._undo_cut_others(pocket)
@@ -1534,6 +1657,7 @@ class SolidsMixin:
                 self._sweep_size_prop(pipe, "Diameter", diameter)
             if twist:
                 self._sweep_size_prop(pipe, "Twist", twist)
+                pipe.Refine = False   # voir ``_refresh_sweeps``
             # Les liants partent avec le balayage, celui de la courbe 3D
             # compris : un corps neuf n'en garde rien.
             self._own_thin_helpers(
@@ -1962,6 +2086,8 @@ class SolidsMixin:
             return (profile, [self._SKETCH_AXES[token]])
         if token.upper() in self._AXIS_ROLES:
             return (self._origin_axis(token, body), [""])
+        if datum_axis_name(token) is not None:
+            return (self._datum_axis_in(token, body, feature), [""])
         if token.startswith("edge:"):
             # Une arête droite de la pièce, comptée à partir de 0 sur la
             # pièce au rang de la fonction — comme dans les modeleurs
@@ -2078,7 +2204,7 @@ class SolidsMixin:
         doc = getattr(self, "_doc", None)
         if doc is None:
             return False
-        moved = False
+        moved = self._refresh_reference_axes()
         for obj in list(doc.Objects):
             if not (getattr(obj, "FreeSolidAxisTool", False)
                     and "AxisEdge" in obj.PropertiesList):
@@ -2182,13 +2308,13 @@ class SolidsMixin:
         doc = self._require_doc()
         used = set()
         for obj in doc.Objects:
-            ref = getattr(obj, "ReferenceAxis", None)
-            try:
-                target = ref[0]
-            except Exception:
-                continue
-            if getattr(target, "FreeSolidAxisTool", False):
-                used.add(target.Name)
+            for prop in ("ReferenceAxis", "Axis", "Direction", "Direction2"):
+                try:
+                    target = getattr(obj, prop, None)[0]
+                except Exception:
+                    continue
+                if getattr(target, "FreeSolidAxisTool", False):
+                    used.add(target.Name)
         for obj in list(doc.Objects):
             if getattr(obj, "FreeSolidAxisTool", False) and obj.Name not in used:
                 try:
@@ -2222,6 +2348,9 @@ class SolidsMixin:
         if (getattr(target, "FreeSolidAxisTool", False)
                 and "AxisEdge" in target.PropertiesList):
             return "edge:{}".format(int(target.AxisEdge))
+        datum = self._datum_axis_state(target)
+        if datum is not None:
+            return datum[0]
         if getattr(target, "FreeSolidAxisTool", False):
             return "line:{}".format(int(getattr(target, "AxisGeo", -1)))
         if getattr(target, "FreeSolidSketchAxis", ""):
@@ -2259,8 +2388,11 @@ class SolidsMixin:
             can_stop_at_face, has_second_angle, is_midplane, stops_at_face)
         profile = self._profile_sketch(obj)   # à travers un liant
         to_face = stops_at_face(obj)
+        axis = self._revolution_axis_token(obj)
         return {
-            "axis": self._revolution_axis_token(obj),
+            "axis": axis,
+            # Le nom affiché de l'axe de référence, sinon None.
+            "axis_label": self._axis_label(axis),
             "angle": self._prop_float(obj, "Angle"),
             "reversed": bool(getattr(obj, "Reversed", False)),
             "midplane": is_midplane(obj),
@@ -2312,14 +2444,33 @@ class SolidsMixin:
         """Après reconstruction : chaque révolution arrêtée par une face
         l'est sur tout son profil. Sinon FreeCAD tourne au-delà, ou vide la
         pièce, sans rien dire : notée en erreur (``_frozen_failures``)."""
-        from engine.revolvesides import stops_at_face
+        from engine.revolvesides import FACE_AT_START, stops_at_face
         for obj in self._require_doc().Objects:
             if (obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove")
                     and stops_at_face(obj)
                     and not getattr(obj, "Suppressed", False)
-                    and "Invalid" not in (obj.State or ())
-                    and not self._reaches_face(obj)):
-                self._frozen_failures[obj.Name] = "face d'arrivée manquée"
+                    and "Invalid" not in (obj.State or ())):
+                if self._starts_on_face(obj):
+                    self._frozen_failures[obj.Name] = FACE_AT_START
+                elif not self._reaches_face(obj):
+                    self._frozen_failures[obj.Name] = "face d'arrivée manquée"
+
+    def _starts_on_face(self, obj):
+        """Le profil de ``obj`` est-il déjà dans le plan de sa face
+        d'arrivée ? FreeCAD y tourne de trois quarts de tour ou plus, au
+        lieu d'un demi, sans rien dire."""
+        try:
+            target, _subs = obj.UpToFace
+            if not getattr(target, "FreeSolidArrival", ""):
+                return False
+            normal = target.Placement.Rotation.multVec(
+                self._app().Vector(0, 0, 1))
+            profile = self._as_object(obj.Profile).Shape
+            return all(abs((p - target.Placement.Base).dot(normal)) < 1e-6
+                       for edge in profile.Edges
+                       for p in edge.discretize(7))
+        except Exception:  # noqa: BLE001 — rien de sûr : FreeCAD tranche
+            return False
 
     def _reaches_face(self, obj):
         """Tout le profil de ``obj`` rencontre-t-il, en tournant, sa face
@@ -2727,6 +2878,8 @@ class SolidsMixin:
             if tip is None:
                 raise KernelError("aucune arête : la pièce est vide")
             return (tip, ["Edge{}".format(int(edge) + 1)])
+        if datum_axis_name(axis) is not None:
+            return (self._datum_axis_in(axis, self._require_body()), [""])
         return (self._origin_axis(axis), [""])
 
     def add_linear_pattern(self, length, count, axis="X", features=None,
@@ -2865,7 +3018,8 @@ class SolidsMixin:
 
     def _pattern_link_state(self, link, base):
         """Direction ou axe d'une répétition : ``{"axis": "X", "edge":
-        None}`` pour un axe d'origine, ``{"axis": None, "edge": n}`` pour
+        None}`` pour un axe d'origine, ``"datum:Axe1"`` et son
+        ``axis_label`` pour un axe de référence, ``{"axis": None, "edge": n}`` pour
         une arête de la pièce à son rang (None si elle n'y est plus)."""
         axes = {role: axis for axis, role in self._AXIS_ROLES.items()}
         try:
@@ -2875,6 +3029,9 @@ class SolidsMixin:
         role = axes.get(getattr(target, "Role", ""))
         if role:
             return {"axis": role, "edge": None}
+        datum = self._datum_axis_state(target)
+        if datum is not None:
+            return {"axis": datum[0], "edge": None, "axis_label": datum[1]}
         subs = list(subs) if isinstance(subs, (list, tuple)) else [subs]
         return {"axis": None, "edge": self._element_at_rank(
             base, target, subs[0] if subs else "")}
@@ -2920,6 +3077,8 @@ class SolidsMixin:
                     "axis2": second["axis"], "edge2": second["edge"],
                     "reversed2": bool(obj.Reversed2), "count2": count2,
                     "length2": pitch2 or float(obj.Length2)})
+                if "axis_label" in second:
+                    state["axis2_label"] = second["axis_label"]
         return state
 
     def _pattern_link_at(self, obj, axis, edge):
@@ -2932,8 +3091,10 @@ class SolidsMixin:
             if type(edge) is not int or not 0 <= edge < len(edges):
                 raise KernelError("arête inconnue : {}".format(edge))
             return (base, ["Edge{}".format(edge + 1)])
-        return (self._origin_axis(axis, obj.getParentGeoFeatureGroup()),
-                [""])
+        body = obj.getParentGeoFeatureGroup()
+        if datum_axis_name(axis) is not None:
+            return (self._datum_axis_in(axis, body, obj), [""])
+        return (self._origin_axis(axis, body), [""])
 
     def _set_pattern_picks(self, obj, picks, values, previous):
         """Ce qu'une répétition re-choisit (``_PATTERN_PICKS``) ; chaque

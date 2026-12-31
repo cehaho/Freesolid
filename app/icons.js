@@ -315,6 +315,7 @@ export const ICONS = {
   sketch_pattern: "fs_sketch_pattern.svg",
   table_pattern: "fs_table_pattern.svg",
   curve_pattern: "fs_curve_pattern.svg",
+  fill_pattern: "fs_fill_pattern.svg",
   "view-front": "view-front.svg",
   "view-isometric": "view-isometric.svg",
   "view-measurement": "view-measurement.svg",

@@ -5,6 +5,8 @@ import { t } from "../i18n.js";
 import { num, plainNumber } from "../num.js";
 import {
   dressup,
+  edgeParams,
+  edgePick,
   measureRow,
   NO_SKETCH_AVAILABLE,
   readMeasure,
@@ -15,6 +17,7 @@ import {
   bodyZoneValue,
   zoneNames,
 } from "./commun.js";
+import { axisOfPick, isDatumAxis, pickOfAxis } from "../refpicks.js";
 
 /** Perçage : les centres cliqués (sélection « point ») → { face, points }
  *  pour le moteur, null s'il n'y en a pas (la dernière esquisse sert),
@@ -288,7 +291,7 @@ export function revolutionAxisOptions(sketch, current = "vertical") {
     ["X", "Axe X de l'origine"],
     ["Y", "Axe Y de l'origine"],
     ["Z", "Axe Z de l'origine"],
-    ["edge", "Arête de la pièce"],
+    ["edge", "Arête ou axe de référence"],
   );
   if (current && !options.some(([value]) => value === current)) {
     const id = Number(String(current).replace(/^line:/, ""));
@@ -315,9 +318,11 @@ function edgeOfAxis(axis) {
 }
 
 /** Jeton d'axe des valeurs du panneau : `edge:<n>` pour l'arête cliquée,
- *  null si « Arête de la pièce » n'a pas encore d'arête. */
+ *  `datum:<nom>` pour un axe de référence, null si la zone est vide. */
 function axisToken(v) {
   if (v.axis !== "edge") return v.axis || "vertical";
+  const datum = axisOfPick(v.axisEdge);
+  if (datum) return datum;
   const edge = v.axisEdge?.edges?.[0];
   return Number.isInteger(edge) ? "edge:" + edge : null;
 }
@@ -329,13 +334,15 @@ function axisToken(v) {
  *  pièce peut l'arrêter. `edit` : une réédition ; `thin` : sa paroi
  *  mince, dans les mots du panneau. */
 export function revolutionGroups(sketch, {
-  angle = 360, axis = "vertical", reversed = false, midplane = false,
+  angle = 360, axis = "vertical", axisLabel = null, reversed = false, midplane = false,
   angle2 = null, cond = "angle", face = null, thin = null, toFace = true,
   edit = false,
 } = {}) {
   const twoWay = angle2 != null && !midplane;
   const edge = edgeOfAxis(axis);
-  const choice = edge != null ? "edge" : axis;
+  const pick = edge != null ? { kind: "edges", edges: [edge] }
+    : pickOfAxis(axis, axisLabel);
+  const choice = pick ? "edge" : axis;
   return [
     { label: "Direction 1", rows: [
       { type: "select", key: "cond",
@@ -364,10 +371,10 @@ export function revolutionGroups(sketch, {
         options: revolutionAxisOptions(sketch, choice) },
       // Comme dans les modeleurs courants : cliquer une arête droite de
       // la pièce la prend pour axe, même si la liste est ailleurs.
-      { type: "selection", key: "axisEdge", accepts: ["edges"],
-        hint: "Cliquez une arête droite",
+      { type: "selection", key: "axisEdge", accepts: ["edges", "refaxis"],
+        hint: "Cliquez une arête droite ou un axe de référence",
         reveal: { key: "axis", value: "edge" },
-        ...(edge != null ? { value: { kind: "edges", edges: [edge] } } : {}),
+        ...(pick ? { value: pick } : {}),
         showIf: (v) => v.axis === "edge" },
     ] },
     thinGroup("revolution", edit ? { thin } : null),
@@ -406,7 +413,7 @@ export function revolutionCreationParams(v, op) {
 /** Pourquoi le panneau refuse ses valeurs. */
 export function revolutionProblem(v = {}) {
   if (v.axis === "edge" && axisToken(v) == null) {
-    return "Cliquez une arête droite pour l'axe";
+    return "Cliquez une arête droite ou un axe de référence";
   }
   if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
     return "Cliquez la face d'arrivée";
@@ -475,8 +482,10 @@ function revolved({ button, op, icon, title, merge = false }) {
       // L'entrée de l'arbre porte les lignes ; une esquisse cliquée
       // dans l'arbre n'a parfois que son nom.
       const sketch = profileSketchEntry(ctx) ?? resolveProfileSketch(ctx);
+      const datum = ctx?.selection?.(["refaxis"]);
       return [...revolutionGroups(sketch,
-        { axis: defaultRevolutionAxis(sketch),
+        { axis: axisOfPick(datum) ?? defaultRevolutionAxis(sketch),
+          axisLabel: datum?.label,
           toFace: ctx?.engineInfo?.extrude_start !== false
             && !!activeSolidBody(ctx?.lastTree?.bodies) }),
         ...(merge ? mergeGroups(ctx?.lastTree?.bodies)
@@ -602,6 +611,54 @@ function endsProblem(v) {
   return null;
 }
 
+// ---------- direction, intérieur gardé ----------
+
+/** Lignes « Direction » : perpendiculaire à l'esquisse, le long d'une arête
+ *  droite de la pièce ou d'un axe de référence, ou d'un axe d'origine.
+ *  `axis` : celle de la fonction qu'on réédite ; `edges` : la pièce a des
+ *  arêtes à suivre. */
+function alongRows({ axis = null, axisLabel = null, edges = true } = {}) {
+  const pick = axis ? pickOfAxis(axis, axisLabel) ?? edgePick(
+    { edge: edgeOfAxis(axis) }) : null;
+  const picked = !!axis && (axis.startsWith("edge:") || isDatumAxis(axis));
+  return [
+    { type: "select", key: "along", label: "Suivre",
+      value: picked ? "pick" : axis ?? "normal",
+      options: [["normal", "Normale à l'esquisse"],
+                ["pick", edges ? "Arête ou axe de référence"
+                  : "Axe de référence"],
+                ["X", "Axe X de l'origine"], ["Y", "Axe Y de l'origine"],
+                ["Z", "Axe Z de l'origine"]] },
+    { type: "selection", key: "alongPick",
+      accepts: edges ? ["edges", "refaxis"] : ["refaxis"],
+      hint: edges ? "Cliquez une arête droite ou un axe de référence"
+        : "Cliquez un axe de référence",
+      ...(pick ? { value: pick } : {}),
+      showIf: (v) => v.along === "pick" },
+  ];
+}
+
+const MISSING_AXIS = "Direction : cliquez une arête droite ou un axe";
+const NEW_BODY_BY_AXIS =
+  "Nouveau corps : suivez un axe, pas une arête de la pièce";
+
+/** Le jeton moteur de la direction : null pour la normale de l'esquisse,
+ *  undefined s'il manque l'arête ou l'axe. */
+export function alongAxis(v) {
+  if (!v.along || v.along === "normal") return null;
+  if (v.along !== "pick") return v.along;
+  const params = edgeParams(v.alongPick);
+  return params ? params.axis ?? "edge:" + params.edge : undefined;
+}
+
+const alongEdge = (v) => String(alongAxis(v) ?? "").startsWith("edge:");
+
+/** Un enlèvement peut-il garder l'intérieur de son profil ? Pas en paroi
+ *  mince, ni jusqu'au suivant ou jusqu'à un corps. */
+const canKeepInside = (v) => !v.thin && !["suivant", "corps"].includes(v.cond)
+  && !(v.dir2 && v.cond !== "milieu" && v.cond2 === "suivant");
+const keepsInside = (v) => !!v.keepInside && canKeepInside(v);
+
 const usesLength = (cond) => cond === "borgne" || cond === "milieu";
 
 /** Décalage moteur : positif avant la face, négatif au-delà. */
@@ -667,6 +724,18 @@ export function extrudeGroups(kind, edit = null, { start = true,
           showIf: (v) => v.cond === "face" && (num(v.offset) ?? 0) !== 0 },
         { type: "check", key: "reversed", label: "Inverser la direction",
           value: edit?.reversed ?? false, showIf: (v) => v.cond !== "milieu" },
+        // Des extrémités fermées restent perpendiculaires à l'esquisse.
+        ...(caps ? [] : alongRows({ axis: edit?.axis,
+          axisLabel: edit?.axisLabel, edges: !edit?.alone })),
+        ...(kind === "pocket" ? [
+          { type: "check", key: "keepInside",
+            label: "Garder l'intérieur du profil",
+            value: edit?.keepInside ?? false, showIf: canKeepInside },
+          // Dans les autres corps traversés, tout y passerait.
+          { type: "note", readonly: true,
+            text: "Seul le corps actif est creusé, sauf « Corps choisis ».",
+            showIf: (v) => keepsInside(v) && v.cutScope === "crossed" },
+        ] : []),
         ...(tapered ? [
           { type: "number", key: "taper", label: "Dépouille",
             value: edit?.taper ?? 0, unit: "°" },
@@ -742,6 +811,9 @@ export function extrudeEditInitial(feature) {
     start: state.start ?? "esquisse",
     startOffset: state.start_offset ?? 0,
     startFace: state.start_face ?? null,
+    axis: state.axis ?? null,
+    axisLabel: state.axis_label ?? null,
+    keepInside: !!state.keep_inside,
     length: value("length", 10),
     offset: state.offset,
     reversed: state.reversed,
@@ -822,6 +894,17 @@ export function extrudeEditValues(v, feature) {
     values.start_offset = start.start_offset;
   } else if (was === "face" && start.start_face !== state.start_face) {
     values.start_face = start.start_face;
+  }
+  // La direction ; une arête disparue (« edge: ») reste tant qu'on n'en
+  // choisit pas une autre.
+  const axis = alongAxis(v);
+  const followed = state.axis ?? null;
+  if (axis === undefined) {
+    if (followed !== "edge:") return null;
+  } else if (axis !== followed) values.axis = axis;
+  if (feature.type_key === "pocket"
+      && keepsInside(v) !== !!state.keep_inside) {
+    values.keep_inside = keepsInside(v);
   }
   const bounds = { min: 0, max: Infinity };
   const measure = (key, fallback, always = false) => {
@@ -1122,6 +1205,7 @@ export function sweepEditValues(v, swept, params = null) {
 // Extrémités fermées (extrusion, profil fermé) : profondeurs borgnes et
 // sans dépouille — la cavité se règle sur elles.
 const capsAllowed = (v) => usesLength(v.cond) && !(num(v.taper) ?? 0)
+  && alongAxis(v) === null
   && !(v.dir2 && v.cond !== "milieu"
        && (v.cond2 !== "borgne" || (num(v.taper2) ?? 0)));
 
@@ -1168,6 +1252,10 @@ export function extrudeBuild(op, v) {
   }
   if (endsProblem(v)) return null;
   Object.assign(params, arrivalParams(v), startParams(v));
+  const axis = alongAxis(v);
+  if (axis === undefined) return null;
+  if (axis) params.axis = axis;
+  if (op === "add_pocket" && keepsInside(v)) params.keep_inside = true;
   const taper = Math.abs(num(v.taper) ?? 0);
   if (taper) params.taper = v.taperOut ? -taper : taper;
   if (v.dir2 && !midplane) {
@@ -1422,6 +1510,9 @@ export function extrudeEditProblem(v, feature, tree) {
   if (merge) return merge;
   const missing = endsProblem(v);
   if (missing) return missing;
+  if (alongAxis(v) === undefined && feature.extrude?.axis !== "edge:") {
+    return MISSING_AXIS;
+  }
   const bad = (key) => key in v && readMeasure(
     v[key], storedMeasure(feature.params, key, 1),
     { min: 0, max: Infinity }) == null;
@@ -1491,11 +1582,16 @@ export function mergeProblem(v, bodies) {
     if (!newBodyDepth(v)) {
       return "Nouveau corps : profondeur borgne ou plan milieu";
     }
-    return v.start === "face"
-      ? "Nouveau corps : départ depuis l'esquisse ou à une distance" : null;
+    if (v.start === "face") {
+      return "Nouveau corps : départ depuis l'esquisse ou à une distance";
+    }
+    return alongEdge(v) ? NEW_BODY_BY_AXIS : null;
   }
   if (touching(v, bodies)) return null;
   const { target } = mergeTargets(v, bodies);
+  if (alongEdge(v) && target && target !== activeBodyName(bodies)) {
+    return "Le long d'une arête : fusionnez avec le corps actif";
+  }
   if (["sommet", "corps"].includes(v.cond) && target
       && target !== activeBodyName(bodies)) {
     return "Jusqu'au sommet ou au corps : fusionnez avec le corps actif";
@@ -1625,11 +1721,13 @@ const leavesBody = (v, feature, tree) => v.merge === false
  *  null : comme à la création, un nouveau corps veut des profondeurs
  *  borgnes. Elle en sort décochée, ou quand son corps quitte la zone. */
 export function extrudeMergeProblem(v, feature, tree) {
+  const blind = newBodyDepth(v) && v.start !== "face";
   if (feature?.type_key !== "pad" || feature.merged !== true
-      || (newBodyDepth(v) && v.start !== "face")) {
+      || (blind && !alongEdge(v))) {
     return null;
   }
   if (!leavesBody(v, feature, tree)) return null;
+  if (blind) return NEW_BODY_BY_AXIS;
   return newBodyDepth(v)
     ? "Nouveau corps : départ depuis l'esquisse ou à une distance"
     : "Nouveau corps : profondeur borgne ou plan milieu";
@@ -1684,6 +1782,7 @@ const addedMergeParams = (v, ctx) => (added(v)
 export function extrudeInvalid(v) {
   const missing = endsProblem(v);
   if (missing) return missing;
+  if (alongAxis(v) === undefined) return MISSING_AXIS;
   if (thinParams(v, "add_pad") === null) return "Épaisseur de paroi invalide";
   return "Profondeur invalide";
 }

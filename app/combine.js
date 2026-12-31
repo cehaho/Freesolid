@@ -27,10 +27,15 @@ export function resetCombineTools() {
   providers.length = 0;
 }
 
-/** Corps inactifs, puis outils des plugins : `[nom, libellé]`. */
-export function combineToolOptions(tree) {
-  const bodies = (tree?.bodies ?? []).filter((b) => !b.active);
-  const options = bodies.map((b) => [b.name, b.label]);
+/** Corps inactifs : `[nom, libellé]`. */
+export function combineBodies(tree) {
+  return (tree?.bodies ?? []).filter((b) => !b.active)
+    .map((b) => [b.name, b.label]);
+}
+
+/** Outils des plugins : `[nom, libellé]`. */
+export function combineExtras(tree) {
+  const options = [];
   for (const hooks of providers) {
     let extra;
     try {
@@ -47,31 +52,37 @@ export function combineToolOptions(tree) {
   return options;
 }
 
-/** Première question posée par un plugin, ou `null`. */
-export function combineConfirm(tree, tool) {
-  for (const hooks of providers) {
-    if (typeof hooks.confirm !== "function") continue;
-    let question;
-    try {
-      question = hooks.confirm(tree, tool);
-    } catch {
-      continue;
+/** Première question posée par un plugin sur un des corps outils, ou
+ *  `null`. */
+export function combineConfirm(tree, tools) {
+  for (const tool of tools) {
+    for (const hooks of providers) {
+      if (typeof hooks.confirm !== "function") continue;
+      let question;
+      try {
+        question = hooks.confirm(tree, tool);
+      } catch {
+        continue;
+      }
+      if (typeof question === "string" && question) return question;
     }
-    if (typeof question === "string" && question) return question;
   }
   return null;
 }
 
 /**
  * Une combinaison a abouti. `tree` est l'arbre d'avant l'opération :
- * c'est lui qui décrit l'outil tel qu'il a été combiné.
+ * c'est lui qui décrit les outils tels qu'ils ont été combinés. Un appel
+ * par corps outil, avec la durée de toute l'opération.
  */
-export function combineFinished(tree, tool, seconds) {
-  for (const hooks of providers) {
-    try {
-      hooks.finished?.(tree, tool, seconds);
-    } catch {
-      // un plugin cassé ne doit pas masquer le résultat
+export function combineFinished(tree, tools, seconds) {
+  for (const tool of tools) {
+    for (const hooks of providers) {
+      try {
+        hooks.finished?.(tree, tool, seconds);
+      } catch {
+        // un plugin cassé ne doit pas masquer le résultat
+      }
     }
   }
 }

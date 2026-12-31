@@ -5761,8 +5761,12 @@ def p126_combiner_rechoisit(self, mark, report, etat):
     self.set_active_body(plate.Name)
     self.add_boolean(small.Name, "cut")
     combine = plate.Tip
-    listed = spec(combine) == {"type": "cut", "tool": small.Name,
-                               "tool_label": self._body_title(small)}
+    listed = spec(combine) == {"type": "cut", "tools": [
+        {"name": small.Name, "label": self._body_title(small)}]}
+
+    def tool():
+        return [t["name"] for t in spec(combine)["tools"]]
+
     fused = edit(combine, type="fuse")
     fused_volume = plate.Shape.Volume
     swapped = edit(combine, tool=large.Name)
@@ -5771,10 +5775,10 @@ def p126_combiner_rechoisit(self, mark, report, etat):
         and abs(fused_volume - 18000) < 1e-3
         and swapped.get("ok") is True
         and abs(plate.Shape.Volume - 24000) < 1e-3
-        and spec(combine)["tool"] == large.Name
+        and tool() == [large.Name]
         and small.Name in present() and large.Name not in present()
         and edit(combine, tool=plate.Name).get("ok") is False
-        and spec(combine)["tool"] == large.Name
+        and tool() == [large.Name]
         and clean())
 
 
@@ -8108,7 +8112,8 @@ def p166_repetition_pilotee_par_esquisse(self, mark, report, etat):
         out.get("ok") is True
         and abs(before - float(body.Shape.Volume) - 2 * one) < 1e-3
         and item.get("sketch_pattern") == {"sketch": points,
-                                           "features": [hole.Name]}
+                                           "features": [hole.Name],
+                                           "skip": []}
         and points not in [s.Name for s in self._free_sketches()])
     # Un point ajouté à l'esquisse : une copie de plus.
     sketch = self._get_sketch(points)
@@ -8189,7 +8194,7 @@ def p167_repetition_pilotee_par_table(self, mark, report, etat):
         and abs(before - float(body.Shape.Volume) - 2 * one) < 1e-3
         and item.get("table_pattern") == {
             "offsets": [[15.0, 0.0, 0.0], [0.0, 0.0, 0.0], [30.0, 8.0, 0.0]],
-            "features": [hole.Name]}
+            "features": [hole.Name], "skip": []}
         and "sketch_pattern" not in item)
     edit = call("set_params", feature=owner.Name,
                 values={"offsets": [[15, 0, 0], [30, 8, 0], [40, -8, 0]]})

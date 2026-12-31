@@ -2,6 +2,7 @@
 
 import { num } from "../num.js";
 import { occurrenceItem } from "../occurrences.js";
+import { axisOfPick, isDatumAxis, pickOfAxis } from "../refpicks.js";
 import {
   bodyZoneRow, bodyZoneValue, edgeParams, edgePick, sameEdge, zoneNames,
 } from "./commun.js";
@@ -13,11 +14,13 @@ import { withSketchProfile } from "./volumes.js";
 // (add_body_pattern).
 // Fonctions à répéter : clic dans l'arbre (plusieurs, un second clic
 // retire) ; vide = la dernière fonction. Direction : un axe d'origine ou
-// une arête droite cliquée dans la zone graphique — pour un réseau
-// circulaire, une arête circulaire aussi (son axe), comme dans les
-// modeleurs courants.
+// une arête droite ou un axe de référence cliqué dans la zone graphique —
+// pour un réseau circulaire, une arête circulaire aussi (son axe), comme
+// dans les modeleurs courants.
 // Corps à répéter, corps concernés : des zones, remplies par un clic dans
 // la vue ou sur une ligne du dossier.
+
+const EDGE_OR_AXIS = "Arête ou axe de référence";
 
 const repeatsBodies = (v) => v.target === "bodies";
 
@@ -120,6 +123,23 @@ function skipParams(v, ctx) {
   return skip.length ? { skip } : {};
 }
 
+/** Occurrences à sauter d'une répétition par esquisse, table, courbe ou
+ *  remplissage (toutes versions de FreeCAD) → `{ skip }`, `{}` sans. */
+function drivenSkipParams(v) {
+  const skip = skippedRanks(v);
+  return skip.length ? { skip } : {};
+}
+
+/** Les sauts re-choisis : `{}` si ce sont les mêmes. */
+export function drivenSkipValues(v, state) {
+  const skip = skippedRanks(v);
+  return String(skip) === String(state?.skip ?? []) ? {} : { skip };
+}
+
+/** La zone des sauts d'une répétition rééditée ; `two` : deux rangs. */
+export const drivenSkipGroup = (state, two = false) =>
+  skipGroup({ skip: state?.skip, two });
+
 const newSkipGroup = (ctx) => skipGroup({
   showIf: (v) => canSkip(v, ctx?.lastTree) });
 
@@ -166,26 +186,69 @@ export function patternFeaturesParams(v) {
 }
 
 /** `otherBody(v)` : l'arête peut être celle d'un autre corps. Répéter des
- *  corps le permet ; une répétition de fonctions reste dans le sien. */
+ *  corps le permet ; une répétition de fonctions reste dans le sien.
+ *  `pick` : l'axe de référence choisi avant la commande. */
 export function patternDirectionRows(defaultAxis, { circular = false,
-  otherBody = repeatsBodies } = {}) {
+  otherBody = repeatsBodies, pick = null } = {}) {
   return [
-    { type: "select", key: "dirKind", value: "axis",
-      options: [["axis", "Axe d'origine"], ["edge", "Arête"]] },
+    { type: "select", key: "dirKind", value: pick ? "edge" : "axis",
+      options: [["axis", "Axe d'origine"], ["edge", EDGE_OR_AXIS]] },
     { type: "select", key: "axis", value: defaultAxis,
       options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]],
       showIf: (v) => v.dirKind !== "edge" },
     // Comme dans les modeleurs courants, cliquer une arête donne la
     // direction, même quand la liste est sur un axe d'origine.
-    { type: "selection", key: "edge", accepts: ["edges", "otheredge"],
+    { type: "selection", key: "edge",
+      accepts: ["edges", "otheredge", "refaxis"],
       takes: (kind, v) => kind !== "otheredge" || otherBody(v),
-      hint: circular ? "Cliquez une arête droite ou circulaire"
-        : "Cliquez une arête droite",
+      ...(pick ? { value: pick } : {}),
+      hint: circular
+        ? "Cliquez une arête droite ou circulaire, ou un axe de référence"
+        : "Cliquez une arête droite ou un axe de référence",
       reveal: { key: "dirKind", value: "edge" },
       showIf: (v) => v.dirKind === "edge" },
     { type: "check", key: "reversed", label: "Inverser la direction",
       value: false },
   ];
+}
+
+const newDirectionRows = (ctx, axis, options = {}) => patternDirectionRows(
+  axis, { ...options, pick: ctx?.selection?.(["refaxis"]) ?? null });
+
+/** Direction 2 d'un réseau linéaire : un axe d'origine, une arête droite
+ *  ou un axe de référence. `pattern` : ce qu'elle est à la réédition. */
+function secondAxisRows(pattern = null) {
+  const pick = secondPick(pattern);
+  const lost = lostSecond(pattern);
+  return [
+    { type: "select", key: "axis2",
+      value: pick || lost ? "edge" : pattern?.axis2 ?? "Y",
+      options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"],
+                ["edge", EDGE_OR_AXIS]],
+      showIf: (v) => v.dir2 },
+    { type: "selection", key: "edge2", accepts: ["edges", "refaxis"],
+      ...(pick ? { value: pick } : {}),
+      hint: "Cliquez une arête droite ou un axe de référence",
+      showIf: (v) => v.dir2 && v.axis2 === "edge" },
+  ];
+}
+
+/** L'arête ou l'axe de référence de la direction 2, dans sa zone. */
+const secondPick = (pattern) => pickOfAxis(pattern?.axis2,
+  pattern?.axis2_label) ?? (Number.isInteger(pattern?.edge2)
+  ? { kind: "edges", edges: [pattern.edge2] } : null);
+
+/** Une direction 2 dont l'arête n'est plus sur la pièce. */
+const lostSecond = (pattern) => !!pattern?.dir2 && !pattern.axis2
+  && !Number.isInteger(pattern.edge2);
+
+/** La direction 2 du panneau → `axis2` ou `edge2` ; null à cliquer. */
+function secondAxisParams(v) {
+  if (v.axis2 !== "edge") return { axis2: v.axis2 || "Y" };
+  const axis2 = axisOfPick(v.edge2);
+  if (axis2) return { axis2 };
+  const edge2 = v.edge2?.edges?.[0];
+  return Number.isInteger(edge2) ? { edge2 } : null;
 }
 
 /** Plan d'une symétrie : un plan d'origine, ou — comme dans les
@@ -249,8 +312,9 @@ const mergesTooMany = (v) => repeatsBodies(v) && !!v.merge
 export function linearSecondDirection(v) {
   const length2 = num(v.length2);
   const count2 = parseInt(v.count2, 10);
-  if (!(length2 > 0) || !(count2 >= 2)) return null;
-  return { axis2: v.axis2 || "Y", length2, count2, reversed2: !!v.reversed2 };
+  const axis = secondAxisParams(v);
+  if (!(length2 > 0) || !(count2 >= 2) || !axis) return null;
+  return { ...axis, length2, count2, reversed2: !!v.reversed2 };
 }
 
 /** Ce que compte la distance d'un réseau linéaire : le pas entre deux
@@ -272,7 +336,8 @@ export function patternDirectionParams(v) {
 /** Répétition pilotée par esquisse : les fonctions choisies (vide : la
  *  dernière) ; l'esquisse de points est le profil. */
 export function sketchPatternBuild(v) {
-  return { op: "add_sketch_pattern", params: patternFeaturesParams(v) };
+  return { op: "add_sketch_pattern",
+           params: { ...patternFeaturesParams(v), ...drivenSkipParams(v) } };
 }
 
 /** Répétition pilotée par table : un décalage [x, y, z] par copie,
@@ -281,7 +346,8 @@ export function tablePatternBuild(v) {
   const offsets = (v.offsets ?? []).map((row) => row.slice(0, 3));
   return offsets.length
     ? { op: "add_table_pattern",
-        params: { offsets, ...patternFeaturesParams(v) } }
+        params: { offsets, ...patternFeaturesParams(v),
+                  ...drivenSkipParams(v) } }
     : null;
 }
 
@@ -368,7 +434,7 @@ export function curvePatternBuild(v) {
   const { spacing, ...rest } = options;
   return { op: "add_curve_pattern", params: {
     ...curve, ...rest, ...(spacing ? { spacing } : {}),
-    ...patternFeaturesParams(v) } };
+    ...patternFeaturesParams(v), ...drivenSkipParams(v) } };
 }
 
 /** Ce qui manque à une répétition le long d'une courbe. */
@@ -407,6 +473,111 @@ export function curvePatternValues(v, state) {
     ([key, value]) => value !== (state?.[key] ?? null)));
 }
 
+// ---------- répétition de remplissage ----------
+
+const FILL_FACE_HINT = "Cliquez la face plane à remplir";
+const FILL_DIRECTION_HINT = "Cliquez une arête droite ou un axe de référence";
+
+/** La face à remplir ; `face` : son numéro, choisi d'avance. */
+export function fillFaceGroup(face = null) {
+  return { label: "Face à remplir",
+           rows: [{ type: "selection", key: "face", accepts: ["face"],
+                    hint: FILL_FACE_HINT,
+                    value: Number.isInteger(face) && face >= 0
+                      ? { kind: "face", face } : null }] };
+}
+
+/** Trame, pas, marge et direction ; `state` : ceux d'un remplissage
+ *  réédité (`fill_pattern` de l'arbre), `pick` : l'axe de référence choisi
+ *  avant la commande. */
+export function fillPatternGroups(state = null, pick = null) {
+  // Sans axe ni arête, le moteur prend X (Y sur une face perpendiculaire).
+  const auto = state ? !state.axis && !Number.isInteger(state.edge) : !pick;
+  // Une arête qui n'est plus sur la pièce : zone vide, à cliquer.
+  const lost = state?.edge < 0;
+  const rows = (state ? directionEditRows(lost ? {} : state)
+    : patternDirectionRows("X", { pick }))
+    .filter((row) => row.key !== "reversed")
+    .map((row) => {
+      if (row.key === "dirKind") {
+        return { ...row, value: auto ? "auto" : row.value,
+                 options: [["auto", "Automatique"], ...row.options] };
+      }
+      return row.key === "axis"
+        ? { ...row, showIf: (v) => v.dirKind === "axis" } : row;
+    });
+  return [
+    { label: "Trame", rows: [
+      { type: "select", key: "layout", value: state?.layout ?? "hex",
+        options: [["hex", "En quinconce"], ["square", "En carré"],
+                  ["rings", "En cercles"]] },
+      { type: "number", key: "spacing", label: "Pas entre les centres",
+        value: state?.spacing ?? 10, unit: "mm", min: 0.01 },
+      { type: "number", key: "margin", label: "Marge au bord",
+        value: state?.margin ?? 2, unit: "mm", min: 0 },
+    ] },
+    { label: "Direction de la trame", rows },
+  ];
+}
+
+/** La direction du panneau : `{}` automatique, `{ axis }`, `{ edge }`, ou
+ *  null à cliquer. */
+function fillDirection(v) {
+  if (!v.dirKind || v.dirKind === "auto") return {};
+  if (v.dirKind === "axis") return { axis: v.axis || "X" };
+  const { axis, edge } = edgeParams(v.edge) ?? {};
+  if (axis) return { axis };
+  return Number.isInteger(edge) ? { edge } : null;
+}
+
+/** Trame, pas et marge ; null si l'un d'eux est invalide. */
+function fillOptions(v) {
+  const spacing = num(v.spacing);
+  const margin = num(v.margin);
+  if (!(spacing > 0) || !(margin >= 0)) return null;
+  return { layout: v.layout || "hex", spacing, margin };
+}
+
+export function fillPatternBuild(v) {
+  const face = v.face?.face;
+  const options = fillOptions(v);
+  const direction = fillDirection(v);
+  if (!Number.isInteger(face) || !options || !direction) return null;
+  return { op: "add_fill_pattern", params: {
+    face, ...options, ...direction, ...patternFeaturesParams(v),
+    ...drivenSkipParams(v) } };
+}
+
+/** Ce qui manque à un remplissage. */
+export function fillPatternProblem(v) {
+  if (!Number.isInteger(v.face?.face)) {
+    return { text: FILL_FACE_HINT, tone: "guide" };
+  }
+  return fillDirection(v) ? "Valeurs invalides"
+    : { text: FILL_DIRECTION_HINT, tone: "guide" };
+}
+
+/** Les fonctions re-choisies ; null si la zone est vide. */
+export const fillPatternPicks = (v, state) =>
+  patternFeaturesValues(v.features, state);
+
+/** La face, la direction et les réglages changés ; null s'il en manque. */
+export function fillPatternValues(v, state) {
+  const face = v.face?.face;
+  const options = fillOptions(v);
+  const direction = fillDirection(v);
+  if (!Number.isInteger(face) || !options || !direction) return null;
+  const values = Object.fromEntries(
+    Object.entries({ face, ...options }).filter(
+      ([key, value]) => value !== state?.[key]));
+  if ((direction.axis ?? null) !== (state?.axis ?? null)
+      || (direction.edge ?? null) !== (state?.edge ?? null)) {
+    Object.assign(values, direction.edge != null
+      ? direction : { axis: direction.axis ?? null });
+  }
+  return { ...values, ...drivenSkipValues(v, state) };
+}
+
 export const REPETITIONS = [
   {
     button: "btn-linpattern",
@@ -417,7 +588,7 @@ export const REPETITIONS = [
       {
         label: "Direction 1",
         rows: [
-          ...patternDirectionRows("X"),
+          ...newDirectionRows(ctx, "X"),
           patternModeRow("spacing"),
           { type: "number", key: "length", label: "Distance",
             value: 20, unit: "mm", min: 0.01 },
@@ -430,9 +601,7 @@ export const REPETITIONS = [
         rows: [
           { type: "check", key: "dir2", label: "Deuxième direction",
             value: false },
-          { type: "select", key: "axis2", value: "Y",
-            options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]],
-            showIf: (v) => v.dir2 },
+          ...secondAxisRows(),
           { type: "check", key: "reversed2", label: "Inverser la direction",
             value: false, showIf: (v) => v.dir2 },
           { type: "number", key: "length2", label: "Distance",
@@ -462,7 +631,7 @@ export const REPETITIONS = [
     op: "add_sketch_pattern",
     icon: "sketch_pattern",
     title: "Répétition pilotée par esquisse",
-    groups: (ctx) => [patternFeaturesGroup(ctx)],
+    groups: (ctx) => [patternFeaturesGroup(ctx), skipGroup()],
     note: "Le profil est une esquisse de points : une copie sur chaque " +
           "point, dans le plan de l'esquisse.",
     build: (v) => sketchPatternBuild(v),
@@ -475,7 +644,7 @@ export const REPETITIONS = [
     icon: "table_pattern",
     title: "Répétition pilotée par table",
     groups: (ctx) => [patternFeaturesGroup(ctx),
-                      tableOffsetsGroup([[20, 0, 0]])],
+                      tableOffsetsGroup([[20, 0, 0]]), skipGroup()],
     note: "Chaque ligne place une copie : X, Y, Z depuis l'original, " +
           "dans les axes de la pièce (mm).",
     build: (v) => tablePatternBuild(v),
@@ -494,12 +663,29 @@ export const REPETITIONS = [
         rows: [patternCurveRow(ctx?.selection?.(["edges", "surface"])
           ?? (sketch?.name ? { kind: "sketch", name: sketch.name,
                                label: sketch.label ?? sketch.name } : null))],
-      }, ...curvePatternGroups()];
+      }, ...curvePatternGroups(), skipGroup()];
     },
     note: "L'original compte pour la première occurrence. Les copies " +
           "gardent son écart à la courbe.",
     build: (v) => curvePatternBuild(v),
     invalid: (v) => curvePatternProblem(v),
+    refresh: "part",
+  },
+  {
+    button: "btn-fill-pattern",
+    op: "add_fill_pattern",
+    icon: "fill_pattern",
+    title: "Répétition de remplissage",
+    groups: (ctx) => [
+      patternFeaturesGroup(ctx),
+      fillFaceGroup(ctx?.selection?.(["face"])?.face),
+      ...fillPatternGroups(null, ctx?.selection?.(["refaxis"]) ?? null),
+      skipGroup({ two: true }),
+    ],
+    note: "L'original garde sa place dans la trame. Seules les copies qui " +
+          "tiennent en entier sur la face sont faites.",
+    build: (v) => fillPatternBuild(v),
+    invalid: (v) => fillPatternProblem(v),
     refresh: "part",
   },
   {
@@ -511,7 +697,7 @@ export const REPETITIONS = [
       {
         label: "Axe",
         rows: [
-          ...patternDirectionRows("Z", { circular: true }),
+          ...newDirectionRows(ctx, "Z", { circular: true }),
           { type: "number", key: "angle", label: "Angle total", value: 360,
             unit: "°", min: 0.01 },
           { type: "number", key: "count", label: "Nombre d'occurrences",
@@ -626,23 +812,22 @@ export const BODY_PATTERN_TYPES = {
 const lostDirection = (pattern) => !pattern?.axis
   && !Number.isInteger(pattern?.edge);
 
-/** Rangées de la direction d'une répétition rééditée : axe d'origine ou
- *  arête (remplie de la sienne), et son sens. */
+/** Rangées de la direction d'une répétition rééditée : axe d'origine,
+ *  arête ou axe de référence (la zone est remplie du sien), et son sens. */
 function directionEditRows(pattern, { circular = false,
                                       bodies = false } = {}) {
-  const rows = patternDirectionRows(pattern?.axis ?? "X",
+  const pick = edgePick(pattern);
+  const rows = patternDirectionRows(
+    (isDatumAxis(pattern?.axis) ? null : pattern?.axis)
+      ?? (circular ? "Z" : "X"),
     { circular, otherBody: () => bodies });
-  const edge = pattern?.edge;
   return rows.map((row) => {
     if (row.key === "dirKind") {
       // Une arête qui n'est plus sur la pièce : « Arête », zone vide.
       return { ...row,
-               value: Number.isInteger(edge) || lostDirection(pattern)
-                 ? "edge" : "axis" };
+               value: pick || lostDirection(pattern) ? "edge" : "axis" };
     }
-    if (row.key === "edge" && Number.isInteger(edge)) {
-      return { ...row, value: edgePick(pattern) };
-    }
+    if (row.key === "edge" && pick) return { ...row, value: pick };
     if (row.key === "reversed") return { ...row, value: !!pattern?.reversed };
     return row;
   });
@@ -678,9 +863,7 @@ export function patternEditGroups(pattern, typeKey, dims = [],
     groups.push({ label: "Direction 2", rows: [
       { type: "check", key: "dir2", label: "Deuxième direction",
         value: two },
-      { type: "select", key: "axis2", value: pattern?.axis2 ?? "Y",
-        options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]],
-        showIf: (v) => v.dir2 },
+      ...secondAxisRows(pattern),
       { type: "check", key: "reversed2", label: "Inverser la direction",
         value: !!pattern?.reversed2, showIf: (v) => v.dir2 },
       { type: "number", key: "length2", label: "Distance",
@@ -743,13 +926,17 @@ export function patternEditValues(v, pattern, typeKey) {
   const length2 = num(v.length2);
   const count2 = parseInt(v.count2, 10);
   if (!(length2 > 0) || !(count2 >= 2)) return null;
+  const axis = secondAxisParams(v);
+  // Son arête n'est plus sur la pièce : la zone vide la garde.
+  if (!axis && !(two && lostSecond(pattern))) return null;
   if (!two) {
-    return { ...values, dir2: true, axis2: v.axis2 || "Y",
+    return { ...values, dir2: true, ...axis,
              reversed2: !!v.reversed2, length2, count2 };
   }
-  // Une deuxième direction posée sur une arête la garde tant que l'axe
-  // de la liste ne change pas.
-  if ((v.axis2 || "Y") !== (pattern.axis2 ?? "Y")) values.axis2 = v.axis2 || "Y";
+  if (axis && ((axis.axis2 ?? null) !== (pattern.axis2 ?? null)
+      || (axis.edge2 ?? null) !== (pattern.edge2 ?? null))) {
+    Object.assign(values, axis);
+  }
   if (!!v.reversed2 !== !!pattern.reversed2) values.reversed2 = !!v.reversed2;
   if (Math.abs(length2 - pattern.length2) > 1e-9) values.length2 = length2;
   if (count2 !== pattern.count2) values.count2 = count2;

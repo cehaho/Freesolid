@@ -7,6 +7,8 @@ Sous-mixin de ``SurfaceMixin`` (voir ``__init__.py``). Pas d'import
 FreeCAD au niveau du module : les méthodes importent le noyau à l'appel.
 """
 
+from engine.refaxes import AXIS_WALL
+
 
 class SurfaceCommonMixin:
     # -- surfaces et courbes ----------------------------------------------
@@ -441,7 +443,8 @@ class SurfaceCommonMixin:
         failures = self.__dict__.setdefault("_frozen_failures", {})
         for obj in doc.Objects:
             if not (getattr(obj, "FreeSolidMirspec", "")
-                    or getattr(obj, "FreeSolidMovespec", "")):
+                    or getattr(obj, "FreeSolidMovespec", "")
+                    or AXIS_WALL in obj.PropertiesList):
                 failures.pop(obj.Name, None)  # la dernière passe décide
             if self._is_rib_feature(obj):
                 try:
@@ -600,7 +603,7 @@ class SurfaceCommonMixin:
                 stamps = (self._merged_mirror_stamps(obj, base)
                           if base is not None else {})
             elif getattr(obj, "FreeSolidSpatbase", ""):
-                stamps = {"spat": self._curve_pattern_followed(obj)}
+                stamps = {"spat": self._spat_followed(obj)}
             elif getattr(obj, "FreeSolidDefeatbase", ""):
                 stamps = {"defeatfaces": obj.FreeSolidDefeatfaces}
             else:

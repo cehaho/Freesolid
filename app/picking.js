@@ -737,6 +737,10 @@ export function installPicking(ctx) {
 
     if (ctx.onMeasurePointerUp()) return;
 
+    // Un axe ou un point de référence que prend le panneau.
+    const reference = event.button === 0 ? ctx.referenceUnder?.(event) : null;
+    if (reference && panel.notifyPick(reference.kind, reference)) return;
+
     // Le panneau attend un corps : le clic prend celui qu'il survole.
     if (wantsBody()) {
       if (ctx.hoveredBody && event.button === 0) {
@@ -1211,6 +1215,6 @@ export function installPicking(ctx) {
   return {
     raycaster, pointer, setPointerFromEvent,
     repaintGroups, repaintSurfaces, findFeatureInTree, clearFeatureDims,
-    selectEdgeIds, selectFaceId, repaintOtherBodies,
+    selectEdgeIds, selectFaceId, repaintOtherBodies, worldToScreen,
   };
 }

@@ -290,8 +290,8 @@ describe("axe d'un réseau circulaire", () => {
      () => {
     const pattern = { features: ["Hole"], axis: null, edge: 0 };
     assert.equal(hintOf(patternEditGroups(pattern, "polar_pattern")),
-                 "Cliquez une arête droite ou circulaire");
+                 "Cliquez une arête droite ou circulaire, ou un axe de référence");
     assert.equal(hintOf(patternEditGroups(pattern, "linear_pattern")),
-                 "Cliquez une arête droite");
+                 "Cliquez une arête droite ou un axe de référence");
   });
 });

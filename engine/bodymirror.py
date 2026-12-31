@@ -266,6 +266,7 @@ class BodyMirrorMixin:
         self._refuse_same_shape(tip.Shape, result)
         self._commit_frozen(tip, result, stamps, "Symétrie de corps",
                             {"mirspec": text})
+        body.Tip.Label = self._numbered(self._t("Symétrie de corps"))
         for _, frozen in self._frozen_steps(body.Tip):
             self._set_mirror_support(frozen, link)
         return self.get_tree()

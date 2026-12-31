@@ -442,6 +442,12 @@ def _profile_name(kernel, obj):
         raise KernelError("capture refusée : {} part d'ailleurs que de son "
                           "esquisse, ou s'arrête à un sommet ou à un corps"
                           .format(obj.Label))
+    if (kernel._pull_line(obj) is not None
+            or kernel._inside_profile(obj) is not None):
+        # Son rejeu suivrait la normale, ou ôterait l'intérieur.
+        raise KernelError("capture refusée : {} suit une arête ou un axe, ou "
+                          "garde l'intérieur de son profil"
+                          .format(obj.Label))
     if (obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove")
             and stops_at_face(obj)):
         # Son rejeu tournerait de son angle, sans s'arrêter.

@@ -431,7 +431,7 @@ describe("palette constructive", () => {
   const edgeSel = { kind: "edges", edges: [1, 2] };
 
   it("FEATURES porte les marqueurs dressup / sketchProfile, sans table parallèle", () => {
-    assert.equal(FEATURES.length, 56);
+    assert.equal(FEATURES.length, 57);
     assert.equal(pad?.sketchProfile, true);
     assert.equal(pad?.dressup, undefined);
     assert.equal(fillet?.dressup, true);
@@ -497,7 +497,7 @@ describe("palette constructive", () => {
       lastTree: { features: [] },
       selection: null,
     });
-    assert.equal(items.length, 56);
+    assert.equal(items.length, 57);
     const padItem = items.find((item) => item.button === "btn-pad");
     const filletItem = items.find((item) => item.button === "btn-fillet");
     assert.equal(padItem.title, pad.title);
@@ -526,9 +526,10 @@ describe("palette constructive", () => {
         },
       };
       assert.equal(combine.guard(withPiece), null);
-      const toolRow = combine.groups(withPiece)[0].rows.find(
-        (row) => row.key === "tool");
-      assert.deepEqual(toolRow.options, [["Piece", "Pièce rapportée"]]);
+      const toolRow = combine.groups(withPiece)[1].rows.find(
+        (row) => row.key === "extra");
+      assert.deepEqual(toolRow.options,
+                       [["", "Aucun"], ["Piece", "Pièce rapportée"]]);
       assert.equal(toolRow.value, "Piece");
     } finally {
       resetCombineTools();

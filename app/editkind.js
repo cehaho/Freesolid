@@ -33,6 +33,7 @@ export function featureEditor(item) {
   if (item.curve_pattern) return "curve_pattern";
   // Symétrie de corps fusionnée : son plan.
   if (item.body_mirror) return "body_mirror";
+  if (item.fill_pattern) return "fill_pattern";
   // Plan, axe, point, repère : ce qui les porte, re-choisi au rang.
   if (item.reference) return "reference";
   if (item.text) return "text";

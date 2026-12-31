@@ -37,10 +37,13 @@ import {
   tableOffsetsValues, patternSourcesValues,
   curvePatternGroups, curvePatternPicks, curvePatternProblem,
   curvePatternValues, patternCurvePick, patternCurveRow,
+  drivenSkipGroup, drivenSkipValues, fillFaceGroup, fillPatternGroups,
+  fillPatternPicks, fillPatternProblem, fillPatternValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
   BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
-  COMBINE_TYPES, combineEditOptions, combineEditValues,
+  COMBINE_MISSING, COMBINE_NOTE, COMBINE_TYPES, combineEditValues,
+  combineToolRows,
   cutOptionValues, extendPick, extendTargetValues, filletEdgesPick,
   filletEdgesValues, flattenEditValues, freeformEditValues,
   helixCurveEditValues, helixCurveRows, intersectionEditValues,
@@ -67,7 +70,9 @@ import {
   referenceEditValues,
   referenceGroups,
   referenceSpecValues,
+  originPick,
 } from "./refgeom.js";
+import { referencePick } from "./refpicks.js";
 import { solidParam } from "./contextmenu.js";
 import { readScene } from "./theme.js";
 
@@ -614,6 +619,8 @@ export function installTree(ctx) {
 
   function onPlaneRow(id) {
     if (ctx.planePicking) { pickPlane(id); return; }
+    // Un panneau qui prend un plan d'origine (l'axe de deux plans).
+    if (panel.notifyPick("origin", originPick(id))) return;
     cancelPendingSurfaceClick();
     clearSketchSelection({ quiet: true });
     clearSurfaceSelection({ quiet: true });
@@ -1534,6 +1541,9 @@ export function installTree(ctx) {
    *  de corps — le double-clic qui suit ne doit pas perdre sa ligne. */
   function markForeignRow(event, row, feature) {
     if (consumeTreeRenameClick(event, row, feature)) return;
+    // L'axe de référence d'un autre corps sert aussi de direction.
+    const axis = referencePick(feature);
+    if (axis?.kind === "refaxis" && panel.notifyPick("refaxis", axis)) return;
     ctx.selectedFeatureName = feature.name;
   }
 
@@ -1751,6 +1761,7 @@ export function installTree(ctx) {
           : feature.table_pattern ? "table_pattern"
           : feature.curve_pattern ? "curve_pattern"
           : feature.body_mirror ? "mirror"
+          : feature.fill_pattern ? "fill_pattern"
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.move_face ? "move_face"
@@ -1818,6 +1829,8 @@ export function installTree(ctx) {
     } else if (!feature.body && feature.type_key !== "datum_plane") {
       row.addEventListener("click", (event) => {
         if (consumeTreeRenameClick(event, row, feature)) return;
+        const reference = referencePick(feature);
+        if (reference && panel.notifyPick(reference.kind, reference)) return;
         ctx.selectedFeatureName = feature.name;
         panel.notifyPick("feature", {
           kind: "feature", name: feature.name, label: feature.label,
@@ -2249,29 +2262,28 @@ export function installTree(ctx) {
     });
   }
 
-  // Combiner : son opération et son corps outil, comme à la création,
-  // sur la pièce à son rang (le corps outil y reparaît). Sans aperçu,
+  // Combiner : son opération et ses corps outils, comme à la création,
+  // sur la pièce à son rang (les corps outils y reparaissent). Sans aperçu,
   // comme à la création.
   function editCombine(feature) {
     const spec = feature.combine;
     return editAtRank(feature, {
       icon: "boolean",
       preview: false,
-      zone: {
-        label: "Opération",
-        rows: [
-          { type: "select", key: "type", value: spec.type,
-            options: COMBINE_TYPES },
-          ...(spec.tool ? [{ type: "select", key: "tool", value: spec.tool,
-            label: "Corps outil",
-            options: combineEditOptions(ctx.lastTree, spec) }] : []),
-        ],
+      note: COMBINE_NOTE,
+      // Un outil venu d'un module ne se re-choisit pas : l'opération seule.
+      zone: spec.tools ? () => ({
+        label: "Corps outils",
+        after: true,
+        rows: combineToolRows(ctx.lastTree, spec.tools),
         changed: (v) => combineEditValues(v, spec),
-        missing: "Combiner : créez d'abord un second corps",
-      },
-      groups: [],
-      values: () => ({}),
-      problem: () => "Combiner : créez d'abord un second corps",
+        missing: COMBINE_MISSING,
+      }) : null,
+      groups: [{ label: "Opération", rows: [
+        { type: "select", key: "type", value: spec.type,
+          options: COMBINE_TYPES }] }],
+      values: (v) => combineEditValues(v, { ...spec, tools: null }),
+      problem: () => COMBINE_MISSING,
     });
   }
 
@@ -2578,6 +2590,7 @@ export function installTree(ctx) {
       groups: [...revolutionGroups(sketch, {
         angle: chamferFieldValue(feature.params, "angle", spec.angle),
         axis: spec.axis,
+        axisLabel: spec.axis_label,
         reversed: spec.reversed,
         midplane: spec.midplane,
         angle2: spec.angle2,
@@ -2633,7 +2646,7 @@ export function installTree(ctx) {
     // que le sens ou la condition change.
     const depth = ctx.editDepthHandle?.(feature);
     const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
-      "start", "start_offset", "start_face"]
+      "start", "start_offset", "start_face", "axis"]
       .some((key) => key in values);
     const build = (v) => (extrudeMergeProblem(v, feature, tree) ? null
       : withBodyChoices(extrudeEditValues(v, feature), v, feature, tree));
@@ -3221,8 +3234,8 @@ export function installTree(ctx) {
         changed: (v) => patternFeaturesValues(v.features, driven),
         missing: "Cliquez les fonctions dans l'arbre",
       },
-      groups: [],
-      values: () => ({}),
+      groups: [drivenSkipGroup(driven)],
+      values: (v) => drivenSkipValues(v, driven),
       problem: () => "Cliquez les fonctions dans l'arbre",
     });
   }
@@ -3240,8 +3253,11 @@ export function installTree(ctx) {
         changed: (v) => patternFeaturesValues(v.features, table),
         missing: "Cliquez les fonctions dans l'arbre",
       },
-      groups: [tableOffsetsGroup(table.offsets)],
-      values: (v) => tableOffsetsValues(v, table.offsets),
+      groups: [tableOffsetsGroup(table.offsets), drivenSkipGroup(table)],
+      values: (v) => {
+        const offsets = tableOffsetsValues(v, table.offsets);
+        return offsets && { ...offsets, ...drivenSkipValues(v, table) };
+      },
       problem: () => "Ajoutez au moins une copie",
     });
   }
@@ -3263,8 +3279,11 @@ export function installTree(ctx) {
         select: () => path?.edges && ctx.selectEdgeIds?.(path.edges),
       },
       groups: [{ label: "Courbe", rows: [patternCurveRow(path)] },
-               ...curvePatternGroups(state)],
-      values: (v) => curvePatternValues(v, state),
+               ...curvePatternGroups(state), drivenSkipGroup(state)],
+      values: (v) => {
+        const values = curvePatternValues(v, state);
+        return values && { ...values, ...drivenSkipValues(v, state) };
+      },
       problem: () => "Valeurs invalides",
     });
   }
@@ -3283,6 +3302,26 @@ export function installTree(ctx) {
       groups: [],
       values: () => ({}),
       problem: () => "Cliquez une face plane ou un plan de référence",
+    });
+  }
+
+  /** Répétition de remplissage : ses fonctions, sa face et sa trame. */
+  function editFillPattern(feature) {
+    const state = feature.fill_pattern;
+    return editAtRank(feature, {
+      icon: "fill_pattern",
+      zone: {
+        label: "Fonctions à répéter",
+        row: { type: "selection", key: "features", accepts: ["feature"],
+               multiple: true, hint: "Cliquez les fonctions dans l'arbre",
+               value: patternFeaturesPick(state, ctx.lastTree) },
+        changed: (v) => fillPatternPicks(v, state),
+        missing: "Cliquez les fonctions dans l'arbre",
+      },
+      groups: [fillFaceGroup(state.face), ...fillPatternGroups(state),
+               drivenSkipGroup(state, true)],
+      values: (v) => fillPatternValues(v, state),
+      problem: fillPatternProblem,
     });
   }
 
@@ -3439,7 +3478,7 @@ export function installTree(ctx) {
       await opened;
       const length = params.find((p) => p.key === "length");
       arrow.update({
-        dirKind: Number.isInteger(pattern?.edge) ? "edge" : "axis",
+        dirKind: edgePick(pattern) ? "edge" : "axis",
         axis: pattern?.axis ?? "X",
         edge: edgePick(pattern),
         reversed: !!pattern?.reversed,
@@ -3522,6 +3561,7 @@ export function installTree(ctx) {
     table_pattern: editTablePattern,
     curve_pattern: editCurvePattern,
     body_mirror: editBodyMirror,
+    fill_pattern: editFillPattern,
     reference: (feature) => editReference(feature),
     text: editText,
     surface_cut: (feature) => editSurfaceCut(feature),

@@ -37,7 +37,8 @@ from engine.protocol import dangling_deps, visible_dep_subs, visible_deps  # noq
 from engine.scriptnode import evaluate as evaluate_graph  # noqa: E402
 from engine.i18n import label as _label_in       # noqa: E402
 from engine.i18n import translate as _translate  # noqa: E402
-from engine.revolvesides import stops_at_face     # noqa: E402
+from engine.revolvesides import (                 # noqa: E402
+    FACE_AT_START, stops_at_face)
 from engine.vocab import label_for_type          # noqa: E402
 
 
@@ -65,12 +66,14 @@ from engine.multishell import MultiShellMixin
 from engine.rib import RibMixin
 from engine.pickrepair import PickRepairMixin
 from engine.curvepattern import CurvePatternMixin
+from engine.fillpattern import FillPatternMixin
 from engine.sketchpattern import SketchPatternMixin
 from engine.selectchain import SelectChainMixin
 from engine.materials import MaterialsMixin
 from engine.refgeom import REFERENCE_TYPES, RefGeomMixin
 from engine.refplanes import RefPlaneMixin
 from engine.extrudeends import ExtrudeEndsMixin
+from engine.extrudeaxis import ExtrudeAxisMixin
 from engine.clipboard import ClipboardMixin
 from engine.templates import TemplatesMixin
 from engine.treeorg import TreeOrgMixin
@@ -89,6 +92,7 @@ from engine.moveface import MoveFaceMixin
 from engine.bodypattern import BodyPatternMixin
 from engine.loftends import LoftEndsMixin
 from engine.loftguides import LoftGuidesMixin
+from engine.lostmatter import LOST_MATTER, LostMatterMixin
 from engine.sweepshape import SweepShapeMixin
 from engine.skipinstances import SkipInstancesMixin
 from engine.repeatpattern import RepeatPatternMixin
@@ -344,7 +348,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -495,14 +499,20 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             match = re.fullmatch(r"(.*?[^\d\s])(\d{3})?", obj.Label or "")
             if not match or " — " in obj.Label:
                 continue
-            base = match.group(1)
             if labels is None:
                 labels = [o.Label for o in doc.Objects]
-            taken = [int(m.group(1)) for m in (
-                re.fullmatch(re.escape(base) + r"(\d+)", label)
-                for label in labels) if m]
-            obj.Label = "{}{}".format(base, max(taken, default=0) + 1)
+            obj.Label = self._numbered(match.group(1), labels)
             labels.append(obj.Label)
+
+    def _numbered(self, base, labels=None):
+        """``base`` suivi de son premier numéro libre, comme les autres
+        fonctions de l'arbre : « Symétrie de corps1 »."""
+        if labels is None:
+            labels = [o.Label for o in self._require_doc().Objects]
+        taken = [int(m.group(1)) for m in (
+            re.fullmatch(re.escape(base) + r"(\d+)", label)
+            for label in labels) if m]
+        return "{}{}".format(base, max(taken, default=0) + 1)
 
     def _recompute(self, moving_bar=False):
         """Reconstruit, et refuse une fonction en erreur.
@@ -528,7 +538,9 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         for _ in range(8):
             changed = self._refresh_loft_sense(turned)
             changed = self._refresh_edge_axes() or changed
+            changed = self._refresh_extrude_axes() or changed
             changed = self._refresh_circle_offsets() or changed
+            changed = self._refresh_face_offsets() or changed
             changed = self._refresh_tangent_points() or changed
             changed = self._refresh_body_arrivals() or changed
             changed = self._refresh_frozen_shapes() or changed
@@ -549,6 +561,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             self._plugins.run_after_recompute(self)
             doc.recompute()
             self._check_face_stops()
+            self._check_lost_matter()
         broken = [o for o in doc.Objects
                   if ("Invalid" in (o.State or ()) or self._frozen_failed(o))
                   and not self._is_internal_tool(o)
@@ -597,6 +610,14 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         if frozen is not None and (self._is_multi_fillet(obj)
                                    or self._is_multi_shell(obj)):
             return self._fillet_message(obj, frozen)
+        if frozen == LOST_MATTER:
+            return ("{} : Le modeleur n'a pas su réunir ces formes, de la "
+                    "matière manque. Évitez que le balayage ou les copies se "
+                    "recoupent d'aussi près.".format(obj.Label))
+        if frozen == FACE_AT_START:
+            return ("{} : Le profil est déjà dans le plan de la face "
+                    "d'arrivée. Choisissez « Une direction » et un angle de "
+                    "180°.".format(obj.Label))
         if frozen is not None and stops_at_face(obj):
             return ("{} : En tournant, une partie du profil ne rencontre "
                     "pas la face d'arrivée. Choisissez une face plus grande "
@@ -1365,7 +1386,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                        else self._body.Tip if op in _PATTERN_PREVIEWS
                        else None)
             mesh = self.tessellate()
-            if pattern is not None and self._is_feature_pattern(pattern):
+            if pattern is not None and self._repeats_features(pattern):
                 mesh["occurrences"] = self._instance_points(pattern)
             return mesh
         finally:
@@ -1399,7 +1420,9 @@ _REFERENCE_PREVIEWS = frozenset({"add_datum_axis", "add_datum_point",
 
 
 #: Répétitions de fonctions dont l'aperçu dit où sont les occurrences.
-_PATTERN_PREVIEWS = frozenset({"add_linear_pattern", "add_polar_pattern"})
+_PATTERN_PREVIEWS = frozenset({
+    "add_linear_pattern", "add_polar_pattern", "add_sketch_pattern",
+    "add_table_pattern", "add_curve_pattern", "add_fill_pattern"})
 
 
 #: Ops recorded as one undo step each. Left out on purpose: document

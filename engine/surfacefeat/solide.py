@@ -335,8 +335,8 @@ class SurfaceSolidMixin:
         if getattr(frozen, "FreeSolidSpatbase", ""):
             # Une répétition pilotée par esquisse ne numérote rien sur la
             # pièce : elle part seulement de la nouvelle fonction d'avant.
-            # Le long d'arêtes, elle les retrouve.
-            spec = self._curve_pattern_rebased(frozen, before, new)
+            # Le long d'arêtes ou sur une face, elle les retrouve.
+            spec = self._spat_rebased(frozen, before, new)
             stamps = {"spatbase": new.Name, "spat": spec}
             owned = {"spatspec": spec}
             result = {"spat": spec}
