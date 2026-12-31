@@ -3244,9 +3244,12 @@ def p87_modifier_suit_le_double_clic(self, mark, report, etat):
         datum_refused = True
     report["p87_reference_sans_cote"] = (
         len(datums) == 2 and datum_refused
-        and all(d["has_params"] is False
-                and self.get_params(d["name"])["params"] == []
-                for d in datums))
+        # Un plan décalé a son décalage ; jamais sa taille à l'écran.
+        and all([p["key"] for p in self.get_params(d["name"])["params"]]
+                == (["offset"] if d["has_params"] else [])
+                for d in datums)
+        and [d["has_params"] for d in datums
+             if d["type_key"] == "datum_axis"] == [False])
     # Corps concernés : la ligne creusée dans l'autre corps rouvre la
     # répétition, et dit si elle a des cotes (une symétrie n'en a pas).
     self.new_part("Modifier — corps concernés")

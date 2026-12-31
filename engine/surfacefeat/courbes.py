@@ -185,7 +185,7 @@ class CurveMixin:
             if left is not None:
                 obj.LocalCoord = "Left-handed" if left else "Right-handed"
             if values:
-                return self.set_params(obj.Name, values)
+                return self._set_params(obj.Name, values)
             self._recompute()
         except Exception:
             obj.Placement, obj.LocalCoord = saved

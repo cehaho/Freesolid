@@ -136,6 +136,14 @@ correspond ; `app/features.js` rassemble les familles.
     clé (`key` de `get_params`, `set_params`) ;
   - côté moteur, sa propriété doit figurer dans `_EDITABLE_PROPS`
     (`engine/equations.py`) ;
+  - un nombre rangé dans une description (JSON) et pas dans une propriété
+    FreeCAD prend équations et configurations par une ligne de `_KINDS`
+    (`engine/driven.py`) : à quoi on reconnaît la fonction, la lecture de
+    son état dans les mots de `set_params`, et les chemins de ses nombres
+    (`offset`, `distances.0`, `radii.e3.radius`). `set_params` de la
+    fonction ne reçoit que des nombres. Au panneau, `editAtRank` fait le
+    reste pour toute rangée `type: "number"` ; le libellé du chemin va
+    dans `PARAM_LABELS` ou `pathLabel` ;
   - une option de la création (case, liste) revient aussi à la
     réédition : sa clé du formulaire dans `PARAM_KEYS`, une branche de
     `set_params` qui traduit la valeur du formulaire en propriété, et
