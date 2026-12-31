@@ -63,7 +63,7 @@ export function menuBarModel(ribbon) {
       item("Copier la fonction", { action: "copy", shortcut: "Ctrl+C" }),
       item("Coller sur la sélection", { action: "paste", shortcut: "Ctrl+V" }),
       { sep: true },
-      item("Supprimer", { action: "delete" }),
+      item("Supprimer", { action: "delete", shortcut: "Suppr" }),
     ] },
     { id: "view", label: "Affichage", items: [
       item("Face", { click: "view-front", shortcut: "Ctrl+1" }),

@@ -360,3 +360,30 @@ Restent : la répétition d'une torsion est lente (4 rainures sur 180° : 8 à
 12 s ; 8 rainures : 48 s), le temps passe dans le booléen du modeleur. La
 direction d'une répétition de fonctions se prend désormais aussi sur l'arête
 d'un autre corps (selftest p252), sauf la direction 2 et le remplissage.
+
+## 19. Équations, enroulement, congé plein, corps, coque fermée
+
+Petites pièces dont l'esquisse est posée par script, chaque commande
+ensuite à la souris, volumes contrôlés : enroulement d'une esquisse et
+d'un texte (fût, alésage, arrondi d'un coin, sommet d'un congé plein),
+congé plein, coque fermée à plusieurs épaisseurs, extrusion et enlèvement
+depuis un sommet, corps coupés par une face plane ou ronde, corps répétés
+par table, esquisse, courbe et remplissage, corps enregistrés et leur
+assemblage, répétition selon l'arête d'un autre corps, ressort au pas,
+habillage répété seul. Création, réédition, équations, configurations,
+cote changée en amont, annulation ; puis mélanges : boîtier fermé coupé
+en deux par un plan, gravure sur un congé plein, fichier rouvert.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 112 | Tableau des configurations, après une fonction ajoutée : les autres configurations montrent 0 pour ses cotes, et OK est refusé (« cote inconnue »). | **Corrigé** : elles montrent la valeur qu'elles prendraient, et se modifient (selftest p456). |
+| 113 | Variable nommée H, T, e, mm… : acceptée, mais aucune équation ne la lit, car c'est une unité. | **Corrigé** : le nom est refusé à la création, pour une cote d'esquisse aussi (selftest p457). |
+| 114 | Équation fausse : message en anglais du modeleur (« Property 'L' not found in 'Pad' »). | **Corrigé** : le message dit quoi écrire ; « =Variables.L » est accepté (selftest p457). |
+| 115 | « Déplacer la face » a une « Épaisseur » dans le tableau des configurations, un texte une « Distance ». | **Corrigé** : Distance, Hauteur. |
+| 116 | Supprimer une fonction dont la suite dépend : « supprimé, mais l'aval casse », alors que rien n'est supprimé. | **Corrigé** : le message dit qu'elle reste, et pourquoi. |
+| 117 | La touche Suppr ne fait rien sur la fonction choisie. | **Corrigé** : elle la supprime, après la même question que le menu. |
+| 118 | Balayage le long d'une hélice : une ligne « Trajectoire — Hélice » sans icône, qui ne s'ouvre pas. | **Corrigé** : cachée (selftest p457). |
+| 119 | Réseau linéaire à distance négative : « Pattern length too small ». | **Corrigé** : le message renvoie à « Inverser la direction ». |
+| 120 | Enregistrer les corps : un fichier de sauvegarde de l'assemblage dès la première écriture. | **Corrigé** (selftest p484). |
+
+Non essayé : Windows.

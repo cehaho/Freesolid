@@ -955,7 +955,8 @@ class TreeMixin:
                 self._recompute()
         except KernelError as exc:
             raise KernelError(
-                "{} supprimé, mais l'aval casse : {}".format(label, exc))
+                "« {} » n'est pas supprimé, la suite en dépend : {}".format(
+                    label, exc))
         return self._current_tree()
 
     def _drop_emptied_body(self, body):
@@ -1184,6 +1185,10 @@ class TreeMixin:
                 continue
             if (obj.TypeId == "Sketcher::SketchObject"
                     and obj.Name in consumed) or self._is_thin_helper(obj):
+                continue
+            if (obj.TypeId == "PartDesign::SubShapeBinder"
+                    and getattr(obj, "FreeSolidThinOwner", "")):
+                # La copie cachée d'une trajectoire : sa courbe a sa ligne.
                 continue
             item = entry(obj)
             children = []

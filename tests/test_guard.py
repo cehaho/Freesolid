@@ -20,6 +20,11 @@ _FORBIDDEN = (
     ("Wire is not closed", "fermé"),
     ("Failed to make thick solid", "profils décalés"),
     ("Failed to create a face from constraints", "sans tangence"),
+    ("Property 'X' not found in 'Variables'\nin property binding", "« X »"),
+    ("Property 'L' not found in 'Pad'", "Variables.Largeur"),
+    ("Failed to parse expression 'Variables.L*'", "« Variables.L* »"),
+    ("Quantity::operator +(): Unit mismatch in plus operation", "unités"),
+    ("Pattern length too small", "positive"),
 ])
 def test_known_errors_get_an_explanation(raw, needle):
     explanation = friendly_error(raw)

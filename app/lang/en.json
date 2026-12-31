@@ -1420,6 +1420,7 @@
  "Échap": "Esc",
  "Entrée": "Enter",
  "Suppr": "Del",
+ "Supprimer la fonction choisie": "Delete the selected feature",
  "Raccourci illisible — exemple : Ctrl+Maj+E": "Unreadable shortcut — example: Ctrl+Shift+E",
  "Ce raccourci est déjà pris par FreeSolid ou le navigateur": "This shortcut is already used by FreeSolid or the browser",
  "Raccourcis clavier": "Keyboard shortcuts",

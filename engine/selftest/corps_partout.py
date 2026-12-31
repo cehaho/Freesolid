@@ -303,7 +303,10 @@ def p484_enregistrer_les_corps(self, mark, report, etat):
         and os.path.basename(out["assembly"]) == "Boîte - Assemblage.FCStd"
         and sorted(App.listDocuments()) == before
         and len(self._doc.Objects) == objects
-        and self._doc.getObject(other) is not None)
+        and self._doc.getObject(other) is not None
+        # Une première écriture ne laisse pas de sauvegarde.
+        and not any("Assemblage" in name and name.endswith("FCBak")
+                    for name in os.listdir(folder)))
     reply = dispatch(self, "save_bodies", {})
     asked = not reply.get("ok") and "Remplacer" in reply.get("confirm", "")
     reply = dispatch(self, "save_bodies", {"bodies": [other],

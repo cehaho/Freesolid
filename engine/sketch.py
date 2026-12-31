@@ -2123,6 +2123,8 @@ class SketchMixin:
                     raise KernelError(
                         "nom invalide « {} » — lettres, chiffres et _ "
                         "seulement".format(name))
+                if name and name != old_name:
+                    self._check_not_reserved(sk, name)
                 if not name and sketchoffset.followers(sk, old_name):
                     # Le nom interne d'une cote de décalage tient le lien
                     # avec ses suiveuses : effacé à l'écran, il reste.
