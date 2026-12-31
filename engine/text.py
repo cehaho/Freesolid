@@ -35,20 +35,15 @@ class TextMixin:
             "aucune police .ttf sur ce système (cherché dans {}) — "
             "passez font=/chemin/vers/police.ttf".format(", ".join(dirs)))
 
-    def _build_text_solid(self, text, base, size, depth, emboss, x, y,
-                          font=None):
-        """Solide des glyphes, posé par ``base`` (placement sur la face).
-
-        Géométrie pure — ne touche pas au document, donc un échec (police,
-        texte vide) ne laisse aucune trace.
-        """
+    def _glyph_faces(self, text, size, font=None):
+        """Les lettres de ``text`` en faces à plat (un composé), centrées
+        sur l'origine."""
         from engine.kernel import KernelError
         import Part
         App = self._app()
         text = str(text)
         if not text.strip():
             raise KernelError("texte vide")
-        normal = base.Rotation.multVec(App.Vector(0, 0, 1))
         chars = Part.makeWireString(text, self._find_font(font),
                                     float(size), 0)
         glyph_faces = []
@@ -69,9 +64,21 @@ class TextMixin:
             raise KernelError("la police n'a rien produit pour ce texte")
         compound = Part.makeCompound(glyph_faces)
         box = compound.BoundBox
-        compound.translate(App.Vector(
-            -(box.XMin + box.XMax) / 2 + float(x),
-            -(box.YMin + box.YMax) / 2 + float(y), 0))
+        compound.translate(App.Vector(-(box.XMin + box.XMax) / 2,
+                                      -(box.YMin + box.YMax) / 2, 0))
+        return compound
+
+    def _build_text_solid(self, text, base, size, depth, emboss, x, y,
+                          font=None):
+        """Solide des glyphes, posé par ``base`` (placement sur la face).
+
+        Géométrie pure — ne touche pas au document, donc un échec (police,
+        texte vide) ne laisse aucune trace.
+        """
+        App = self._app()
+        normal = base.Rotation.multVec(App.Vector(0, 0, 1))
+        compound = self._glyph_faces(text, size, font)
+        compound.translate(App.Vector(float(x), float(y), 0))
         compound.Placement = base.multiply(compound.Placement)
         margin = 0.2
         if emboss:
@@ -88,6 +95,11 @@ class TextMixin:
 
     def _text_placement(self, face):
         """Le repère du texte sur une face : son centre, sa normale."""
+        from engine.kernel import KernelError
+        from engine.wrapgeom import cylinder_of
+        if cylinder_of(face) is not None:
+            raise KernelError("le texte se pose sur une face plane — pour un "
+                              "cylindre, prenez « Enroulement »")
         App = self._app()
         u0, u1, v0, v1 = face.ParameterRange
         normal = face.normalAt((u0 + u1) / 2, (v0 + v1) / 2).normalize()

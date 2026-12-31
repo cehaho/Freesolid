@@ -161,6 +161,13 @@ def _rib(k, obj):
     return _pick(k._rib_state(obj) or {}, "thickness")
 
 
+def _wrap(k, obj):
+    # Les cotes d'un texte seulement quand il y en a un.
+    spec = k._wrap_spec(obj)
+    return _pick(spec, "depth", *(
+        ("size", "angle", "offset", "turn") if spec["text"] else ()))
+
+
 def _fillet(k, obj):
     state = k._multi_fillet_state(obj) or {}
     return {**_pick(state, "radius", "radii"),
@@ -282,6 +289,8 @@ _KINDS = (
     ("move_face", _stamp("FreeSolidMovespec"), _move,
      ("distance", "dx", "dy", "dz", "angle")),
     ("rib", _stamp("FreeSolidRibspec"), _rib, ("thickness",)),
+    ("wrap", _stamp("FreeSolidWrapspec"), _wrap,
+     ("depth", "size", "angle", "offset", "turn")),
     ("vertex_chamfer", _stamp("FreeSolidVchamferspec"), _distances,
      (r"distances\.\d+",)),
     ("fillet", _prop("FreeSolidMultifillet"), _fillet,
@@ -312,6 +321,7 @@ _WHOLE = frozenset({"count", "count2", "copies"})
 _QUIET = {
     "extrude": {"taper", "taper2", "offset"}, "reference": {"angle"},
     "text": {"x", "y"}, "move_face": {"dx", "dy", "dz"},
+    "wrap": {"angle", "offset", "turn"},
     "body_op": {"dx", "dy", "dz", "x", "y", "z", "copies"},
     "pattern": {"margin"},
 }
