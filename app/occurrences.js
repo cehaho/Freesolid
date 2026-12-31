@@ -122,7 +122,7 @@ export function installOccurrences(ctx) {
     if (index < 0) return;
     event.stopImmediatePropagation();
     event.preventDefault();
-    const two = shown.some(({ at }) => at[1] > 0);
+    const two = shown.some(({ at }) => at[1] !== 0);
     panel.notifyPick("occurrence", occurrenceItem(shown[index].at, two));
   }, true);
 

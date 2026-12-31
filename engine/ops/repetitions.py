@@ -1,8 +1,8 @@
 """Répétitions : symétrie, répétitions linéaire et circulaire, réseau de
-corps, répétitions pilotées par esquisse, par table et par courbe.
+corps, répétitions pilotées par esquisse, par table et par courbe, remplissage.
 
 Méthodes : solids.py, bodypattern.py, bodymirror.py,
-sketchpattern.py, curvepattern.py.
+sketchpattern.py, curvepattern.py, fillpattern.py.
 """
 
 from engine.ops._base import Op, Req
@@ -11,12 +11,14 @@ from engine.ops._base import Op, Req
 OPS = (
     # Répétition pilotée par esquisse : les fonctions (sinon la dernière)
     # recopiées sur chaque point de l'esquisse (sinon la dernière libre).
-    Op("add_sketch_pattern", Req(optional={"sketch": str, "features": list}),
+    Op("add_sketch_pattern", Req(optional={"sketch": str, "features": list,
+                                           "skip": list}),
        undo=True, preview=True,
        no_replay="forme figée (FrozenShape), pas get_params"),
     # Répétition pilotée par table : un décalage [x, y, z] par copie,
     # depuis l'original.
-    Op("add_table_pattern", Req(("offsets", list), optional={"features": list}),
+    Op("add_table_pattern", Req(("offsets", list), optional={"features": list,
+                                                             "skip": list}),
        undo=True, preview=True,
        no_replay="forme figée (FrozenShape), pas get_params"),
     # Répétition le long d'une courbe : ``curve``, une esquisse ou une
@@ -26,7 +28,17 @@ OPS = (
     Op("add_curve_pattern", Req(("count", int),
                                 optional={"curve": str, "edges": list,
                                           "spacing": float, "reversed": bool,
-                                          "align": str, "features": list}),
+                                          "align": str, "features": list,
+                                          "skip": list}),
+       undo=True, preview=True,
+       no_replay="forme figée (FrozenShape), pas get_params"),
+    # Répétition de remplissage : une trame sur toute une face plane, à
+    # ``margin`` mm de ses bords ; ``layout`` : hex | square | rings ;
+    # ``axis`` (ou une arête droite) : la direction de la trame.
+    Op("add_fill_pattern", Req(("face", int), ("spacing", float),
+                               optional={"margin": float, "layout": str,
+                                         "axis": str, "edge": int,
+                                         "skip": list, "features": list}),
        undo=True, preview=True,
        no_replay="forme figée (FrozenShape), pas get_params"),
     Op("add_mirror", Req(optional={"features": list, "scope": list,

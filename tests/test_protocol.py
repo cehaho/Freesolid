@@ -527,6 +527,7 @@ def test_ops_snapshot_keys():
             "add_datum_point",
             "add_delete_face",
             "add_draft",
+            "add_fill_pattern",
             "add_fillet",
             "add_graph_feature",
             "add_groove",

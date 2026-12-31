@@ -378,6 +378,13 @@ class CurvePatternMixin:
                     "orientation inconnue « {} » — attendu : {}".format(
                         values["align"], ", ".join(ALIGNMENTS)))
             spec["align"] = values["align"]
+        if "skip" in values:
+            spec["skip"] = [[i, 0] for i in self._single_ranks(values["skip"])]
+        # Une occurrence de moins ne laisse pas son rang derrière elle.
+        spec["skip"] = [rank for rank in spec.get("skip") or ()
+                        if rank[0] < spec["count"]]
+        if not spec["skip"]:
+            del spec["skip"]
         if before is None or "edges" in values or "curve" in values:
             path, start = self._curve_pattern_start(
                 base_shape, spec, self._sketch_pattern_tools(names))
@@ -386,17 +393,20 @@ class CurvePatternMixin:
         return spec
 
     def add_curve_pattern(self, count, curve=None, edges=None, spacing=None,
-                          reversed=False, align="follow", features=None):
+                          reversed=False, align="follow", features=None,
+                          skip=None):
         """Recopie ``features`` (sinon la dernière fonction de matière) le
         long de ``curve`` (une esquisse ou une courbe 3D) ou des arêtes
         ``edges`` de la pièce : ``count`` occurrences, original compris,
-        réparties sur la courbe ou tous les ``spacing`` mm."""
+        réparties sur la courbe ou tous les ``spacing`` mm, sauf celles de
+        rang ``skip``."""
         from engine.sketchpattern import format_spec
         tip = self._solid_tip("une répétition demande un solide")
         names = [obj.Name for obj in self._pattern_originals(features)]
         chosen = self._curve_pattern_spec(
             {"curve": curve, "edges": edges, "count": count,
-             "spacing": spacing, "reversed": reversed, "align": align},
+             "spacing": spacing, "reversed": reversed, "align": align,
+             "skip": skip},
             tip.Shape, names)
         spec = format_spec(format_curve(chosen), names)
         stamps = {"spatbase": tip.Name, "spat": spec}
@@ -423,7 +433,8 @@ class CurvePatternMixin:
             return None
         state = {"count": spec["count"], "spacing": spec.get("spacing"),
                  "reversed": bool(spec.get("reversed")),
-                 "align": spec.get("align", "follow"), "features": names}
+                 "align": spec.get("align", "follow"), "features": names,
+                 "skip": spec.get("skip") or []}
         if spec.get("edges"):
             state["edges"] = list(spec["edges"])
             return state
@@ -529,7 +540,7 @@ class CurvePatternMixin:
 
     #: Ce que la réédition re-choisit, dans les mots de la création.
     _CURVE_PATTERN_KEYS = ("curve", "edges", "count", "spacing", "reversed",
-                           "align", "features")
+                           "align", "skip", "features")
 
     def _set_curve_pattern_params(self, owner, values):
         """``set_params`` d'une répétition le long d'une courbe. Tout ou
