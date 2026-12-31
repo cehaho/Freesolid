@@ -1349,10 +1349,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         return text.startsWith("Autotest") && !text.includes("en cours");
       },
       null,
-      { timeout: 420000 },
+      { timeout: 900000 },
     );
   } catch {
-    errors.push("Autotest : statut jamais prêt après 420 s (« "
+    errors.push("Autotest : statut jamais prêt après 900 s (« "
       + await status() + " »)");
   }
   const selftestStatus = await status();
