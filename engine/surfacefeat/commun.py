@@ -435,6 +435,9 @@ class SurfaceCommonMixin:
     #: ranger.
     _frozen_pending = ()
 
+    #: Une fonction figée se pose : ses étapes ne sont pas toutes là.
+    _frozen_committing = False
+
     def _refresh_frozen_shapes(self):
         """Recalcule les formes figées qui dépendent d'une fonction du
         corps (supprimer, remplacer une face) ; vrai si l'une a changé."""
@@ -627,6 +630,9 @@ class SurfaceCommonMixin:
             if self._frozen_moved(obj.Shape, result):
                 obj.Shape = result
                 changed = True
+            elif "replaceface" in stamps or "defeatfaces" in stamps:
+                changed = self._refit_frozen(obj, base.Shape,
+                                             result) or changed
         return changed
 
     @staticmethod

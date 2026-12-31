@@ -66,7 +66,7 @@ def p370_deplacer_une_face(self, mark, report, etat):
     row = out["result"]["features"][-1]
     name = row["name"]
     report["p370_decaler"] = (
-        _near(_volume(self), 12000) and row["label"] == "Déplacer la face"
+        _near(_volume(self), 12000) and row["label"] == "Déplacer la face1"
         and row["move_face"] == {"faces": [top], "mode": "offset",
                                  "distance": 5.0, "tangent": False})
     # Le bloc s'épaissit : la face déplacée suit.

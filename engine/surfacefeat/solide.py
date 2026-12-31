@@ -208,6 +208,9 @@ class SurfaceSolidMixin:
         # première, où ses faces ne sont plus.
         if "move" in stamps:
             self._frozen_pending = created
+        # De même, l'ajout seul n'a pas encore son intersection : ce n'est
+        # pas une fonction passée de l'autre côté (``_refit_frozen``).
+        self._frozen_committing = True
 
         def discard():
             for feature in reversed(features):
@@ -239,18 +242,20 @@ class SurfaceSolidMixin:
                 features.append(body.Tip)
         except KernelError:
             self._frozen_pending = ()
+            self._frozen_committing = False
             discard()
             self._recompute()
             raise
         finally:
             self._frozen_pending = ()
+            self._frozen_committing = False
         if abs(body.Shape.Volume - result.Volume) > tolerance:
             discard()
             self._recompute()
             raise KernelError("le modeleur n'a pas pu ranger cette forme dans "
                               "l'historique")
         owner = features[-1]
-        owner.Label = self._t(label)
+        owner.Label = self._numbered(self._t(label))
         self._stamp(owner, **feature_stamps)
         for helper in features[:-1]:
             # L'ajout d'un cas mixte : auxiliaire caché de la fonction,
@@ -497,6 +502,42 @@ class SurfaceSolidMixin:
                        else _explain(exc))
             raise KernelError(
                 "{} — la pièce n'a pas été modifiée".format(message))
+
+    def _refit_frozen(self, frozen, before, result):
+        """Après reconstruction : la fonction figée de ``frozen`` rend-elle
+        encore ``result`` ? Une surface de remplacement passée de l'autre
+        côté de la face ôte de la matière au lieu d'en ajouter : le booléen
+        change d'opération, ou reçoit son ajout auxiliaire quand il lui
+        faut les deux. Vrai si l'historique a changé."""
+        owner = self._frozen_owner(frozen)
+        if (self._frozen_committing or owner is None
+                or self._is_disabled(owner)
+                or self._is_rolled_back(owner)
+                or "Invalid" in (owner.State or ())):
+            return False
+        tolerance = 1e-6 * max(before.Volume, 1.0)
+        if abs(owner.Shape.Volume - result.Volume) <= tolerance:
+            return False
+        steps = self._frozen_steps(owner)
+        if len(steps) != 1:
+            return False  # l'ajout puis l'intersection rendent toute forme
+        lost = before.cut(result).Volume >= tolerance
+        gained = result.cut(before).Volume >= tolerance
+        kind = "Common" if lost else "Fuse"
+        if lost and gained:
+            stamps = {
+                key: getattr(frozen, "FreeSolid" + key.capitalize())
+                for key in ("defeatbase", "defeatfaces", "replacebase",
+                            "replaceface", "replacesurface")
+                if "FreeSolid" + key.capitalize() in frozen.PropertiesList}
+            self._insert_frozen_fuse(
+                owner, result, stamps, "Supprimer la face"
+                if "defeatfaces" in stamps else "Remplacer la face")
+        elif owner.Type == kind:
+            return False
+        if owner.Type != kind:
+            owner.Type = kind
+        return True
 
     def _insert_frozen_fuse(self, owner, result, stamps, label):
         """L'ajout auxiliaire d'une forme figée, posé juste avant

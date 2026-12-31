@@ -7,6 +7,8 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+import re
+
 from engine.refaxes import datum_axis_name
 
 
@@ -262,7 +264,8 @@ class SolidsMixin:
         try:
             found = self._combine_tools(names, body, made)
             feature = body.newObject("PartDesign::Boolean", "Boolean")
-            feature.Label = self._t(self._COMBINE_LABELS[kind])
+            feature.Label = self._numbered(
+                self._t(self._COMBINE_LABELS[kind]))
             self._apply_combine(feature, kind, found)
             self._report_progress({"cut": "Soustraire", "fuse": "Ajouter",
                                    "common": "Intersection"}[kind])
@@ -454,8 +457,10 @@ class SolidsMixin:
                     obj.getParentGeoFeatureGroup(), made, own=obj)
             # Un nom donné par l'utilisateur reste ; celui par défaut suit
             # l'opération.
-            if label == self._t(self._COMBINE_LABELS[before]):
-                obj.Label = self._t(self._COMBINE_LABELS[kind])
+            if kind != before and re.fullmatch(re.escape(
+                    self._t(self._COMBINE_LABELS[before])) + r"\d*", label):
+                obj.Label = self._numbered(
+                    self._t(self._COMBINE_LABELS[kind]))
             self._apply_combine(obj, kind, tools)
             self._recompute()
         except Exception as exc:  # noqa: BLE001

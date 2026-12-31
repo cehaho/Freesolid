@@ -23,6 +23,18 @@ export function sketchesPickable(panel, allow = {}) {
   return !(panel?.applicable && !panel.accepts("sketch"));
 }
 
+/** Les arêtes se visent-elles ? Pas pendant une commande qui prend une
+ *  face mais pas d'arête : près d'un bord, le clic visait l'arête et ne
+ *  faisait rien. */
+export function edgesPickable(panel, allow = {}) {
+  if (allow.edges === false) return false;
+  if (!panel?.applicable) return true;
+  if (["edges", "boundary", "vertex"].some((kind) => panel.accepts(kind))) {
+    return true;
+  }
+  return !["face", "point"].some((kind) => panel.accepts(kind));
+}
+
 export function findFeatureInTree(tree, name) {
   if (!name || !tree) return null;
   for (const feature of [...(tree.features ?? []), ...(tree.other_features ?? [])]) {
@@ -423,7 +435,7 @@ export function installPicking(ctx) {
       const faceHit = ctx.partMesh
         ? raycaster.intersectObject(ctx.partMesh)[0] : undefined;
       let edgeHit;
-      if (ctx.partMesh && ctx.partEdges && allow.edges !== false) {
+      if (ctx.partMesh && ctx.partEdges && edgesPickable(panel, allow)) {
         const { radius } = ctx.partCenterRadius();
         raycaster.params.Line.threshold = linePickThreshold();
         // Sur une face, la plus proche des arêtes presque sous le curseur —

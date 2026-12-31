@@ -1067,3 +1067,45 @@ def p360_combiner_plusieurs_corps(self, mark, report, etat):
         not steps() and _near(volume(), 30)
         and present() == {main.Name, far.Name, *names}
         and not self.rebuild_errors()["errors"])
+
+
+def p361_supprimer_un_corps_outil(self, mark, report, etat):
+    mark("p361: supprimer la fonction d'un corps outil de « Combiner »")
+    from engine.kernel import dispatch
+
+    def delete(name):
+        return dispatch(self, "delete_feature", {"feature": name})
+
+    done = []
+    for kind, one in (("cut", 90), ("fuse", 110), ("common", 10)):
+        self.new_part("Corps outil supprimé")
+        main = self._require_body()
+        pads = []
+        # Un bloc 10 × 10 × 1 ; deux outils de 20 × 1, à moitié dedans.
+        for rect in ((0, 0, 10, 10), (0, 0, 1, 20), (0, 0, 1, 20)):
+            if pads:
+                self.add_body()
+            name = self.sketch_start(plane="XY")["sketch"]
+            self.sketch_add_rectangle(name, *rect)
+            self.sketch_finish(name)
+            self.add_pad(1)
+            pads.append(self._require_body().Tip.Name)
+        tools = [b["name"] for b in self.get_tree()["bodies"]
+                 if b["name"] != main.Name]
+        self.set_active_body(main.Name)
+        self.add_boolean(tools=tools, type=kind)
+        dropped = delete(pads[1])
+        volume = main.Shape.Volume
+        last = delete(pads[2])
+        done.append(dropped["ok"] and _near(volume, one)
+                    and not last["ok"] and "corps outil" in last["error"]
+                    and _near(main.Shape.Volume, one))
+    report["p361_continue_avec_les_autres"] = done == [True] * 3
+    # Le nom suit l'opération, numéroté ; un second « Combiner » aussi.
+    combine = main.Tip
+    named = combine.Label
+    dispatch(self, "set_params", {"feature": combine.Name,
+                                  "values": {"type": "cut"}})
+    report["p361_nom_numerote"] = (
+        named == self._t("Combiner — Intersection") + "1"
+        and combine.Label == self._t("Combiner — Soustraire") + "1")
