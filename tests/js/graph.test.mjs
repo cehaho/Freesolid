@@ -526,9 +526,10 @@ describe("palette constructive", () => {
         },
       };
       assert.equal(combine.guard(withPiece), null);
-      const toolRow = combine.groups(withPiece)[0].rows.find(
-        (row) => row.key === "tool");
-      assert.deepEqual(toolRow.options, [["Piece", "Pièce rapportée"]]);
+      const toolRow = combine.groups(withPiece)[1].rows.find(
+        (row) => row.key === "extra");
+      assert.deepEqual(toolRow.options,
+                       [["", "Aucun"], ["Piece", "Pièce rapportée"]]);
       assert.equal(toolRow.value, "Piece");
     } finally {
       resetCombineTools();

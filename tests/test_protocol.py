@@ -314,9 +314,12 @@ def test_phase_b_ops_declared():
 def test_multibody_ops_declared():
     assert protocol.OPS["add_body"] == ()
     assert protocol.OPS["set_active_body"] == ("body",)
-    assert protocol.OPS["add_boolean"] == ("tool",)
+    assert protocol.OPS["add_boolean"] == ()
     protocol.validate_request(
         {"op": "add_boolean", "params": {"tool": "Body001", "type": "cut"}})
+    protocol.validate_request(
+        {"op": "add_boolean",
+         "params": {"tools": ["Body001", "Body002"], "type": "common"}})
 
 
 def test_set_body_color_declared():

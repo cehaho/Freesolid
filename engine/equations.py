@@ -117,7 +117,7 @@ class EquationsMixin:
                 return done
             values.pop("thicknesses")
         if self._combine_spec(obj) is not None:
-            # Un « Combiner » : son opération, son corps outil.
+            # Un « Combiner » : son opération, ses corps outils.
             return self._set_combine_params(obj, dict(values))
         if (getattr(obj, "FreeSolidDeletefaces", "")
                 or getattr(obj, "FreeSolidReplacedby", "")):

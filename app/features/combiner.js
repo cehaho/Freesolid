@@ -1,33 +1,60 @@
 // Fonctions — combiner des corps (booléen), supprimer des corps.
 
-import { combineConfirm, combineToolOptions } from "../combine.js";
-import { bodyZoneRow } from "./commun.js";
+import { combineBodies, combineConfirm, combineExtras } from "../combine.js";
+import { bodyZoneRow, bodyZoneValue, zoneNames } from "./commun.js";
 
 /** Les opérations de Combiner : `[clé, libellé]`. */
 export const COMBINE_TYPES = [["cut", "Soustraire"], ["fuse", "Ajouter"],
                               ["common", "Intersection"]];
 
-/** Les corps outils qu'une réédition propose : ceux de la création, et
- *  celui que le combiner tient (absorbé, il n'est plus dans le dossier). */
-export function combineEditOptions(tree, spec) {
-  const options = combineToolOptions(tree);
-  if (spec?.tool && !options.some(([name]) => name === spec.tool)) {
-    options.unshift([spec.tool, spec.tool_label ?? spec.tool]);
-  }
-  return options;
+/** La zone des corps outils, et la liste des outils de plugins s'il y en
+ *  a. `held` : ceux qu'un combiner réédité tient ; à la création, le seul
+ *  autre corps y est déjà. */
+export function combineToolRows(tree, held = null) {
+  const bodies = combineBodies(tree);
+  const known = new Set([...bodies.map(([name]) => name),
+                         ...(held ?? []).map((tool) => tool.name)]);
+  const extras = combineExtras(tree);
+  const first = held ?? (bodies.length === 1
+    ? [{ name: bodies[0][0], label: bodies[0][1] }] : []);
+  return [
+    bodyZoneRow("tools", {
+      value: bodyZoneValue(first),
+      allows: (pick) => known.has(pick.name),
+    }),
+    ...(extras.length ? [{
+      type: "select", key: "extra", label: "Outil d'un module",
+      value: held || bodies.length ? "" : extras[0][0],
+      options: [["", "Aucun"], ...extras],
+    }] : []),
+  ];
 }
 
-/** Combiner réédité : l'opération et le corps outil, s'ils changent ;
+/** Les corps outils choisis, dans l'ordre des clics. */
+export function combineTools(v) {
+  return [...zoneNames(v.tools), ...(v.extra ? [v.extra] : [])];
+}
+
+/** Combiner réédité : l'opération et les corps outils, s'ils changent ;
  *  null sans corps outil. */
 export function combineEditValues(v, spec) {
   const out = {};
   if (v.type && v.type !== spec.type) out.type = v.type;
-  if (spec.tool) {
-    if (!v.tool) return null;
-    if (v.tool !== spec.tool) out.tool = v.tool;
+  if (spec.tools) {
+    const names = combineTools(v);
+    if (!names.length) return null;
+    const known = new Set(spec.tools.map((tool) => tool.name));
+    if (names.length !== known.size || names.some((n) => !known.has(n))) {
+      out.tools = names;
+    }
   }
   return out;
 }
+
+export const COMBINE_MISSING = "Choisissez au moins un corps outil";
+
+export const COMBINE_NOTE = "S'applique au corps actif ; les corps outils "
+  + "sont absorbés. Intersection : la matière commune à tous.";
 
 /** Combiner : corps outils du noyau, plus ceux des plugins
  *  (`combine.js`). Un plugin peut aussi poser ce panneau sous un bouton
@@ -35,31 +62,26 @@ export function combineEditValues(v, spec) {
 const COMBINE_FEATURE = {
   icon: "boolean",
   title: "Combiner",
-  guard: (ctx) => {
-    const options = combineToolOptions(ctx.lastTree);
-    return options.length ? null
-      : "Combiner : créez d'abord un second corps";
-  },
-  groups: (ctx) => {
-    const options = combineToolOptions(ctx.lastTree);
-    return [{
-      label: "Opération",
-      rows: [
-        { type: "select", key: "type", value: "cut",
-          options: COMBINE_TYPES },
-        { type: "select", key: "tool", value: options[0]?.[0] ?? "",
-          label: "Corps outil",
-          options },
-      ],
-    }];
-  },
-  note: "S'applique au corps actif. Un second corps est absorbé.",
+  guard: (ctx) => (combineBodies(ctx.lastTree).length
+      || combineExtras(ctx.lastTree).length ? null
+    : "Combiner : créez d'abord un second corps"),
+  groups: (ctx) => [
+    { label: "Opération",
+      rows: [{ type: "select", key: "type", value: "cut",
+               options: COMBINE_TYPES }] },
+    { label: "Corps outils", rows: combineToolRows(ctx.lastTree) },
+  ],
+  note: COMBINE_NOTE,
   // Un booléen peut durer des dizaines de secondes : l'aperçu jaune le
   // lancerait à l'ouverture du panneau, avant la confirmation.
   preview: false,
-  confirm: (v, ctx) => combineConfirm(ctx.lastTree, v.tool),
-  build: (v) => ({ op: "add_boolean",
-    params: { tool: v.tool, type: v.type } }),
+  confirm: (v, ctx) => combineConfirm(ctx.lastTree, combineTools(v)),
+  build: (v) => {
+    const tools = combineTools(v);
+    return tools.length
+      ? { op: "add_boolean", params: { tools, type: v.type } } : null;
+  },
+  invalid: COMBINE_MISSING,
   refresh: "part",
 };
 

@@ -43,7 +43,7 @@ noyau sans le dupliquer :
   une fonction du noyau (par exemple Combiner, `btn-boolean`) ;
 - `combineTools({ options, confirm, finished })` — des corps outils de plus
   pour Combiner, une confirmation avant une combinaison longue, et sa durée
-  une fois finie (`app/combine.js`) ;
+  une fois finie, dite pour chaque corps outil (`app/combine.js`) ;
 - `progress(handler)` — chaque sondage d'avancement d'une opération longue.
 
 La surface privée du noyau qu'un plugin a le droit d'appeler est

@@ -929,3 +929,141 @@ def p251_symetrie_de_corps_fusionnee(self, mark, report, etat):
     report["p251_cycle_de_vie"] = (
         off and on and reopened and _near(whole()[0], before[0] / 4)
         and not self.rebuild_errors()["errors"])
+
+
+def p360_combiner_plusieurs_corps(self, mark, report, etat):
+    mark("p360: « Combiner » prend plusieurs corps outils à la fois")
+    from engine.kernel import KernelError, dispatch
+
+    def bar(x, length):
+        """Une barre le long de X, de ``x`` à ``x + length``."""
+        name = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_rectangle(name, x, 0, x + length, 10)
+        self.sketch_finish(name)
+        self.add_pad(10)
+        return self._require_body()
+
+    def edit(**values):
+        return dispatch(self, "set_params",
+                        {"feature": combine.Name, "values": values})
+
+    def spec():
+        found = next(f for f in self.get_tree()["features"]
+                     if f["name"] == combine.Name)["combine"]
+        return found["type"], [t["name"] for t in found["tools"]]
+
+    def present():
+        return {b["name"] for b in self.get_tree()["bodies"]}
+
+    def volume():
+        return main.Shape.Volume / 100
+
+    def steps():
+        return [o for o in main.Group if o.TypeId == "PartDesign::Boolean"]
+
+    # Une barre 0-30 ; trois outils : 5-15, 10-20, 12-40.
+    self.new_part("Combiner plusieurs corps")
+    main = bar(0, 30)
+    tools = []
+    for x, length in ((5, 10), (10, 10), (12, 28)):
+        self.add_body()
+        tools.append(bar(x, length))
+    a, b, c = tools
+    names = [t.Name for t in tools]
+    self.set_active_body(main.Name)
+    done = dispatch(self, "add_boolean",
+                    {"tools": names[:2] + names[:1], "type": "cut"})
+    combine = main.Tip
+    report["p360_soustraire_deux"] = (
+        done["ok"] and _near(volume(), 15) and len(steps()) == 1
+        and spec() == ("cut", names[:2])
+        and present() == {main.Name, c.Name})
+    added = edit(type="fuse", tools=names)
+    report["p360_ajouter_trois"] = (
+        added["ok"] and _near(volume(), 40)
+        and spec() == ("fuse", names) and present() == {main.Name})
+    # Un congé posé après : il suit les étapes cachées de l'intersection.
+    common = edit(type="common")
+    whole = _near(volume(), 3)          # 12-15, commun aux quatre
+    self.add_fillet(1, edges=[0])
+    fillet = main.Tip
+    rounded = volume()
+    two = edit(tools=names[:2])         # 10-15 : une étape cachée de moins
+    grown = volume()
+    back = edit(tools=names)
+    report["p360_intersection_commune_a_tous"] = (
+        common["ok"] and whole and spec() == ("common", names)
+        and rounded < 3 and two["ok"] and 4.5 < grown < 5
+        and back["ok"] and _near(volume(), rounded)
+        and main.Tip is fillet and len(steps()) == 3
+        and not self.rebuild_errors()["errors"])
+    # Les étapes cachées suivent la fonction : une ligne dans l'arbre,
+    # désactiver, barre de retour, fichier rouvert.
+    rows = [f for f in self.get_tree()["features"]
+            if f["type"] == "PartDesign::Boolean"]
+    self.set_suppressed([combine.Name], True)
+    off = present()
+    self.set_suppressed([combine.Name], False)
+    self.delete_feature(fillet.Name)
+    dispatch(self, "rank_view", {"feature": combine.Name})
+    ranked = present()
+    dispatch(self, "rank_view_end", {})
+    report["p360_etapes_cachees_suivent"] = (
+        len(rows) == 1 and off == ranked == {main.Name, *names}
+        and present() == {main.Name} and _near(volume(), 3))
+    path = os.path.join(tempfile.mkdtemp(prefix="freesolid-selftest-"),
+                        "combiner.FCStd")
+    held = (main.Name, combine.Name)
+    self.save_part(path)
+    self.open_part(path)
+    main, combine = (self._doc.getObject(name) for name in held)
+    kept = spec() == ("common", names) and _near(volume(), 3)
+    cut = edit(type="cut", tools=[names[0]])
+    report["p360_fichier_rouvert"] = (
+        kept and cut["ok"] and _near(volume(), 20) and len(steps()) == 1
+        and present() == {main.Name, *names[1:]})
+    # Refus : aucun outil, le corps lui-même, un inconnu ; rien ne bouge.
+    before = (volume(), spec(), present())
+    refused = [edit(tools=[]), edit(tools=[names[1], main.Name]),
+               edit(type="common", tools=[names[1], "PasUnCorps"]),
+               dispatch(self, "add_boolean", {"tools": []}),
+               dispatch(self, "add_boolean",
+                        {"tools": [names[1], names[0]]}),
+               dispatch(self, "add_boolean", {})]
+    intact = (volume(), spec(), present()) == before
+    # Un calcul qui échoue : la pièce d'avant, ses étapes comprises.
+    edit(type="common", tools=names)
+    recompute = type(self)._recompute
+    fails = [True]
+
+    def failing(*args, **kwargs):
+        if fails:
+            fails.pop()
+            raise KernelError("corps inconnu : {}".format("essai"))
+        return recompute(self, *args, **kwargs)
+
+    self._recompute = failing
+    try:
+        broken = edit(type="cut", tools=names[:1])
+    finally:
+        del self._recompute
+    report["p360_refus"] = (
+        not any(r["ok"] for r in refused) and intact and not fails
+        and not broken["ok"] and _near(volume(), 3)
+        and spec() == ("common", names) and len(steps()) == 3
+        and present() == {main.Name})
+    # Une intersection vide n'a plus de corps ; la rééditer la rend.
+    self.add_body()
+    far = bar(200, 10)
+    self.set_active_body(main.Name)
+    empty = edit(tools=[*names, far.Name])
+    gone = main.Name not in present()
+    returned = edit(tools=names)
+    report["p360_intersection_vide"] = (
+        empty["ok"] and gone and returned["ok"] and _near(volume(), 3)
+        and present() == {main.Name, far.Name})
+    self.delete_feature(combine.Name)
+    report["p360_supprimer"] = (
+        not steps() and _near(volume(), 30)
+        and present() == {main.Name, far.Name, *names}
+        and not self.rebuild_errors()["errors"])

@@ -242,74 +242,37 @@ class SolidsMixin:
                 + self._parked_tools(obj)
                 if t.TypeId == "PartDesign::Body"]
 
-    def add_boolean(self, tool, type="cut"):
-        """Combiner deux corps — Soustraire / Ajouter / Intersection.
+    def add_boolean(self, tool=None, type="cut", tools=None):
+        """Combiner des corps — Soustraire / Ajouter / Intersection.
 
-        S'applique au corps actif. Un ``PartDesign::Body`` outil est
-        absorbé (comportement PartDesign). Un outil qu'un plugin réclame
-        (``boolean_tool``) ne l'est pas : le plugin rend un corps outil
-        dérivé, qu'il tient à jour lui-même.
+        S'applique au corps actif ; ``tools`` : les corps outils (``tool`` :
+        un seul). Un ``PartDesign::Body`` outil est absorbé (comportement
+        PartDesign). Un outil qu'un plugin réclame (``boolean_tool``) ne
+        l'est pas : le plugin rend un corps outil dérivé, qu'il tient à
+        jour lui-même. L'intersection garde la matière commune à tous les
+        corps (``_apply_combine``).
         """
         from engine.kernel import KernelError
         body = self._require_body()
-        doc = self._require_doc()
-        tool_obj = doc.getObject(str(tool))
-        derived_names = []
-        hooked = self._plugins.run_boolean_tool(self, tool_obj)
-        if hooked is not None:
-            tool_obj = hooked
-            derived_names.append(tool_obj.Name)
-            base = getattr(tool_obj, "BaseFeature", None)
-            if base is not None:
-                derived_names.append(base.Name)
-        elif tool_obj is None or tool_obj.TypeId != "PartDesign::Body":
-            raise KernelError("corps outil inconnu : {}".format(tool))
-        else:
-            # Déjà fondu : FreeCAD l'ôterait sans bruit de son combiner.
-            self._refuse_gone_body(tool_obj)
-            self._refuse_held_body(tool_obj)
-        if tool_obj is body:
-            raise KernelError(
-                "un corps ne se combine pas avec lui-même — choisissez "
-                "un autre corps outil")
-        if body in (tool_obj.OutListRecursive or ()):
-            # Une copie de réseau de corps suit sa source : l'absorber
-            # dans la source bouclerait le graphe, sans erreur visible.
-            raise KernelError(
-                "« {} » suit le corps actif : les combiner ici le ferait "
-                "dépendre de lui-même — activez « {} » et prenez ce corps "
-                "comme outil".format(tool_obj.Label, tool_obj.Label))
-        types = {"cut": "Cut", "fuse": "Fuse", "common": "Common"}
-        labels = {"cut": self._t("Combiner — Soustraire"),
-                  "fuse": self._t("Combiner — Ajouter"),
-                  "common": self._t("Combiner — Intersection")}
-        boolean_type = types.get(str(type))
-        if boolean_type is None:
-            raise KernelError(
-                "opération inconnue « {} » — attendu cut, fuse ou "
-                "common".format(type))
-        feature = body.newObject("PartDesign::Boolean", "Boolean")
-        feature.Type = boolean_type
-        self._set_boolean_tools(feature, [tool_obj])
-        feature.Label = labels[str(type)]
-        boolean_phases = {
-            "cut": "Soustraire",
-            "fuse": "Ajouter",
-            "common": "Intersection",
-        }
-        self._report_progress(boolean_phases[str(type)])
+        kind = self._combine_kind(type)
+        names = self._combine_names(tool, tools)
+        made = []
+        feature = None
+        tip = body.Tip
         try:
+            found = self._combine_tools(names, body, made)
+            feature = body.newObject("PartDesign::Boolean", "Boolean")
+            feature.Label = self._t(self._COMBINE_LABELS[kind])
+            self._apply_combine(feature, kind, found)
+            self._report_progress({"cut": "Soustraire", "fuse": "Ajouter",
+                                   "common": "Intersection"}[kind])
             self._recompute()
         except KernelError:
-            try:
-                doc.removeObject(feature.Name)
-            except Exception:
-                pass
-            for name in derived_names:
-                try:
-                    doc.removeObject(name)
-                except Exception:
-                    pass
+            if feature is not None:
+                steps = [feature] + self._combine_helpers(feature)
+                body.Tip = tip
+                self._remove_all(steps)
+            self._remove_all(made)
             raise
         return self.get_tree()
 
@@ -318,9 +281,131 @@ class SolidsMixin:
                        "fuse": "Combiner — Ajouter",
                        "common": "Combiner — Intersection"}
 
+    def _combine_kind(self, kind):
+        from engine.kernel import KernelError
+        if str(kind) not in self._COMBINE_TYPES:
+            raise KernelError(
+                "opération inconnue « {} » — attendu cut, fuse ou "
+                "common".format(kind))
+        return str(kind)
+
+    @staticmethod
+    def _combine_names(tool, tools):
+        """Les noms des corps outils, sans doublon : ``tools``, ou ``tool``
+        seul."""
+        from engine.kernel import KernelError
+        if tools is None:
+            tools = [] if tool is None else [tool]
+        if not isinstance(tools, (list, tuple)):
+            raise KernelError("tools : une liste de corps attendue")
+        names = list(dict.fromkeys(str(name) for name in tools))
+        if not names:
+            raise KernelError("combiner : choisissez au moins un corps outil")
+        return names
+
+    def _combine_tools(self, names, body, made, own=None):
+        """Les corps outils nommés, contrôlés. ``made`` reçoit les objets
+        que les plugins dérivent, à ôter si la suite échoue ; ``own`` : le
+        combiner réédité, dont les outils ne sont pas refusés."""
+        from engine.kernel import KernelError
+        doc = self._require_doc()
+        held = self._combine_bodies(own) if own is not None else []
+        found = []
+        for name in names:
+            tool = doc.getObject(name)
+            hooked = self._plugins.run_boolean_tool(self, tool)
+            if hooked is not None:
+                tool = hooked
+                if getattr(tool, "BaseFeature", None) is not None:
+                    made.append(tool.BaseFeature)
+                made.append(tool)
+            elif tool is None or tool.TypeId != "PartDesign::Body":
+                raise KernelError("corps outil inconnu : {}".format(name))
+            elif tool not in held:
+                # Déjà fondu : FreeCAD l'ôterait sans bruit de son combiner.
+                if own is None:
+                    self._refuse_gone_body(tool)
+                self._refuse_held_body(tool, own=own)
+            if tool is body:
+                raise KernelError(
+                    "un corps ne se combine pas avec lui-même — choisissez "
+                    "un autre corps outil")
+            if body in (tool.OutListRecursive or ()):
+                # Une copie de réseau de corps suit sa source : l'absorber
+                # dans la source bouclerait le graphe, sans erreur visible.
+                raise KernelError(
+                    "« {} » suit le corps actif : les combiner ici le ferait "
+                    "dépendre de lui-même — activez « {} » et prenez ce corps "
+                    "comme outil".format(tool.Label, tool.Label))
+            found.append(tool)
+        return found
+
+    def _combine_helpers(self, obj):
+        """Les étapes cachées d'une intersection, une par corps outil après
+        le premier."""
+        return [h for h in self._thin_helpers(obj)
+                if h.TypeId == "PartDesign::Boolean"]
+
+    def _combine_bodies(self, obj):
+        """Tous les corps outils d'un « Combiner », étapes cachées
+        comprises."""
+        return [tool for step in [obj] + self._combine_helpers(obj)
+                for tool in self._boolean_tools(step)]
+
+    def _apply_combine(self, obj, kind, tools):
+        """Pose l'opération et les corps outils d'un « Combiner ».
+
+        Soustraire, Ajouter : tous les outils dans le même booléen. Une
+        intersection FreeCAD à plusieurs outils garde ce que le corps a de
+        commun avec leur réunion, pas la matière commune à tous : chaque
+        outil après le premier a donc son étape cachée, juste après la
+        fonction, qui la suit (désactiver, supprimer, barre de retour)."""
+        body = obj.getParentGeoFeatureGroup()
+        helpers = self._combine_helpers(obj)
+        # Un corps ne tient que dans un booléen : tous se vident d'abord.
+        for step in [obj] + helpers:
+            if self._PARKED_TOOLS in step.PropertiesList:
+                setattr(step, self._PARKED_TOOLS, "")
+            step.Group = []
+        obj.Type = self._COMBINE_TYPES[kind]
+        split = 1 if kind == "common" else len(tools)
+        self._set_boolean_tools(obj, tools[:split])
+        rest = tools[split:]
+        extra = helpers[len(rest):]
+        if extra:
+            base = extra[0].BaseFeature
+            if body.Tip in extra:
+                body.Tip = base
+            self._relink_chain(body, extra, base)
+            self._remove_all(extra)
+        for helper, tool in zip(helpers, rest):
+            self._set_boolean_tools(helper, [tool])
+        if len(rest) > len(helpers):
+            self._add_combine_helpers(body, obj, rest[len(helpers):])
+
+    def _add_combine_helpers(self, body, obj, tools):
+        """Les étapes cachées de plus : la pointe y passe le temps de
+        l'insertion, les fonctions suivantes se rebranchent sur elles, puis
+        elle revient (voir ``_insert_fuse``)."""
+        anchor = self._tip_with_helpers(obj)
+        tip = body.Tip
+        body.Tip = anchor
+        try:
+            for tool in tools:
+                helper = self._new_thin_helper(
+                    body, "PartDesign::Boolean", "CombineStep",
+                    self._COMBINE_LABELS["common"])
+                helper.Type = "Common"
+                self._set_boolean_tools(helper, [tool])
+                self._own_thin_helpers(obj, [helper])
+                helper.Suppressed = bool(getattr(obj, "Suppressed", False))
+        finally:
+            if tip is not anchor:
+                body.Tip = tip
+
     def _combine_spec(self, obj):
         """Ce qu'un « Combiner » prend (ligne d'arbre) : son opération et
-        son corps outil (None s'il vient d'un module), ou None pour un
+        ses corps outils (None si l'un vient d'un module), ou None pour un
         autre booléen — une fonction graphe ou une répétition variable,
         dont l'opération est enregistrée avec leur graphe."""
         if (obj.TypeId != "PartDesign::Boolean"
@@ -334,84 +419,48 @@ class SolidsMixin:
             return None
         kind = {v: k for k, v in self._COMBINE_TYPES.items()}.get(
             str(obj.Type))
-        tools = self._boolean_tools(obj)
-        if kind is None or len(tools) != 1:
+        tools = self._combine_bodies(obj)
+        if kind is None or not tools:
             return None
-        derived = self._is_internal_tool(tools[0])
+        derived = any(self._is_internal_tool(t) for t in tools)
         return {"type": kind,
-                "tool": None if derived else tools[0].Name,
-                "tool_label": self._body_title(tools[0])}
+                "tools": None if derived else [
+                    {"name": t.Name, "label": self._body_title(t)}
+                    for t in tools]}
 
     def _set_combine_params(self, obj, values):
         """``set_params`` d'un « Combiner », comme à la création : son
-        opération (``type``) et son corps outil (``tool``), que le corps
-        d'avant rend. Tout ou rien."""
+        opération (``type``) et ses corps outils (``tools``, ou ``tool``),
+        que ceux d'avant rendent. Tout ou rien."""
         from engine.kernel import KernelError, _explain
         for key in values:
-            if key not in ("type", "tool"):
+            if key not in ("type", "tool", "tools"):
                 raise KernelError("propriété non éditable : {}".format(key))
-        doc = self._require_doc()
-        body = obj.getParentGeoFeatureGroup()
-        kind = str(values.get("type", "")) or None
-        if kind is not None and kind not in self._COMBINE_TYPES:
-            raise KernelError(
-                "opération inconnue « {} » — attendu cut, fuse ou "
-                "common".format(kind))
-        old_tools = self._boolean_tools(obj)
-        saved = (obj.Type, obj.Label, list(obj.Group),
-                 getattr(obj, self._PARKED_TOOLS, None))
+        before = {v: k for k, v in self._COMBINE_TYPES.items()}[str(obj.Type)]
+        kind = self._combine_kind(values.get("type") or before)
+        old_tools = self._combine_bodies(obj)
+        label = obj.Label
         made = []
         try:
-            if kind is not None:
-                before = {v: k for k, v in self._COMBINE_TYPES.items()}.get(
-                    str(obj.Type))
-                obj.Type = self._COMBINE_TYPES[kind]
-                # Un nom donné par l'utilisateur reste ; celui par défaut
-                # suit l'opération.
-                if before and obj.Label == self._t(
-                        self._COMBINE_LABELS[before]):
-                    obj.Label = self._t(self._COMBINE_LABELS[kind])
-            if "tool" in values:
+            tools = old_tools
+            if "tool" in values or "tools" in values:
                 if any(self._is_internal_tool(t) for t in old_tools):
                     raise KernelError("le corps outil vient d'un module : "
                                       "il ne se re-choisit pas")
-                tool = doc.getObject(str(values["tool"]))
-                hooked = self._plugins.run_boolean_tool(self, tool)
-                if hooked is not None:
-                    made = [hooked] + ([hooked.BaseFeature]
-                                       if getattr(hooked, "BaseFeature",
-                                                  None) else [])
-                    tool = hooked
-                elif tool is None or tool.TypeId != "PartDesign::Body":
-                    raise KernelError("corps outil inconnu : {}".format(
-                        values["tool"]))
-                elif tool not in old_tools:
-                    self._refuse_held_body(tool, own=obj)
-                if tool is body:
-                    raise KernelError(
-                        "un corps ne se combine pas avec lui-même — "
-                        "choisissez un autre corps outil")
-                if body in (tool.OutListRecursive or ()):
-                    raise KernelError(
-                        "« {} » suit le corps actif : les combiner ici le "
-                        "ferait dépendre de lui-même — activez « {} » et "
-                        "prenez ce corps comme outil".format(
-                            tool.Label, tool.Label))
-                if self._PARKED_TOOLS in obj.PropertiesList:
-                    setattr(obj, self._PARKED_TOOLS, "")
-                obj.Group = []
-                self._set_boolean_tools(obj, [tool])
+                tools = self._combine_tools(
+                    self._combine_names(values.get("tool"),
+                                        values.get("tools")),
+                    obj.getParentGeoFeatureGroup(), made, own=obj)
+            # Un nom donné par l'utilisateur reste ; celui par défaut suit
+            # l'opération.
+            if label == self._t(self._COMBINE_LABELS[before]):
+                obj.Label = self._t(self._COMBINE_LABELS[kind])
+            self._apply_combine(obj, kind, tools)
             self._recompute()
         except Exception as exc:  # noqa: BLE001
-            obj.Type, obj.Label = saved[0], saved[1]
-            obj.Group = saved[2]
-            if saved[3] is not None:
-                setattr(obj, self._PARKED_TOOLS, saved[3])
-            for extra in made:
-                try:
-                    doc.removeObject(extra.Name)
-                except Exception:  # noqa: BLE001
-                    pass
+            obj.Label = label
+            self._apply_combine(obj, before, old_tools)
+            self._remove_all(made)
             try:
                 self._recompute()
             except KernelError:
