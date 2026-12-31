@@ -17,6 +17,7 @@ import { renameClickAction } from "./rename.js";
 import {
   chamferRows, chamferFieldValue, chamferEditValues, chamferProblem,
   draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
+  fullRoundZone,
   moveFaceEditValues, moveFaceGroups, moveFaceProblem, moveFaceZone,
   wrapEditValues, wrapFaceRow, wrapGroups, wrapProblem,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
@@ -29,7 +30,7 @@ import {
   loftEndGroups, loftGuideGroup, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
   sweepEditValues, sweepOptionGroups, sweepProblem, sweepProfileRows, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
-  shellEditValues,
+  shellEditValues, shellOpeningValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
   vertexChamferPointValues, vertexChamferRow, vertexChamferRows,
   ribEditValues, ribGroups,
@@ -1811,6 +1812,7 @@ export function installTree(ctx) {
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.move_face ? "move_face"
+            : feature.full_round ? "full_round"
             : feature.wrap ? "wrap"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
             : TREE_ICONS[feature.type_key];
@@ -2690,7 +2692,7 @@ export function installTree(ctx) {
     // que le sens ou la condition change.
     const depth = ctx.editDepthHandle?.(feature);
     const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
-      "start", "start_offset", "start_face", "axis"]
+      "start", "start_offset", "start_face", "start_vertex", "axis"]
       .some((key) => key in values);
     let applied = false;
     const preview = (v, how) => {
@@ -2833,6 +2835,7 @@ export function installTree(ctx) {
   /** Coque : ses faces ouvertes, son épaisseur et son sens. */
   function editShell(feature) {
     const faces = feature.shell?.faces;
+    const closed = !!feature.shell?.closed;
     return editAtRank(feature, {
       icon: "shell",
       zone: faces ? {
@@ -2841,7 +2844,8 @@ export function installTree(ctx) {
                multiple: true,
                hint: "Cliquez les faces à ouvrir — un second clic retire",
                value: shellFacesPick(faces) },
-        changed: (v) => shellFacesValues(v.faces, faces),
+        showIf: (v) => !v.closed,
+        changed: (v) => shellOpeningValues(v, faces, closed),
         missing: "Coque : cliquez au moins une face à ouvrir",
       } : null,
       groups: shellEditGroups(feature),
@@ -2906,6 +2910,18 @@ export function installTree(ctx) {
       groups: moveFaceGroups(state),
       values: (v) => moveFaceEditValues(v, state),
       problem: (v) => moveFaceProblem(v),
+    });
+  }
+
+  /** Congé plein : ses trois faces, sur la pièce à son rang. */
+  function editFullRound(feature) {
+    const zone = fullRoundZone(feature.full_round);
+    return editAtRank(feature, {
+      icon: "full_round",
+      zone,
+      groups: [],
+      values: () => ({}),
+      problem: (v) => zone.missing(v),
     });
   }
 
@@ -3033,7 +3049,9 @@ export function installTree(ctx) {
       const chosen = pick.changed(v);
       return chosen === null ? null : { ...own, ...chosen };
     };
-    const zoneRows = pick ? pick.rows ?? [pick.row] : [];
+    // `groups` : plusieurs zones, chacune son titre.
+    const zoneRows = pick?.groups?.flatMap((group) => group.rows)
+      ?? (pick ? pick.rows ?? [pick.row] : []);
     // Les équations de la fonction, à leur place dans le panneau.
     const { build, plain } = withEquations(params ?? feature.params,
       [...ownGroups, { rows: zoneRows }], numbers);
@@ -3044,7 +3062,7 @@ export function installTree(ctx) {
     let applied = false;
     // La zone vient d'abord, ou après les autres groupes (`after`) ; elle
     // peut ne se montrer que selon eux (`showIf`).
-    const zoneGroups = pick ? [{ label: pick.label,
+    const zoneGroups = pick ? pick.groups ?? [{ label: pick.label,
       rows: zoneRows,
       ...(pick.showIf ? { showIf: pick.showIf } : {}) }] : [];
     panel.open({
@@ -3646,6 +3664,7 @@ export function installTree(ctx) {
     delete_face: (feature) => editDeleteFace(feature),
     replace_face: (feature) => editReplaceFace(feature),
     move_face: (feature) => editMoveFace(feature),
+    full_round: (feature) => editFullRound(feature),
     wrap: (feature) => editWrap(feature),
     combine: (feature) => editCombine(feature),
     chamfer: (feature) => editChamfer(feature),

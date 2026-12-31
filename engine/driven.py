@@ -556,10 +556,11 @@ class DrivenMixin:
                 plain[own] = state[own]
 
     def _split_common(self, obj, kind, plain, table, settle):
-        """Un congé (une coque) ordinaire reçoit des valeurs par élément :
+        """Un congé (une coque) ordinaire reçoit des valeurs par élément, ou
+        la coque se ferme :
         l'équation de sa valeur commune passe dans ``table``."""
         common, own, prop = _SPLITS[kind]
-        if not plain.get(own):
+        if not plain.get(own) and plain.get("closed") is not True:
             return
         native = self._expression_map(obj).get(prop)
         if isinstance(plain.get(common), str):

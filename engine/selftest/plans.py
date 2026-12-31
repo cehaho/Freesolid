@@ -537,3 +537,113 @@ def p240_esquisse_sur_face_courbe(self, mark, report, etat):
     drilled = dispatch(self, "add_hole", {
         "diameter": 3, "face": flat, "points": [list(centre)]})
     report["p240_face_plane_acceptee"] = drilled.get("ok") is True
+
+
+def p472_extrusion_depuis_un_sommet(self, mark, report, etat):
+    mark("p472: extrusion qui part d'un sommet")
+    do, edit, rank, row = _outils(self)
+
+    def reach(name):
+        box = self._doc.getObject(name).AddSubShape.BoundBox
+        return round(box.ZMin, 6), round(box.ZMax, 6)
+
+    def made(op, *shape, **params):
+        sketch = _sketch(self, shape)
+        answer = do(op, sketch=sketch, **params)
+        if answer is not True:
+            do("delete_feature", feature=sketch)
+            return answer
+        return self._thin_owner(self._require_body().Tip).Name
+
+    # Un bloc 40×40×10 ; les esquisses restent sous lui.
+    self.new_part("Départ d'un sommet")
+    self.add_pad(10, sketch=_sketch(self, (0, 0, 40, 40)))
+    block = self._require_body().Tip
+    corner = [40, 40, 10]
+    if not self.ping()["extrude_start"]:
+        report["p472_refus_ancien_freecad"] = "26.3" in str(made(
+            "add_pad", 5, 5, 10, 10, length=5, start="sommet",
+            start_vertex=corner))
+        return
+
+    pad = made("add_pad", 5, 5, 10, 10, length=5, start="sommet",
+               start_vertex=corner)
+    state = row(pad)["extrude"]
+    report["p472_part_du_sommet"] = (
+        reach(pad) == (10, 15) and state["start"] == "sommet"
+        and state["start_vertex"] == corner and state["start_face"] is None)
+    tip = self.feature_drag_info(pad)["drag"]["point"]
+    report["p472_fleche"] = _near(tip[2], 15)
+
+    # Dans l'autre sens, des deux côtés, en plan milieu.
+    ways = []
+    for values, wanted in (
+            ({"reversed": True}, (5, 10)),
+            ({"reversed": False, "midplane": True}, (7.5, 12.5)),
+            ({"midplane": False, "cond2": "borgne", "length2": 2}, (8, 15)),
+            ({"cond2": None}, (10, 15))):
+        ways.append(edit(pad, **values) is True and reach(pad) == wanted)
+    report["p472_sens"] = all(ways)
+
+    # Le bloc change de hauteur : elle suit son sommet.
+    grown = edit(block.Name, length=16) is True and reach(pad) == (16, 21)
+    back = edit(block.Name, length=10) is True and reach(pad) == (10, 15)
+    report["p472_suit_la_piece"] = grown and back
+
+    # Un autre sommet, une distance, l'esquisse, et retour.
+    moved = edit(pad, start_vertex=[0, 0, 0]) is True and reach(pad) == (0, 5)
+    away = (edit(pad, start="distance", start_offset=12) is True
+            and reach(pad) == (12, 17))
+    none = edit(pad, start="esquisse") is True and reach(pad) == (0, 5)
+    lone = [o for o in self._thin_helpers(self._doc.getObject(pad))
+            if getattr(o, "FreeSolidArrival", "")]
+    again = (edit(pad, start="sommet", start_vertex=corner) is True
+             and reach(pad) == (10, 15))
+    report["p472_reedition"] = moved and away and none and not lone and again
+
+    # Départ et arrivée à un sommet ; le long d'un axe ; un enlèvement ;
+    # une paroi à extrémités fermées.
+    both = made("add_pad", 20, 20, 25, 25, start="sommet",
+                start_vertex=corner, cond="sommet", vertex=[10, 10, 15])
+    report["p472_d_un_sommet_a_l_autre"] = (
+        isinstance(both, str) and self._doc.getObject(both) is not None
+        and reach(both) == (10, 15))
+    along = made("add_pad", 30, 5, 35, 10, length=5, axis="Z",
+                 start="sommet", start_vertex=corner)
+    report["p472_le_long_d_un_axe"] = reach(along) == (10, 15)
+    cut = made("add_pocket", 20, 5, 25, 10, length=4, start="sommet",
+               start_vertex=corner, bodies=[])
+    report["p472_enlevement"] = reach(cut) == (6, 10)
+    box = made("add_pad", 5, 25, 15, 35, length=10, start="sommet",
+               start_vertex=corner,
+               thin={"thickness": 1, "reversed": True, "caps": 1})
+    inside = self._require_body().Shape.isInside(
+        self._app().Vector(10, 30, 15), 1e-6, True)
+    report["p472_extremites_fermees"] = (
+        isinstance(box, str) and not inside
+        and self._require_body().Shape.isInside(
+            self._app().Vector(10, 30, 10.5), 1e-6, True))
+
+    # Refus ; annuler ; supprimées, elles emportent leur plan caché.
+    before = len(self._doc.Objects)
+    refused = (
+        made("add_pad", 0, 0, 5, 5, length=5, start="sommet"),
+        made("add_pad", 0, 0, 5, 5, length=5, start="sommet",
+             start_vertex=corner, merge=False),
+        made("add_pad", 0, 0, 5, 5, start="sommet", start_vertex=corner,
+             cond="corps"))
+    report["p472_refus"] = (
+        "sommet de départ" in str(refused[0])
+        and "nouveau corps" in str(refused[1])
+        and "corps d'arrivée" in str(refused[2])
+        and len(self._doc.Objects) == before)
+    edit(cut, length=6)
+    self.undo()
+    report["p472_annuler"] = (reach(cut) == (6, 10)
+                              and not self.rebuild_errors()["errors"])
+    for name in (box, cut, along, both, pad):
+        do("delete_feature", feature=name)
+    report["p472_supprimees_sans_reste"] = (
+        not [o.Name for o in self._doc.Objects
+             if getattr(o, "FreeSolidArrival", "")]
+        and _near(self._require_body().Shape.Volume, 16000))

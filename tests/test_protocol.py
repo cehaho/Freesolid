@@ -532,6 +532,7 @@ def test_ops_snapshot_keys():
             "add_draft",
             "add_fill_pattern",
             "add_fillet",
+            "add_full_round",
             "add_graph_feature",
             "add_groove",
             "add_helix",

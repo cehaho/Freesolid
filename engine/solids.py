@@ -1023,9 +1023,10 @@ class SolidsMixin:
 
     def _apply_extrude(self, obj, kind, tip, vertex=None, to_body=None,
                        start=None, start_offset=None, start_face=None,
-                       **params):
+                       start_vertex=None, **params):
         """Pose les propriétés calculées par ``engine.extrude``. Renvoie
-        l'objet caché de l'arrivée (sommet, corps), dans une liste."""
+        les objets cachés du départ (sommet) et de l'arrivée (sommet,
+        corps)."""
         from engine.kernel import KernelError
         from engine.extrude import ARRIVALS, ExtrudeError, extrude_settings
         try:
@@ -1047,16 +1048,19 @@ class SolidsMixin:
                         "jusqu'à la face : la pièce n'a pas encore de face")
                 value = (tip, ["Face{}".format(int(value) + 1)])
             setattr(obj, name, value)
-        for name, value in self._start_props(obj, tip, start, start_offset,
-                                             start_face).items():
-            setattr(obj, name, value)
-        if props.get("Offset"):
-            self._set_face_offset(obj, props["Offset"])
         cond = params.get("cond")
-        if cond not in ARRIVALS:
-            return []
         if cond == "corps" and to_body is None:
             raise KernelError("jusqu'au corps : cliquez le corps d'arrivée")
+        for name, value in self._start_props(
+                obj, tip, start, start_offset, start_face,
+                start_vertex).items():
+            setattr(obj, name, value)
+        departure = self._departure_of(obj)
+        helpers = [] if departure is None else [departure]
+        if props.get("Offset"):
+            self._set_face_offset(obj, props["Offset"])
+        if cond not in ARRIVALS:
+            return helpers
         try:
             helper, links = self._arrival_helper(
                 obj, tip, vertex, to_body if cond == "corps" else None)
@@ -1068,7 +1072,7 @@ class SolidsMixin:
             self._remove_all([h for h in self._thin_helpers(obj)
                               if getattr(h, "FreeSolidArrival", "")])
             raise
-        return [helper]
+        return helpers + [helper]
 
     #: Décalage demandé avant la face d'arrivée (négatif : au-delà).
     _FACE_OFFSET = "FreeSolidFaceOffset"
@@ -1258,12 +1262,13 @@ class SolidsMixin:
             props["UpToFace"] = (base, ["Face{}".format(face + 1)])
         cond = state["cond"]
         base = getattr(obj, "BaseFeature", None)
-        if {"start", "start_offset", "start_face"} & set(ends):
-            start = {key: ends.get(key, was[key]) for key in
-                     ("start", "start_offset", "start_face")}
+        keys = ("start", "start_offset", "start_face", "start_vertex")
+        if set(keys) & set(ends):
+            start = {key: ends.get(key, was[key]) for key in keys}
             props.update(self._start_props(
                 obj, base, start["start"], start["start_offset"],
-                start["start_face"] if start["start"] == "face" else None))
+                start["start_face"] if start["start"] == "face" else None,
+                start["start_vertex"]))
         for key, name in (("vertex", "sommet"), ("to_body", "corps")):
             if ends.get(key) is not None and cond != name:
                 raise KernelError("arrivée : la condition de fin ne prend "
@@ -2874,11 +2879,16 @@ class SolidsMixin:
                 "axe inconnu « {} » — attendu X, Y ou Z".format(axis))
         return self._origin_feature(role, body)
 
-    def _pattern_direction(self, axis, edge):
+    def _pattern_direction(self, axis, edge, edge_body=None, circular=False):
         """Direction d'une répétition : arête droite de la pièce (numéro
-        d'arête 0-based), sinon axe d'origine."""
+        d'arête 0-based), ou du corps ``edge_body``, sinon axe d'origine.
+        ``circular`` : l'axe d'une arête ronde de ce corps convient."""
         from engine.kernel import KernelError
         if edge is not None:
+            body, other = self._require_body(), self._edge_body(edge_body)
+            if other is not body:
+                return (self._other_edge_line(edge, other, body, circular),
+                        [""])
             tip = self._require_body().Tip
             if tip is None:
                 raise KernelError("aucune arête : la pièce est vide")
@@ -2890,7 +2900,8 @@ class SolidsMixin:
     def add_linear_pattern(self, length, count, axis="X", features=None,
                            edge=None, spacing=False, reversed=False,
                            length2=None, count2=None, axis2=None, edge2=None,
-                           reversed2=False, scope=None, skip=None):
+                           reversed2=False, scope=None, skip=None,
+                           edge_body=None):
         """Réseau linéaire d'une ou plusieurs fonctions le long d'un axe
         ou d'une arête droite — et, avec ``count2``, d'une deuxième
         direction (``axis2`` ou ``edge2``, ``length2``) : un quadrillage.
@@ -2900,10 +2911,11 @@ class SolidsMixin:
         ``features`` : noms des fonctions à répéter. Absent : la dernière
         fonction additive ou soustractive. ``scope`` : corps concernés,
         voir ``_transform``. ``skip`` : occurrences à sauter
-        (``engine/skipinstances.py``).
+        (``engine/skipinstances.py``). ``edge_body`` : le corps de ``edge``,
+        s'il n'est pas l'actif ; la répétition suit cette arête.
         """
         from engine.kernel import KernelError
-        direction = self._pattern_direction(axis, edge)
+        direction = self._pattern_direction(axis, edge, edge_body)
         occurrences = int(count)
         if occurrences < 2:
             raise KernelError("au moins 2 occurrences")
@@ -2947,7 +2959,8 @@ class SolidsMixin:
                                features=features, scope=scope)
 
     def add_polar_pattern(self, count, angle=360.0, axis="Z", features=None,
-                          edge=None, reversed=False, scope=None, skip=None):
+                          edge=None, reversed=False, scope=None, skip=None,
+                          edge_body=None):
         """Réseau circulaire d'une ou plusieurs fonctions autour d'un
         axe d'origine, d'une arête droite ou de l'axe d'une arête
         circulaire (``edge``).
@@ -2955,10 +2968,12 @@ class SolidsMixin:
         ``features`` : noms des fonctions à répéter. Absent : la dernière
         fonction additive ou soustractive du corps actif. ``scope`` :
         corps concernés, voir ``_transform``. ``skip`` : occurrences à
-        sauter (``engine/skipinstances.py``).
+        sauter (``engine/skipinstances.py``). ``edge_body`` : le corps de
+        ``edge``, s'il n'est pas l'actif ; la répétition suit cette arête.
         """
         from engine.kernel import KernelError
-        axis_ref = self._pattern_direction(axis, edge)
+        axis_ref = self._pattern_direction(axis, edge, edge_body,
+                                           circular=True)
         occurrences = int(count)
         if occurrences < 2:
             raise KernelError("au moins 2 occurrences")
@@ -2979,7 +2994,8 @@ class SolidsMixin:
                       "PartDesign::Mirrored")
     #: Clés de ``set_params`` qu'une répétition re-choisit (``count2``,
     #: soit ``Occurrences2``, en plus, à l'activation de la direction 2).
-    _PATTERN_PICKS = ("features", "axis", "edge", "reversed", "plane",
+    _PATTERN_PICKS = ("features", "axis", "edge", "edge_body", "reversed",
+                      "plane",
                       "mirror_face", "mirror_datum",
                       "mode", "dir2", "axis2", "edge2", "reversed2",
                       "length2", "skip")
@@ -3021,11 +3037,12 @@ class SolidsMixin:
         except Exception:  # noqa: BLE001
             return None
 
-    def _pattern_link_state(self, link, base):
+    def _pattern_link_state(self, link, base, owner=None):
         """Direction ou axe d'une répétition : ``{"axis": "X", "edge":
         None}`` pour un axe d'origine, ``"datum:Axe1"`` et son
         ``axis_label`` pour un axe de référence, ``{"axis": None, "edge": n}`` pour
-        une arête de la pièce à son rang (None si elle n'y est plus)."""
+        une arête de la pièce à son rang (None si elle n'y est plus) ;
+        d'un autre corps que celui d'``owner``, avec ``edge_body``."""
         axes = {role: axis for axis, role in self._AXIS_ROLES.items()}
         try:
             target, subs = link
@@ -3037,6 +3054,9 @@ class SolidsMixin:
         datum = self._datum_axis_state(target)
         if datum is not None:
             return {"axis": datum[0], "edge": None, "axis_label": datum[1]}
+        other = self._other_edge_state(target, owner)
+        if other is not None:
+            return {"axis": None, **other}
         subs = list(subs) if isinstance(subs, (list, tuple)) else [subs]
         return {"axis": None, "edge": self._element_at_rank(
             base, target, subs[0] if subs else "")}
@@ -3067,7 +3087,7 @@ class SolidsMixin:
             return state
         linear = obj.TypeId == "PartDesign::LinearPattern"
         state.update(self._pattern_link_state(
-            obj.Direction if linear else obj.Axis, base))
+            obj.Direction if linear else obj.Axis, base, obj))
         state["reversed"] = bool(obj.Reversed)
         state["skip"] = self._skip_state(obj)
         if linear:
@@ -3086,11 +3106,18 @@ class SolidsMixin:
                     state["axis2_label"] = second["axis_label"]
         return state
 
-    def _pattern_link_at(self, obj, axis, edge):
+    def _pattern_link_at(self, obj, axis, edge, edge_body=None):
         """Direction re-choisie au rang : une arête droite de la pièce à
-        son rang (sa base), sinon un axe d'origine."""
+        son rang (sa base), ou du corps ``edge_body``, sinon un axe
+        d'origine."""
         from engine.kernel import KernelError
         if edge is not None:
+            body = obj.getParentGeoFeatureGroup()
+            other = self._edge_body(edge_body) if edge_body else body
+            if other is not body:
+                return (self._other_edge_line(
+                    edge, other, body,
+                    obj.TypeId == "PartDesign::PolarPattern", obj), [""])
             base = self._pattern_base(obj)
             edges = base.Shape.Edges if base is not None else []
             if type(edge) is not int or not 0 <= edge < len(edges):
@@ -3170,7 +3197,8 @@ class SolidsMixin:
                 put("Mode", mode)
         if "axis" in picks or "edge" in picks:
             link = self._pattern_link_at(obj, picks.get("axis") or "X",
-                                         picks.get("edge"))
+                                         picks.get("edge"),
+                                         picks.get("edge_body"))
             put("Direction" if linear else "Axis", link)
         if "reversed" in picks:
             put("Reversed", flag("reversed"))
@@ -3239,12 +3267,13 @@ class SolidsMixin:
             raise KernelError("indiquez la distance de la direction 2")
 
     def add_thickness(self, face=None, thickness=None, faces=None,
-                      outward=False, thicknesses=None):
+                      outward=False, thicknesses=None, closed=False):
         """Coque : évide la pièce, les faces choisies deviennent des
         ouvertures. Vers l'intérieur par défaut ; ``outward`` ajoute
         l'épaisseur à l'extérieur (la pièce d'origine devient le vide).
         ``thicknesses`` : l'épaisseur propre de certaines faces,
-        ``[{"face": id, "thickness": e}]`` (multishell.py)."""
+        ``[{"face": id, "thickness": e}]`` ; ``closed`` : aucune face
+        ouverte, un vide enfermé (multishell.py)."""
         from engine.kernel import (
             KernelError,
             label_for_type,
@@ -3253,14 +3282,16 @@ class SolidsMixin:
         picked = [int(f) for f in (faces or [])]
         if not picked and face is not None:
             picked = [int(face)]
-        if not picked:
+        if closed and picked:
+            raise KernelError("coque fermée : aucune face à ouvrir")
+        if not picked and not closed:
             raise KernelError(
                 "coque : cliquez au moins une face à ouvrir")
         if thickness is None or float(thickness) <= 0:
             raise KernelError("coque : épaisseur invalide")
-        if thicknesses:
+        if thicknesses or closed:
             tree = self._add_multi_shell(picked, thickness, thicknesses,
-                                         outward)
+                                         outward, closed)
             if tree is not None:
                 return tree
         body = self._require_body()

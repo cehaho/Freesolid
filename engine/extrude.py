@@ -35,7 +35,7 @@ ARRIVALS = ("sommet", "corps")
 
 #: Départ client -> ``StartType`` (FreeCAD 26.3 et après).
 START_TYPES = {"esquisse": "Profile plane", "distance": "Offset",
-               "face": "Reference"}
+               "face": "Reference", "sommet": "Reference"}
 
 
 class ExtrudeError(ValueError):
@@ -69,7 +69,7 @@ def _side(kind, cond, length, face, offset, taper, suffix):
 def start_settings(start="esquisse", offset=0.0, face=None):
     """Départ d'une extrusion : ``{StartType, StartOffset}``, et
     ``StartReference`` (numéro de face à résoudre) quand elle part d'une
-    face. La distance se compte dans le sens de l'extrusion ; négative,
+    face ; d'un sommet, le noyau pose le plan caché qui le porte. La distance se compte dans le sens de l'extrusion ; négative,
     elle recule derrière l'esquisse."""
     start = start or "esquisse"
     if start not in START_TYPES:
@@ -86,8 +86,10 @@ def start_settings(start="esquisse", offset=0.0, face=None):
 
 def start_state(props):
     """``(départ, distance)`` d'après ``StartType`` et ``StartOffset`` ;
-    absents (FreeCAD 1.1) : depuis l'esquisse."""
-    names = {value: key for key, value in START_TYPES.items()}
+    absents (FreeCAD 1.1) : depuis l'esquisse. Un sommet se lit « face » :
+    le noyau, qui voit son plan caché, le dit (``_start_state``)."""
+    names = {value: key for key, value in START_TYPES.items()
+             if key != "sommet"}
     start = names.get(props.get("StartType"), "esquisse")
     return start, (float(props.get("StartOffset") or 0.0)
                    if start == "distance" else 0.0)
@@ -192,8 +194,8 @@ def extrude_options(kind, cond="borgne", midplane=False, reversed=False,
 def check_new_body(cond="borgne", cond2=None, start=None):
     """Extrusion qui ouvre un nouveau corps : rien n'arrête un « jusqu'à »
     (pas de solide avant elle), seules les profondeurs borgnes valent ; ni
-    face d'où partir."""
-    if start == "face":
+    face ni sommet d'où partir."""
+    if start in ("face", "sommet"):
         raise ExtrudeError(
             "nouveau corps : départ depuis l'esquisse ou à une distance")
     if (cond or "borgne") != "borgne" or cond2 not in (None, "borgne"):

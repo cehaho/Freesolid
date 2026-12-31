@@ -1,5 +1,5 @@
 """Départ et arrivée d'une extrusion qui demandent un objet : partir d'une
-face ou à une distance de l'esquisse, s'arrêter à un sommet ou à un autre
+face, d'un sommet ou à une distance de l'esquisse, s'arrêter à un sommet ou à un autre
 corps.
 
 Un sommet est porté par un plan caché, parallèle à l'esquisse ; un corps,
@@ -8,7 +8,10 @@ FreeCAD 26.3. Les imports FreeCAD restent dans les méthodes ;
 ``engine.extrude`` traduit les mots du client.
 """
 
+#: Sur l'objet caché : « sommet », « corps », ou ``_DEPARTURE``, le plan du
+#: sommet d'où part l'extrusion.
 _ARRIVAL_PROP = "FreeSolidArrival"
+_DEPARTURE = "départ"
 
 #: Côté de la grille de points qui cherche les faces d'un corps d'arrivée.
 _GRID = 6
@@ -37,14 +40,14 @@ class ExtrudeEndsMixin:
 
     #: Ce que ``set_params`` sort des cotes d'une extrusion.
     _EXTRUDE_END_KEYS = ("vertex", "to_body", "start", "start_offset",
-                         "start_face")
+                         "start_face", "start_vertex")
 
     # -- départ -------------------------------------------------------------
 
-    def _start_props(self, obj, base, start, offset, face):
+    def _start_props(self, obj, base, start, offset, face, vertex=None):
         """Propriétés FreeCAD du départ, ``{}`` si cette version n'en a pas
         et que l'extrusion part de son esquisse. ``base`` : la pièce dont
-        ``face`` est une face."""
+        ``face`` est une face, ``vertex`` un sommet."""
         from engine.kernel import KernelError, parse_user_number
         from engine.extrude import ExtrudeError, start_settings
         number = (parse_user_number(offset) if isinstance(offset, str)
@@ -63,6 +66,13 @@ class ExtrudeEndsMixin:
                 return {}
             raise KernelError(
                 "départ de l'extrusion : FreeCAD {} requis".format("26.3"))
+        if start == "sommet":
+            helper = self._vertex_plane(
+                obj, base, vertex, _DEPARTURE, "Plan de départ",
+                "départ : la pièce n'a pas encore de sommet",
+                "départ : cliquez le sommet de départ")
+            props["StartReference"] = (helper, [""])
+            return props
         rank = props.pop("StartReference", None)
         if rank is None:
             props["StartReference"] = None
@@ -86,19 +96,45 @@ class ExtrudeEndsMixin:
         return props
 
     def _start_state(self, obj):
-        """``{start, start_offset, start_face}`` d'une extrusion."""
+        """``{start, start_offset, start_face, start_vertex}`` d'une
+        extrusion."""
         import re
         from engine.extrude import start_state
         offset = getattr(obj, "StartOffset", 0.0)
         start, value = start_state({
             "StartType": getattr(obj, "StartType", None),
             "StartOffset": getattr(offset, "Value", offset)})
+        helper = self._departure_of(obj)
+        if helper is not None:
+            return {"start": "sommet", "start_offset": 0.0,
+                    "start_face": None,
+                    "start_vertex": self._helper_vertex(helper)}
         face = None
         link = getattr(obj, "StartReference", None) if start == "face" else None
         if link and link[0] is getattr(obj, "BaseFeature", None):
             found = re.search(r"Face(\d+)$", str((link[1] or [""])[0]))
             face = int(found.group(1)) - 1 if found else None
-        return {"start": start, "start_offset": value, "start_face": face}
+        return {"start": start, "start_offset": value, "start_face": face,
+                "start_vertex": None}
+
+    @staticmethod
+    def _departure_of(obj):
+        """Le plan caché du sommet d'où part ``obj``, ou None."""
+        if str(getattr(obj, "StartType", "")) != "Reference":
+            return None
+        link = getattr(obj, "StartReference", None)
+        helper = link[0] if link else None
+        return (helper if getattr(helper, _ARRIVAL_PROP, "") == _DEPARTURE
+                else None)
+
+    def _helper_vertex(self, helper):
+        """Les coordonnées du sommet que porte un plan caché, ou None."""
+        try:
+            target, name = self._flat_support(helper)[-1]
+            point = target.Shape.getElement(name).Point
+            return [round(float(c), 9) for c in point]
+        except Exception:  # noqa: BLE001 — le sommet a disparu
+            return None
 
     def _start_shift(self, obj, center, normal):
         """Vecteur de l'esquisse à l'endroit d'où part ``obj``, le long de sa
@@ -113,10 +149,13 @@ class ExtrudeEndsMixin:
                 sign = -sign
             return way * (sign * float(obj.StartOffset.Value))
         if kind == "Reference" and getattr(obj, "StartReference", None):
-            base, subs = obj.StartReference
-            face = base.Shape.getElement(subs[0])
-            return way * ((face.CenterOfMass - center).dot(normal)
-                          / way.dot(normal))
+            helper = self._departure_of(obj)
+            if helper is not None:
+                point = helper.Placement.Base
+            else:
+                base, subs = obj.StartReference
+                point = base.Shape.getElement(subs[0]).CenterOfMass
+            return way * ((point - center).dot(normal) / way.dot(normal))
         return normal * 0.0
 
     # -- arrivée ------------------------------------------------------------
@@ -144,12 +183,7 @@ class ExtrudeEndsMixin:
                 state["to_body"] = {"name": other.Name,
                                     "label": self._body_title(other)}
             return state
-        try:
-            target, name = self._flat_support(helper)[-1]
-            point = target.Shape.getElement(name).Point
-            state["vertex"] = [round(float(c), 9) for c in point]
-        except Exception:  # noqa: BLE001 — le sommet a disparu
-            pass
+        state["vertex"] = self._helper_vertex(helper)
         return state
 
     @staticmethod
@@ -164,25 +198,11 @@ class ExtrudeEndsMixin:
         ``_drop_unused_arrivals`` l'ôte."""
         from engine.kernel import KernelError
         body = obj.getParentGeoFeatureGroup()
-        sketch = self._profile_sketch(obj)
         if to_body is None:
-            shape = getattr(base, "Shape", None)
-            if base is None or shape is None or shape.isNull():
-                raise KernelError(
-                    "jusqu'au sommet : la pièce n'a pas encore de sommet")
-            if not isinstance(vertex, (list, tuple)) or len(vertex) != 3:
-                raise KernelError(
-                    "jusqu'au sommet : cliquez le sommet d'arrivée")
-            if sketch is None:
-                raise KernelError(
-                    "cette fonction n'a pas d'esquisse pour profil")
-            rank = self._nearest_vertex(shape, vertex)
-            helper = self._new_arrival(body, "PartDesign::Plane", "sommet",
-                                       "Plan d'arrivée", obj)
-            helper.AttachmentSupport = [
-                (sketch, ""), (base, "Vertex{}".format(rank + 1))]
-            helper.MapMode = "ParallelPlane"
-            helper.recompute()
+            helper = self._vertex_plane(
+                obj, base, vertex, "sommet", "Plan d'arrivée",
+                "jusqu'au sommet : la pièce n'a pas encore de sommet",
+                "jusqu'au sommet : cliquez le sommet d'arrivée")
             return helper, {"UpToFace": (helper, [""])}
         other = self._listed_body(to_body)
         if other is body:
@@ -197,6 +217,29 @@ class ExtrudeEndsMixin:
         helper.recompute()
         return helper, {"UpToShape": [(helper, "")]}
 
+    def _vertex_plane(self, obj, base, vertex, kind, label, no_part,
+                      no_pick):
+        """Le plan caché, parallèle à l'esquisse de ``obj``, qui passe par
+        le sommet de ``base`` le plus proche de ``vertex``. ``no_part`` et
+        ``no_pick`` : les refus sans pièce, sans sommet cliqué."""
+        from engine.kernel import KernelError
+        shape = getattr(base, "Shape", None)
+        if base is None or shape is None or shape.isNull():
+            raise KernelError(no_part)
+        if not isinstance(vertex, (list, tuple)) or len(vertex) != 3:
+            raise KernelError(no_pick)
+        sketch = self._profile_sketch(obj)
+        if sketch is None:
+            raise KernelError("cette fonction n'a pas d'esquisse pour profil")
+        rank = self._nearest_vertex(shape, vertex)
+        helper = self._new_arrival(obj.getParentGeoFeatureGroup(),
+                                   "PartDesign::Plane", kind, label, obj)
+        helper.AttachmentSupport = [
+            (sketch, ""), (base, "Vertex{}".format(rank + 1))]
+        helper.MapMode = "ParallelPlane"
+        helper.recompute()
+        return helper
+
     def _new_arrival(self, body, type_id, kind, label, owner):
         tip = body.Tip
         helper = self._new_thin_helper(body, type_id, "Arrival", label)
@@ -210,12 +253,13 @@ class ExtrudeEndsMixin:
         return helper
 
     def _drop_unused_arrivals(self, obj):
-        """Les objets d'arrivée que ``obj`` ne prend plus partent."""
+        """Les objets de départ et d'arrivée que ``obj`` ne prend plus
+        partent."""
         if not hasattr(obj, "getParentGeoFeatureGroup"):
             return False
-        used = self._arrival_of(obj)
+        used = (self._arrival_of(obj), self._departure_of(obj))
         stale = [h for h in self._thin_helpers(obj)
-                 if getattr(h, _ARRIVAL_PROP, "") and h is not used]
+                 if getattr(h, _ARRIVAL_PROP, "") and h not in used]
         for helper in stale:
             for prop, empty in (("UpToFace", None), ("UpToShape", [])):
                 link = getattr(obj, prop, None)

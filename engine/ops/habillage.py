@@ -1,8 +1,9 @@
 """Habillage : congé, chanfrein, coque, dépouille, chanfrein de sommet,
-déplacement de face.
+déplacement de face, congé plein.
 
 Méthodes : solids.py, multifillet.py, multishell.py, vertexchamfer.py,
-moveface.py (géométrie dans facemove.py).
+moveface.py (géométrie dans facemove.py), roundface.py (géométrie dans
+fullround.py).
 """
 
 from engine.ops._base import Op, Req
@@ -85,11 +86,12 @@ OPS = (
        replay=_rejouer_chanfrein),  # edges et faces, ou face
     # face (une) ou faces (plusieurs) ; outward : coque vers l'extérieur ;
     # thicknesses : l'épaisseur propre de certaines faces,
-    # [{face, thickness}].
+    # [{face, thickness}] ; closed : aucune face ouverte.
     Op("add_thickness", Req(("thickness", float),
                             optional={"face": int, "faces": list,
                                       "outward": bool,
-                                      "thicknesses": list}),
+                                      "thicknesses": list,
+                                      "closed": bool}),
        undo=True, preview=True, creates="PartDesign::Thickness", indexed=True,
        replay=_rejouer_coque),
     # face (une) ou faces (plusieurs) ; plan neutre : un plan d'origine
@@ -110,6 +112,10 @@ OPS = (
         "mode": str, "distance": float, "dx": float, "dy": float,
         "dz": float, "axis": str, "edge": int, "angle": float,
         "tangent": bool}), undo=True, preview=True,
+       no_replay="forme figée (FrozenShape), pas get_params"),
+    # Un flanc, la face centrale, l'autre flanc.
+    Op("add_full_round", Req(("side1", list), ("center", list),
+                             ("side2", list)), undo=True, preview=True,
        no_replay="forme figée (FrozenShape), pas get_params"),
     Op("edit_vertex_chamfer", Req(("feature", str), ("distances", list)),
        undo=True),

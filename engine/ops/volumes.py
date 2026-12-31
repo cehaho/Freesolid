@@ -8,7 +8,7 @@ extrudeends.py, extrudeaxis.py, wrap.py (géométrie dans wrapgeom.py).
 from engine.ops._base import Op, Req
 
 #: Conditions de fin d'extrusion communes au bossage et à l'enlèvement.
-_EXTRUDE_OPTIONAL = {"cond": str, "face": int, "offset": float, "taper": float, "midplane": bool, "reversed": bool, "cond2": str, "length2": float, "face2": int, "offset2": float, "taper2": float, "sketch": str, "thin": dict, "vertex": list, "to_body": str, "start": str, "start_offset": float, "start_face": int, "axis": str}
+_EXTRUDE_OPTIONAL = {"cond": str, "face": int, "offset": float, "taper": float, "midplane": bool, "reversed": bool, "cond2": str, "length2": float, "face2": int, "offset2": float, "taper2": float, "sketch": str, "thin": dict, "vertex": list, "to_body": str, "start": str, "start_offset": float, "start_face": int, "start_vertex": list, "axis": str}
 #: axis : la direction, edge:<n> (arête droite de la pièce) | datum:<nom> |
 #: X | Y | Z ; absente, la normale de l'esquisse (engine/extrudeaxis.py).
 

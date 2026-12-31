@@ -138,6 +138,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { id: "btn-draft", tab: "features" },
     { id: "btn-vertex-chamfer", tab: "features" },
     { id: "btn-move-face", tab: "features" },
+    { id: "btn-full-round", tab: "features" },
     { id: "btn-linpattern", tab: "features" },
     { id: "btn-polpattern", tab: "features" },
     { id: "btn-mirror", tab: "features" },
@@ -1064,7 +1065,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Le compte du NOYAU seul. La palette vient de `graphPaletteItems(FEATURES)`
   // et un plugin y ajoute les siennes : avec un plugin installé, c'est plus.
   // Ajouter une fonction au noyau doit faire bouger ce nombre — c'est le but.
-  const PALETTE_NOYAU = 58;
+  const PALETTE_NOYAU = 59;
   if (paletteState.count !== PALETTE_NOYAU) {
     errors.push("N005 : palette " + paletteState.count
       + " items (attendu " + PALETTE_NOYAU + " sans plugin)");
@@ -1341,7 +1342,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Le bouton a quitté la barre : il reste dans le DOM, masqué.
   // click() exige un élément visible ; le clic programmatique suffit.
   await page.$eval("#btn-selftest", (el) => el.click());
-  // 250 à 440 s selon le runner (2026-12-31), et le selftest grandit.
+  // 340 à 440 s selon le runner (2026-12-31), et le selftest grandit.
   try {
     await page.waitForFunction(
       () => {
@@ -1350,10 +1351,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         return text.startsWith("Autotest") && !text.includes("en cours");
       },
       null,
-      { timeout: 600000 },
+      { timeout: 660000 },
     );
   } catch {
-    errors.push("Autotest : statut jamais prêt après 600 s (« "
+    errors.push("Autotest : statut jamais prêt après 660 s (« "
       + await status() + " »)");
   }
   const selftestStatus = await status();

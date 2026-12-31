@@ -1,5 +1,6 @@
 // Fonctions — déplacer des faces : les décaler, les glisser, les tourner.
 // Leurs voisines se prolongent ; utile surtout sur une pièce importée.
+// Et le congé plein : une face remplacée par un arrondi tangent à trois faces.
 //
 // Création et réédition ont le même panneau. `state` : les réglages de la
 // fonction (`move_face`), vide à la création. Les paramètres de la création
@@ -106,7 +107,68 @@ export function moveFaceZone(state) {
   };
 }
 
+/** Un congé plein : ses trois faces, dans l'ordre des clics. */
+const ROUND_ZONES = [
+  ["side1", "Première face latérale", "Cliquez un flanc"],
+  ["center", "Face centrale", "Puis la face à remplacer par l'arrondi"],
+  ["side2", "Seconde face latérale", "Puis l'autre flanc"],
+];
+
+/** Les trois cases ; `state` : les faces déjà choisies, une liste chacune.
+ *  Une face par case : le moteur y joint les faces tangentes. */
+export function fullRoundGroups(state = {}) {
+  return ROUND_ZONES.map(([key, label, hint]) => ({ label, rows: [
+    { type: "selection", key, accepts: ["face"], hint,
+      value: state[key]?.length ? { kind: "face", face: state[key][0] }
+        : null }] }));
+}
+
+/** Les trois faces → réglages du moteur, ou null. */
+export function fullRoundParams(v) {
+  const faces = ROUND_ZONES.map(([key]) => v[key]?.face);
+  if (!faces.every(Number.isInteger) || new Set(faces).size < 3) return null;
+  return Object.fromEntries(ROUND_ZONES.map(([key], i) => [key, [faces[i]]]));
+}
+
+/** Ce qui manque, dit dans le panneau. */
+export function fullRoundProblem(v) {
+  return ROUND_ZONES.every(([key]) => Number.isInteger(v[key]?.face))
+    ? "Congé plein : choisissez trois faces différentes"
+    : "Congé plein : un flanc, la face centrale, puis l'autre flanc";
+}
+
+/** Les cases d'une réédition : rien ne part si rien n'a changé. */
+export function fullRoundZone(state) {
+  return {
+    groups: fullRoundGroups(state),
+    changed: (v) => {
+      const params = fullRoundParams(v);
+      return params && Object.keys(params).every(
+        (key) => params[key][0] === state[key]?.[0]) ? {} : params;
+    },
+    missing: fullRoundProblem,
+  };
+}
+
 export const FACES = [
+  {
+    button: "btn-full-round",
+    op: "add_full_round",
+    icon: "full_round", title: "Congé plein",
+    dressup: true,
+    groups: (ctx) => {
+      const first = ctx.selection(["face"]);
+      return fullRoundGroups(
+        first?.face != null ? { side1: [first.face] } : {});
+    },
+    note: "Le rayon vient des trois faces. Les faces tangentes suivent.",
+    build: (v) => {
+      const params = fullRoundParams(v);
+      return params && { op: "add_full_round", params };
+    },
+    invalid: (v) => ({ text: fullRoundProblem(v), tone: "guide" }),
+    refresh: "part",
+  },
   {
     button: "btn-move-face",
     op: "add_move_face",

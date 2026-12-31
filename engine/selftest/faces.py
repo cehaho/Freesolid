@@ -1,4 +1,4 @@
-"""Étapes du selftest : déplacer une face.
+"""Étapes du selftest : déplacer une face, congé plein.
 
 Méthodes de ``Kernel`` appelées par ``_etapes()``.
 """
@@ -210,3 +210,167 @@ def p372_deplacer_une_face_dans_l_historique(self, mark, report, etat):
     edit(pad, length=12)
     report["p372_suit"] = (state["faces"] and _near(
         _volume(self), 43 * 480 - math.pi * 108))
+
+
+#: Ce qu'un arrondi de rayon 1 ôte à ses deux coins, par mm de long.
+_ROUND_OFF = (4 - math.pi) / 2
+
+
+def p420_conge_plein(self, mark, report, etat):
+    mark("p420: congé plein sur une nervure ; aperçu, suivi, réédition")
+    run, edit = _tools()(self)
+    self.new_part("Congé plein")
+    self.add_rect_sketch(50, 6)
+    self.add_pad(20)
+    body = self._require_body()
+    pad = body.Tip.Name
+    # Une lame de 6 sur 50, haute de 20 : son dessus s'arrondit à R3.
+    one, top, two = _at(self, (0, -3, 5), (0, 0, 20), (0, 3, 5))
+    picks = {"side1": [one], "center": [top], "side2": [two]}
+    shown = self.preview("add_full_round", picks)
+    report["p420_apercu"] = (bool(shown.get("positions"))
+                             and _near(_volume(self), 6000))
+    out = run("add_full_round", **picks)
+    row = out["result"]["features"][-1]
+    name = row["name"]
+    rounds = [f for f in body.Shape.Faces
+              if type(f.Surface).__name__ == "Cylinder"]
+    # Une seule face ronde : les deux coins se rejoignent sans trait.
+    report["p420_nervure"] = (
+        _near(_volume(self), 6000 - 50 * 9 * _ROUND_OFF)
+        and row["label"].startswith("Congé plein")
+        and row["full_round"] == picks and "move_face" not in row
+        and len(rounds) == 1 and _near(rounds[0].Surface.Radius, 3))
+    edit(pad, length=30)
+    report["p420_suit_la_piece"] = _near(
+        _volume(self), 9000 - 50 * 9 * _ROUND_OFF)
+    edit(pad, length=20)
+    # Réédition : un bout à la place du dessus, entre les mêmes flancs.
+    end = next(i for i, face in enumerate(self._require_doc().getObject(
+        pad).Shape.Faces) if _near(face.CenterOfMass.x, 25))
+    out = edit(name, center=[end])
+    report["p420_reediter"] = out["ok"] and _near(
+        _volume(self), 6000 - 20 * 9 * _ROUND_OFF)
+    before = _volume(self)
+    refused = [edit(name, center=[one]), edit(name, center=[99]),
+               edit(name, side1=[]), edit(name, radius=3)]
+    report["p420_refus"] = (not any(r["ok"] for r in refused)
+                            and _near(_volume(self), before))
+    handle, path = tempfile.mkstemp(suffix=".FCStd")
+    os.close(handle)
+    try:
+        self.save_part(path)
+        self.open_part(path)
+        edit(pad, length=40)
+        report["p420_rouvert"] = _near(
+            _volume(self), 12000 - 40 * 9 * _ROUND_OFF)
+    finally:
+        os.remove(path)
+
+
+def p421_conge_plein_formes(self, mark, report, etat):
+    mark("p421: congé plein : mur, rainure, paroi coudée, anneau, dépouille")
+    import FreeCAD as App
+    import Part
+    vector = App.Vector
+    run, _ = _tools()(self)
+
+    def rounded(shape, *points):
+        """``(réponse, volume gagné, genres des faces rondes)``."""
+        _imported(self, shape)
+        start = _volume(self)
+        one, top, two = _at(self, *points)
+        out = run("add_full_round", side1=[one], center=[top], side2=[two])
+        kinds = {type(f.Surface).__name__ for f
+                 in self._require_body().Shape.Faces} - {"Plane"}
+        return out, _volume(self) - start, kinds
+
+    blade = Part.makeBox(50, 6, 20)
+    sides = ((25, 0, 5), (25, 3, 20), (25, 6, 5))
+    cut = 50 * 9 * _ROUND_OFF
+    # Une nervure entre une semelle et un mur ; de l'autre côté du mur, rien
+    # ne bouge.
+    wall = blade.fuse([Part.makeBox(70, 40, 5, vector(0, -17, -5)),
+                       Part.makeBox(10, 40, 40, vector(50, -17, -5)),
+                       Part.makeBox(10, 6, 20, vector(60, 0, 0))])
+    out, gain, _ = rounded(wall.removeSplitter(), *sides)
+    report["p421_contre_un_mur"] = out["ok"] and _near(gain, -cut)
+    # Contre un bossage rond : la nervure le suit.
+    boss = blade.fuse(Part.makeCylinder(15, 30, vector(60, 3, 0)))
+    out, gain, _ = rounded(boss.removeSplitter(), (20, 0, 5), (20, 3, 20),
+                           (20, 6, 5))
+    report["p421_contre_un_bossage"] = out["ok"] and -cut < gain < -cut * 0.9
+    # Le fond d'une rainure, ouverte d'un côté : de la matière s'ajoute.
+    groove = Part.makeBox(50, 30, 20).cut(
+        Part.makeBox(40, 6, 12, vector(0, 12, 8)))
+    out, gain, _ = rounded(groove, (20, 12, 15), (20, 15, 8), (20, 18, 15))
+    report["p421_rainure"] = out["ok"] and _near(gain, cut * 0.8)
+    # Une paroi coudée, un clic par flanc : cylindres et tore.
+    ring = Part.makeCylinder(20, 15).cut(Part.makeCylinder(15, 15))
+    bent = Part.makeBox(5, 30, 15, vector(15, -30, 0)).fuse([
+        ring.common(Part.makeBox(25, 25, 20)),
+        Part.makeBox(30, 5, 15, vector(-30, 15, 0))]).removeSplitter()
+    out, gain, kinds = rounded(bent, (20, -15, 5), (17.5, -15, 15),
+                               (15, -15, 5))
+    report["p421_paroi_coudee"] = (out["ok"] and "Toroid" in kinds and _near(
+        gain, -(60 + math.pi / 2 * 17.5) * 6.25 * _ROUND_OFF))
+    out, gain, _ = rounded(ring, (20, 0, 5), (17.5, 0, 15), (15, 0, 5))
+    report["p421_anneau"] = out["ok"] and _near(
+        gain, -2 * math.pi * 17.5 * 6.25 * _ROUND_OFF)
+
+    def block(points, way):
+        ring = [vector(*point) for point in points + points[:1]]
+        return Part.Face(Part.makePolygon(ring)).extrude(way)
+
+    # Flancs en dépouille, puis en coin : un cylindre, un cône.
+    draft = block([(0, 0, 0), (0, 8, 0), (0, 6, 20), (0, 2, 20)],
+                  vector(50, 0, 0))
+    out, gain, kinds = rounded(draft, (25, 1, 10), (25, 4, 20), (25, 7, 10))
+    # Chaque coin : le cerf-volant entre le coin et la bille, moins le
+    # secteur de la bille ; le dessus, large de 4, la touche au milieu.
+    corner = math.pi / 2 + math.atan(0.1)
+    radius = 2 * math.tan(corner / 2)
+    gone = 100 * (2 * radius - radius ** 2 * (math.pi - corner) / 2)
+    report["p421_depouille"] = (out["ok"] and kinds == {"Cylinder"}
+                                and _near(gain, -gone))
+    wedge = block([(0, -2, 0), (50, -5, 0), (50, 5, 0), (0, 2, 0)],
+                  vector(0, 0, 20))
+    out, gain, kinds = rounded(wedge, (25, -3.5, 5), (25, 0, 20),
+                               (25, 3.5, 5))
+    report["p421_flancs_en_coin"] = out["ok"] and kinds == {"Cone"}
+    # Trop court, ou bordé d'un congé : refusé, la pièce reste.
+    low = Part.makeBox(50, 20, 8)
+    short, gain, _ = rounded(low, (25, 0, 4), (25, 10, 8), (25, 20, 4))
+    report["p421_refus"] = (not short["ok"] and "trop court" in short["error"]
+                            and _near(gain, 0))
+
+
+def p422_conge_plein_dans_l_historique(self, mark, report, etat):
+    mark("p422: congé plein : fonction glissée avant, suppression, réglages")
+    run, edit = _tools()(self)
+    self.new_part("Congé plein et historique")
+    self.add_rect_sketch(50, 6)
+    self.add_pad(20)
+    body = self._require_body()
+    pad = body.Tip.Name
+    one, top, two = _at(self, (0, -3, 5), (0, 0, 20), (0, 3, 5))
+    tree = run("add_full_round", side1=[one], center=[top],
+               side2=[two])["result"]
+    name = tree["features"][-1]["name"]
+    # Un perçage se pose avant : les faces se retrouvent sur la pièce percée.
+    run("set_tip", feature=pad)
+    side, = _at(self, (0, -3, 5))
+    run("add_hole", diameter=4, through=True, face=side,
+        points=[[0, -3, 8]])
+    run("tip_to_end")
+    left = 6000 - 50 * 9 * _ROUND_OFF - math.pi * 4 * 6
+    report["p422_percage_avant"] = _near(_volume(self), left)
+    # Trop basse pour l'arrondi : la fonction le dit, puis se refait.
+    lower = edit(pad, length=2.5)
+    report["p422_trop_basse"] = not lower["ok"] or any(
+        row["name"] == name and row.get("error")
+        for row in lower["result"]["features"])
+    edit(pad, length=20)
+    report["p422_revient"] = _near(_volume(self), left)
+    run("delete_feature", feature=name)
+    report["p422_supprimer"] = _near(_volume(self), 6000 - math.pi * 24)

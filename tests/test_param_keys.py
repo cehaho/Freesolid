@@ -395,6 +395,7 @@ def test_les_conditions_d_une_extrusion_se_reeditent():
         "taper": 2.0, "offset": 0.0, "cond2": "borgne", "taper2": -3.0,
         "face": None, "alone": True, "vertex": None, "to_body": None,
         "start": "esquisse", "start_offset": 0.0, "start_face": None,
+        "start_vertex": None,
             "axis": None, "axis_label": None, "keep_inside": False}
     kernel.set_params("F", {"cond2": None})
     assert obj.SideType == "One side"

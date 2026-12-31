@@ -22,6 +22,8 @@ AXIS_PREFIX = "datum:"
 AXIS_DEFINITIONS = ("points", "planes", "cylinder", "normal")
 
 AXIS_WALL = "FreeSolidAxisWall"
+#: Sur une ligne cachée : l'arête d'un autre corps qu'elle suit.
+OTHER_EDGE = "AxisOtherEdge"
 _ROUND = ("Part::GeomCylinder", "Part::GeomCone", "Part::GeomToroid")
 
 
@@ -262,6 +264,84 @@ class RefAxisMixin:
         line.Placement = placement
         return True
 
+    # -- l'arête d'un autre corps --------------------------------------------
+
+    def _other_edge_line(self, edge, other, body, circular, owner=None):
+        """Une ligne cachée de ``body`` calée sur l'arête ``edge`` du corps
+        ``other``, qu'elle suit ; ``circular`` : l'axe d'une arête ronde
+        convient aussi. ``owner`` : la répétition qu'on réédite, l'arête est
+        celle du corps à son rang."""
+        from engine.kernel import KernelError
+        source = (other.Tip if owner is None
+                  else self._pattern_source_at(owner, other))
+        edges = source.Shape.Edges if source not in (None, other) else []
+        if type(edge) is not int or not 0 <= edge < len(edges):
+            raise KernelError("arête inconnue : {}".format(edge))
+        used = set(source.OutListRecursive)
+        if body in used or used & set(body.Group):
+            raise KernelError(
+                "« {} » dépend déjà de cette pièce : son arête ne peut pas "
+                "la diriger".format(self._body_title(other)))
+        sub = "Edge{}".format(edge + 1)
+        self._link_line(source, sub, circular)  # refuse une arête courbe
+        for obj in body.Group:
+            link = getattr(obj, OTHER_EDGE, None)
+            if link and link[0] is source and list(link[1]) == [sub]:
+                self._place_other_edge(obj)
+                return obj
+        tip = body.Tip
+        line = body.newObject("PartDesign::Line", "AxisLine")
+        line.addProperty("App::PropertyBool", "FreeSolidAxisTool",
+                         "FreeSolid", "Axe interne d'une fonction")
+        line.addProperty("App::PropertyLinkSubGlobal", OTHER_EDGE,
+                         "FreeSolid", "Arête d'un autre corps")
+        line.FreeSolidAxisTool = True
+        setattr(line, OTHER_EDGE, (source, [sub]))
+        line.MapMode = "Deactivated"
+        line.Visibility = False
+        self._place_other_edge(line)
+        if body.Tip is not tip:
+            body.Tip = tip
+        return line
+
+    def _place_other_edge(self, line):
+        """Cale la ligne cachée sur son arête ; vrai si elle a bougé.
+        L'arête disparue, elle reste où elle était."""
+        App = self._app()
+        link = getattr(line, OTHER_EDGE)
+        try:
+            source, (sub,) = link
+            base, way = self._link_line(source, sub, True)
+        except Exception:  # noqa: BLE001 — l'arête ou sa fonction a disparu
+            return False
+        moved = line.getParentGeoFeatureGroup().getGlobalPlacement(
+            ).inverse().multiply(
+                source.getParentGeoFeatureGroup().getGlobalPlacement())
+        placement = App.Placement(moved.multVec(base), App.Rotation(
+            App.Vector(0, 0, 1), moved.Rotation.multVec(way)))
+        if line.Placement.isSame(placement, 1e-9):
+            return False
+        line.Placement = placement
+        return True
+
+    def _other_edge_state(self, line, owner):
+        """``{edge, edge_body, edge_label}`` d'une ligne calée sur l'arête
+        d'un autre corps (``edge`` None si elle n'y est plus) ; None pour
+        autre chose."""
+        if OTHER_EDGE not in getattr(line, "PropertiesList", ()):
+            return None
+        link = getattr(line, OTHER_EDGE)
+        if not link or not link[1]:
+            return {"edge": None}
+        source, subs = link
+        other = source.getParentGeoFeatureGroup()
+        edge = self._element_at_rank(
+            self._pattern_source_at(owner, other), source, subs[0])
+        if edge is None:
+            return {"edge": None}
+        return {"edge": edge, "edge_body": other.Name,
+                "edge_label": self._body_title(other)}
+
     def _refresh_reference_axes(self):
         """Après une reconstruction : les axes d'une face ronde suivent
         leur face, les lignes cachées leur axe. Vrai si l'un a bougé."""
@@ -282,6 +362,8 @@ class RefAxisMixin:
                     self._frozen_fail(obj, exc)
             elif "AxisDatum" in names and obj.AxisDatum is not None:
                 moved = self._place_datum_line(obj) or moved
+            elif OTHER_EDGE in names:
+                moved = self._place_other_edge(obj) or moved
         return moved
 
     def _refuse_used_axis(self, obj):

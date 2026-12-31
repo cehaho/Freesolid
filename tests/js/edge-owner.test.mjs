@@ -1,10 +1,11 @@
-// Arête d'un autre corps : direction d'une répétition de corps.
+// Arête d'un autre corps : direction d'une répétition.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { FEATURES, patternEditGroups, patternEditValues } from "../../app/features.js";
 import { edgeAtRank, edgeParams, edgePick } from "../../app/features/commun.js";
+import { fillPatternGroups } from "../../app/features/repetitions.js";
 import { zoneTakes } from "../../app/panel.js";
 
 const other = { kind: "otheredge", name: "Body001", label: "Socle", edges: [4] };
@@ -31,15 +32,22 @@ describe("arête d'un autre corps", () => {
     assert.equal(edgeAtRank(state, { bodies: [] }).edge_label, "Congé3");
   });
 
-  it("n'entre que si on répète des corps", () => {
+  it("dirige des corps comme des fonctions, pas un remplissage", () => {
     const row = edgeRow(linear.groups({ lastTree: { bodies: [] } }));
     assert.equal(zoneTakes(row, "otheredge", other, { target: "bodies" }), true);
-    assert.equal(zoneTakes(row, "otheredge", other, { target: "features" }), false);
+    assert.equal(zoneTakes(row, "otheredge", other, { target: "features" }), true);
     assert.equal(zoneTakes(row, "edges", null, { target: "features" }), true);
     const edit = (bodies) => edgeRow(patternEditGroups(
       { axis: "X" }, "linear_pattern", [], { bodies }));
     assert.equal(zoneTakes(edit(true), "otheredge", other, {}), true);
-    assert.equal(zoneTakes(edit(false), "otheredge", other, {}), false);
+    assert.equal(zoneTakes(edit(false), "otheredge", other, {}), true);
+    assert.equal(zoneTakes(edgeRow(fillPatternGroups()), "otheredge", other,
+                           {}), false);
+    const built = linear.build({ target: "features", dirKind: "edge",
+      edge: other, length: "20", count: "3", mode: "spacing" },
+      { lastTree: { bodies: [] } });
+    assert.equal(built.op, "add_linear_pattern");
+    assert.equal(built.params.edge_body, "Body001");
   });
 
   it("le même numéro sur un autre corps est un changement", () => {
