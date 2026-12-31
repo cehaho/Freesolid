@@ -2,7 +2,7 @@
 balayage, hélice, perçage, texte, Combiner.
 
 Méthodes : solids.py, text.py, sketchshare.py, directedit.py, rib.py,
-extrudeends.py, extrudeaxis.py.
+extrudeends.py, extrudeaxis.py, wrap.py (géométrie dans wrapgeom.py).
 """
 
 from engine.ops._base import Op, Req
@@ -215,6 +215,15 @@ OPS = (
     # direction parallel | normal, flip : l'autre côté.
     Op("add_rib", Req(("thickness", float), optional={
         "sketch": str, "direction": str, "flip": bool}),
+       undo=True, preview=True,
+       no_replay="forme posée par le moteur, pas get_params"),
+    # Enroulement sur une face cylindrique : sketch (sinon la dernière
+    # libre ; flip : l'autre côté) ou text (size, angle autour de l'axe,
+    # offset le long de lui, turn sur la face) ; emboss : relief ou creux.
+    Op("add_wrap", Req(("face", int), optional={
+        "sketch": str, "text": str, "depth": float, "emboss": bool,
+        "flip": bool, "size": float, "angle": float, "offset": float,
+        "turn": float, "font": str}),
        undo=True, preview=True,
        no_replay="forme posée par le moteur, pas get_params"),
     Op("add_text", Req(("text", str), ("face", int)), undo=True, preview=True,

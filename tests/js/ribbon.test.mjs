@@ -165,6 +165,7 @@ describe("l'organisation transposée", () => {
     assert.deepEqual(sequence(groupe("features", "Modélisation")), [
       "btn-pad", "btn-revolution", "btn-pocket", "btn-groove", "btn-hole",
       "btn-loft", "btn-sweep", "btn-helix", "btn-text",
+      "btn-wrap",
       "btn-graph-feature", "btn-boolean", "btn-remove-bodies",
     ]);
   });
