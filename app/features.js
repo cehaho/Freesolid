@@ -156,7 +156,7 @@ export {
   combineToolRows, combineTools,
 } from "./features/combiner.js";
 export {
-  BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
+  BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpIcon, bodyOpEditGroups,
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem,
 } from "./features/corps.js";
 export {

@@ -506,6 +506,7 @@ class TreeMixin:
                    or self._curve_pattern_sketch(obj))
             if rib is not None:
                 used.add(rib["sketch"])
+        used |= {self._repeat_tool(spec) for _, spec in self._repeat_hosts()}
         return [o for o in body.Group
                 if o.TypeId == "Sketcher::SketchObject"
                 and o.Name not in used
@@ -1326,6 +1327,8 @@ class TreeMixin:
         unabsorbed = set(self._unabsorbed_sketches())
         known_names = self._tree_known_names(body)
         removed = self._removed_names()
+        followed = {self._repeat_tool(spec)
+                    for _, spec in self._repeat_hosts()}
 
         def entry(obj):
             item = {
@@ -1340,6 +1343,8 @@ class TreeMixin:
                 "has_params": self._has_params(obj),
                 "suppressible": self._is_suppressible(obj),
             }
+            if obj.Name in followed:
+                item["taken"] = True  # l'esquisse d'une répétition de corps
             lost = self._lost_problem(obj)
             if lost is not None:
                 # Un habillage qui a perdu des arêtes ou des faces : toutes,

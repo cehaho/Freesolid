@@ -334,7 +334,8 @@ class CurvePatternMixin:
         return [App.Placement(path.point(s) - turn.multVec(origin), turn)
                 for s, turn in zip(places, turns)]
 
-    def _curve_pattern_spec(self, values, base_shape, names, before=None):
+    def _curve_pattern_spec(self, values, base_shape, names, before=None,
+                            tools=None):
         """Les réglages vérifiés de ``values`` (les mots de la création),
         sur ceux d'avant à la réédition."""
         from engine.kernel import KernelError
@@ -387,7 +388,8 @@ class CurvePatternMixin:
             del spec["skip"]
         if before is None or "edges" in values or "curve" in values:
             path, start = self._curve_pattern_start(
-                base_shape, spec, self._sketch_pattern_tools(names))
+                base_shape, spec,
+                tools or self._sketch_pattern_tools(names))
             spec["away"] = (not path.closed
                             and start > path.length / 2 + 1e-6)
         return spec

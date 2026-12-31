@@ -1093,7 +1093,8 @@ class BodyPatternMixin:
         qu'il leur resterait sans lui — vide si elles en vivent."""
         from engine.curvepattern import parse_curve
         from engine.sketchpattern import parse_spec
-        found = []
+        found = [(host, []) for host, spec in self._repeat_hosts()
+                 if self._repeat_tool(spec) == obj.Name]
         for other in self._require_doc().Objects:
             props = getattr(other, "PropertiesList", ())
             if "FreeSolidSpatspec" in props and other.FreeSolidSpatspec:

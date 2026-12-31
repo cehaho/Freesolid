@@ -307,6 +307,9 @@ class RefAxisMixin:
             if "FreeSolidBodyPattern" in user.PropertiesList:
                 spec = self._body_pattern_spec(user) or {}
                 words += [spec.get("axis"), spec.get("axis2")]
+            if "FreeSolidBodyOp" in user.PropertiesList:
+                spec = self._body_op_spec(user) or {}
+                words.append((spec.get("chosen") or {}).get("axis"))
             fill = self._fill_pattern_state(user)
             if fill is not None:
                 words.append(fill["axis"])

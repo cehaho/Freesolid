@@ -103,8 +103,17 @@ export function enterAction({ tag, edited, noApply, enterApplies }) {
 /** La zone d'arêtes d'un congé ou d'un chanfrein (`edgeSet`) après un
  *  clic : comme dans les modeleurs courants, arêtes et faces s'y
  *  mélangent. `edges` : la sélection d'arêtes de la vue, reprise telle
- *  quelle ; une face cliquée entre, ou sort si elle y était. */
+ *  quelle ; une face cliquée entre, ou sort si elle y était. L'arête d'un
+ *  autre corps fait de même parmi les siennes ; d'un corps à l'autre, la
+ *  zone repart d'elle. */
 export function edgeSetPick(current, kind, value) {
+  if (kind === "otheredge") {
+    if (current?.kind !== kind || current.name !== value.name) return value;
+    const [id] = value.edges;
+    const kept = current.edges.filter((edge) => edge !== id);
+    if (kept.length === current.edges.length) kept.push(id);
+    return kept.length ? { ...value, edges: kept } : null;
+  }
   let edges = current?.kind === "edges" ? [...(current.edges ?? [])] : [];
   const faces = current?.kind === "edges" ? [...(current.faces ?? [])]
     : (current?.kind === "face" && current.face != null ? [current.face] : []);
@@ -488,7 +497,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       rows.splice(1);
     }
     // Congé, chanfrein : arêtes et faces dans la même zone.
-    const edgeRow = (kind === "edges" || kind === "face")
+    const edgeRow = ["edges", "face", "otheredge"].includes(kind)
       && rows.find((r) => r.edgeSet);
     if (edgeRow) {
       active.values[edgeRow.key] = edgeSetPick(
@@ -886,7 +895,12 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
             + value.items.map((i) => i.label).join(" → ");
       } else if (value.kind === "otheredge") {
         box.textContent = `${value.label} · `
-          + t("Arête {n}", { n: value.edges[0] });
+          + (value.edges.length <= 3
+            ? value.edges.map((n) => t("Arête {n}", { n })).join(", ")
+            : t("{n} arêtes", { n: value.edges.length }));
+      } else if (value.kind === "otherface") {
+        box.textContent = `${value.label} · `
+          + t("Face {n}", { n: value.face });
       } else if (value.kind === "edges") {
         const faces = value.faces ?? [];
         const count = value.edges.length + faces.length;

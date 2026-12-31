@@ -8,14 +8,22 @@
 import { FILE_STATES } from "../insertedparts.js";
 import { num } from "../num.js";
 import {
-  bodyZoneRow, bodyZoneValue, edgeParams, edgePick, sameEdge, zoneNames,
+  bodyZoneRow, bodyZoneValue, edgeParams, edgePick, faceParams, facePick,
+  sameEdge, sameFace, zoneNames,
 } from "./commun.js";
+import {
+  repeatGroups, repeatIcon, repeatProblem, repeatValues,
+} from "./repetitions.js";
 
 /** Ligne de l'arbre et panneau, par genre (`body_op`). */
 export const BODY_OP_ICONS = {
   move: "move_bodies", scale: "scale_bodies", split: "split_bodies",
   insert: "insert_part",
 };
+
+/** L'icône d'une ligne ; une répétition a celle de son genre. */
+export const bodyOpIcon = (feature) => BODY_OP_ICONS[feature.body_op]
+  ?? repeatIcon(feature.op_state) ?? "body";
 
 const AXES = [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]];
 
@@ -128,18 +136,24 @@ export function scaleParams(v) {
   return { fx, fy, fz, about };
 }
 
+const SPLIT_TOOLS = ["face", "otherface", "datum", "surface"];
+const SPLIT_HINT = "Cliquez une face, un plan de référence ou une surface";
+
 function splitGroups(state, picked = null) {
   const kind = state.datum ? "datum" : state.surface ? "surface" : null;
   const tool = kind ? { kind, name: state[kind],
-                        label: state.tool_label ?? state[kind] } : picked;
+                        label: state.tool_label ?? state[kind] }
+    : facePick(state) ?? picked;
   return [{ label: "Outil de coupe", rows: [
     { type: "select", key: "plane",
       value: tool ? "pick" : state.plane ?? "YZ",
       options: [["YZ", "Plan de droite"], ["XZ", "Plan de face"],
                 ["XY", "Plan de dessus"],
-                ["pick", "Plan de référence ou surface"]] },
-    { type: "selection", key: "tool", accepts: ["datum", "surface"],
-      value: tool, hint: "Cliquez un plan de référence ou une surface",
+                ["pick", "Face, plan de référence ou surface"]] },
+    // La face peut être celle d'un autre corps ; plane ou ronde, elle
+    // coupe au-delà de ses bords.
+    { type: "selection", key: "tool", accepts: SPLIT_TOOLS,
+      value: tool, hint: SPLIT_HINT,
       reveal: { key: "plane", value: "pick" },
       showIf: (v) => v.plane === "pick" },
   ] }];
@@ -149,6 +163,7 @@ function splitGroups(state, picked = null) {
 export function splitParams(v) {
   if (v.plane !== "pick") return { plane: v.plane || "YZ" };
   const { kind, name } = v.tool ?? {};
+  if (kind === "face" || kind === "otherface") return faceParams(v.tool);
   return name && (kind === "datum" || kind === "surface")
     ? { [kind]: name } : null;
 }
@@ -170,19 +185,21 @@ const KINDS = {
   scale: { groups: scaleGroups, params: scaleParams,
            problem: () => "Le facteur doit être positif et différent de 1" },
   split: { groups: splitGroups, params: splitParams,
-           problem: () => "Cliquez un plan de référence ou une surface" },
+           problem: () => SPLIT_HINT },
   insert: { groups: insertGroups, params: insertParams,
             problem: () => "Valeurs invalides" },
 };
 
-/** Ce qui manque, dit dans le panneau. */
-export const bodyOpProblem = (kind, v) => KINDS[kind].problem(v);
+/** Ce qui manque, dit dans le panneau ; `state` : à la réédition. */
+export const bodyOpProblem = (kind, v, state) => (kind === "repeat"
+  ? repeatProblem(v, state) : KINDS[kind].problem(v));
 
 export const BODIES_MISSING = "Choisissez au moins un corps";
 
 /** Groupes de la réédition, hors zone des corps. `chooseFile` : le bouton
  *  qui remplace le fichier d'une pièce insérée. */
 export function bodyOpEditGroups(kind, state, { chooseFile } = {}) {
+  if (kind === "repeat") return repeatGroups(state);
   const groups = KINDS[kind].groups(state);
   if (kind !== "insert") return groups;
   return [...groups, { label: "Fichier", rows: [
@@ -202,6 +219,7 @@ export function bodyOpEditGroups(kind, state, { chooseFile } = {}) {
  *  saisie est incomplète. Un réglage remplacé part avec ses voisins : le
  *  moteur sait ainsi quel mode est voulu. */
 export function bodyOpEditValues(kind, v, state) {
+  if (kind === "repeat") return repeatValues(v, state);
   const params = KINDS[kind].params(v);
   if (!params) return null;
   if (kind === "move" && params.edge === undefined
@@ -210,9 +228,11 @@ export function bodyOpEditValues(kind, v, state) {
   }
   const same = (a, b) => (typeof a === "number" && typeof b === "number"
     ? Math.abs(a - b) < 1e-9 : a === b);
-  // Le même numéro sur un autre corps est une autre arête.
-  const moved = kind === "move" && params.edge !== undefined
-    && !sameEdge(params, state);
+  // Le même numéro sur un autre corps est une autre arête, une autre face.
+  const moved = (kind === "move" && params.edge !== undefined
+      && !sameEdge(params, state))
+    || (kind === "split" && params.face !== undefined
+      && !sameFace(params, state));
   const unchanged = !moved
     && Object.keys(params).every((k) => same(params[k], state[k]))
     && !(kind === "scale" && params.factor !== undefined && state.fx != null);
@@ -246,7 +266,7 @@ function entry(kind, { button, op, title, label, note }) {
       { label, rows: [bodyOpZoneRow(() => ctx.lastTree,
         (ctx.lastTree?.bodies ?? []).filter((b) => b.active && b.has_solid))] },
       ...KINDS[kind].groups({}, kind === "split"
-        ? ctx.selection?.(["datum", "surface"]) : null),
+        ? ctx.selection?.(SPLIT_TOOLS) : null),
     ],
     build: (v) => {
       const bodies = zoneNames(v.bodies);

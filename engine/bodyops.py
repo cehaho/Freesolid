@@ -1,5 +1,5 @@
 """Travail sur les corps entiers : déplacer, tourner, copier, fractionner,
-mettre à l'échelle, insérer une pièce.
+mettre à l'échelle, insérer une pièce, répéter (``engine/bodyrepeat.py``).
 
 Chaque fonction est une ligne de l'arbre (un ``App::FeaturePython`` sans
 code, l'hôte) qui porte ses réglages en JSON (``FreeSolidBodyOp``). Elle
@@ -24,7 +24,12 @@ importent le noyau à l'appel.
 """
 
 import json
+import math
 
+from engine.bodypicks import BodyPicksMixin, picks_of
+from engine.bodyrepeat import (
+    REPEAT_LABELS, BodyRepeatMixin, repeat_problem,
+)
 from engine.insertfollow import InsertFollowMixin, source_names
 from engine.pickrepair import match_pick, split_sub
 
@@ -38,6 +43,7 @@ BODYOP_LABELS = {
     "scale": "Échelle",
     "split": "Fractionner",
     "insert": "Pièce insérée",
+    "repeat": "Répétition de corps",
 }
 
 #: Réglages de chaque fonction, et leur valeur par défaut.
@@ -47,8 +53,11 @@ _DEFAULTS = {
              "about": "centroid", "copies": 0},
     "scale": {"factor": 1.0, "fx": None, "fy": None, "fz": None,
               "about": "centroid"},
-    "split": {"plane": None, "datum": None, "surface": None},
-    "insert": {"path": "", "x": 0.0, "y": 0.0, "z": 0.0, "follow": True},
+    "split": {"plane": None, "datum": None, "surface": None,
+              "face": None, "face_body": None},
+    # ``only`` : le nom, dans le fichier, du seul corps à prendre.
+    "insert": {"path": "", "x": 0.0, "y": 0.0, "z": 0.0, "follow": True,
+               "only": None},
 }
 
 _MAX_COPIES = 1000
@@ -69,6 +78,12 @@ def clean_params(op, params, before=None):
 
     Retour : ``(réglages, None)`` ou ``(None, message du refus)``.
     """
+    if op == "repeat":
+        params = dict(params)
+        by = (before or {}).get("by") or params.pop("by", None)
+        problem = repeat_problem(by, params)
+        return (None, problem) if problem else (
+            {**(before or {}), "by": by, "asked": params}, None)
     known = _DEFAULTS[op]
     for key in params:
         if key not in known:
@@ -77,13 +92,17 @@ def clean_params(op, params, before=None):
     params = dict(params)
     if op == "split":
         # Un seul outil : celui qu'on donne remplace l'autre.
-        given = {k: v for k, v in params.items() if v}
+        owner = params.pop("face_body", None)
+        given = {k: v for k, v in params.items() if v not in (None, "")}
         if len(given) > 1:
             return None, "fractionner : un seul plan ou une seule surface"
         if given:
             out = {**known, **given}
-        if not any(out.values()):
-            return None, "fractionner : choisissez un plan ou une surface"
+            if "face" in given:
+                out["face_body"] = owner
+        if all(v is None for v in out.values()):
+            return None, ("fractionner : choisissez un plan, une face ou une "
+                          "surface")
         if out["plane"]:
             out["plane"] = str(out["plane"]).upper()
         return out, None
@@ -178,12 +197,12 @@ def member_order(op, sources, copies, born):
             out.extend(body for (source, _), body in born.items()
                        if source == name)
         return out
-    if op == "insert" or copies:
+    if op in ("insert", "repeat") or copies:
         return list(born.values())
     return list(sources)
 
 
-class BodyOpsMixin(InsertFollowMixin):
+class BodyOpsMixin(BodyRepeatMixin, BodyPicksMixin, InsertFollowMixin):
     """Ops : déplacer/copier, échelle, fractionner, insérer une pièce."""
 
     # ---------- création ----------
@@ -198,20 +217,24 @@ class BodyOpsMixin(InsertFollowMixin):
         return self._add_body_op("scale", bodies, params)
 
     def add_split_bodies(self, bodies=None, **params):
-        """Couper des corps en deux par un plan ou une surface. Le corps
-        garde un côté, l'autre devient un corps."""
+        """Couper des corps en deux par un plan, une surface ou une face de
+        la pièce (``face``, celle du corps ``face_body``, sinon du corps
+        actif), prolongée quand elle est plane, cylindrique, conique,
+        sphérique ou torique. Le corps garde un côté, l'autre devient un
+        corps."""
         return self._add_body_op("split", bodies, params)
 
-    def add_part(self, path, x=0.0, y=0.0, z=0.0):
+    def add_part(self, path, x=0.0, y=0.0, z=0.0, only=None):
         """Insérer les corps d'un autre fichier dans la pièce. Leur
         géométrie est gardée ici : la pièce s'ouvre sans l'autre fichier,
-        relu quand il change (``engine/insertfollow.py``)."""
+        relu quand il change (``engine/insertfollow.py``). ``only`` : le nom
+        du seul corps à prendre (``engine/savebodies.py``)."""
         from engine.kernel import KernelError
         if self._assembly:
             raise KernelError("dans un assemblage, insérez un composant")
         path = self._user_path(path, (".FCStd",), must_exist=True)
         return self._add_body_op("insert", [], {
-            "path": path, "x": x, "y": y, "z": z})
+            "path": path, "x": x, "y": y, "z": z, "only": only})
 
     def _add_body_op(self, op, bodies, params):
         import os
@@ -238,7 +261,7 @@ class BodyOpsMixin(InsertFollowMixin):
         noted = dict(self._picks or {})
         host = doc.addObject("App::FeaturePython", "BodyOp")
         host.Label = (os.path.splitext(os.path.basename(spec["path"]))[0]
-                      if op == "insert" else self._t(BODYOP_LABELS[op]))
+                      if op == "insert" else self._body_op_kind(spec))
         host.addProperty("App::PropertyString", BODYOP_PROP, "FreeSolid",
                          "Travail sur des corps (JSON)")
         host.addProperty("App::PropertyLinkGlobal", "FreeSolidTool",
@@ -272,9 +295,16 @@ class BodyOpsMixin(InsertFollowMixin):
         return (spec if isinstance(spec, dict)
                 and spec.get("op") in BODYOP_LABELS else None)
 
+    def _body_op_kind(self, spec):
+        """Le nom du genre d'une fonction."""
+        return self._t(REPEAT_LABELS[spec["by"]] if spec["op"] == "repeat"
+                       else BODYOP_LABELS[spec["op"]])
+
     def _store_body_op(self, host, spec):
         setattr(host, BODYOP_PROP, json.dumps(spec))
-        tool = spec.get("datum") or spec.get("surface")
+        self._link_body_picks(host, spec)
+        tool = (self._repeat_tool(spec) if spec["op"] == "repeat"
+                else spec.get("datum") or spec.get("surface"))
         # Un vrai lien : désactiver le plan ou la surface emporte la coupe.
         host.FreeSolidTool = (self._require_doc().getObject(tool)
                               if tool else None)
@@ -289,7 +319,19 @@ class BodyOpsMixin(InsertFollowMixin):
             if spec["mode"] == "rotate" and spec["edge"] is not None:
                 spec["line"] = list(self._body_edge_line(
                     spec["edge_body"], spec["edge"], host))
+        if spec["op"] == "repeat":
+            self._resolve_repeat(spec, host)
         if spec["op"] != "split":
+            return
+        if spec["face"] is not None:
+            spec["cut"] = None
+            # Toujours nommé : le corps actif change.
+            spec["on"] = self._edge_body(spec["face_body"]).Name
+            spec["face_body"] = spec["on"]
+            faces = self._picks_feature(host, spec).Shape.Faces
+            if type(spec["face"]) is not int or not (
+                    0 <= spec["face"] < len(faces)):
+                raise KernelError("face inconnue : {}".format(spec["face"]))
             return
         if spec["plane"]:
             spec["cut"] = list(self._global_plane(spec["plane"]))
@@ -357,8 +399,9 @@ class BodyOpsMixin(InsertFollowMixin):
             spec["line"] = before.get("line")
         else:
             self._resolve_body_op(spec, host)
-        link = host.FreeSolidTool
         shapes = self._inserted_snapshot(host) if op == "insert" else []
+        picks = self._body_picks_snapshot(host)
+        tool = host.FreeSolidTool
         self._store_body_op(host, spec)
         try:
             self._sync_body_op(host, force=True, reload=reload,
@@ -366,7 +409,8 @@ class BodyOpsMixin(InsertFollowMixin):
             self._recompute()
         except KernelError:
             setattr(host, BODYOP_PROP, json.dumps(before))
-            host.FreeSolidTool = link
+            host.FreeSolidTool = tool
+            self._restore_body_picks(host, picks)
             if op != "insert":
                 self._sync_body_op(host, force=True)
             self._restore_inserted(shapes)
@@ -418,9 +462,10 @@ class BodyOpsMixin(InsertFollowMixin):
             return self._sync_inserted(
                 host, spec, moved,
                 renamed=moved is not None and moved["path"] != spec["path"])
+        spec = self._follow_body_picks(host, spec)
         bases = {name: self._body_op_base(host, doc.getObject(name))
                  for name in spec["bodies"]}
-        steps, wanted = self._body_op_shapes(spec, bases)
+        steps, wanted = self._body_op_shapes(host, spec, bases)
         parts = self._body_op_parts(host)
         doomed = [body for key, body in born.items() if key not in wanted]
         self._confirm_dropped_copies(host, doomed)
@@ -579,7 +624,8 @@ class BodyOpsMixin(InsertFollowMixin):
         from engine.kernel import KernelError
         for host in self._body_op_hosts():
             spec = self._body_op_spec(host) or {}
-            if body.Name in (spec.get("bodies") or ()):
+            if (body.Name in (spec.get("bodies") or ())
+                    or any(picks_of(spec)) and body.Name == spec.get("on")):
                 raise KernelError("« {} » est pris par « {} » — supprimez "
                                   "d'abord cette fonction".format(
                                       body.Label, host.Label))
@@ -610,7 +656,7 @@ class BodyOpsMixin(InsertFollowMixin):
 
     # ---------- formes ----------
 
-    def _body_op_shapes(self, spec, bases):
+    def _body_op_shapes(self, host, spec, bases):
         """``({corps: forme de son étape}, {(source, repère): (forme, nom,
         aspect)})`` d'une fonction, depuis les fonctions ``bases`` d'avant."""
         doc = self._require_doc()
@@ -619,11 +665,15 @@ class BodyOpsMixin(InsertFollowMixin):
             matrix, uniform = self._scale_matrix(spec, shapes.values())
             return {name: self._scaled(shape, matrix, uniform)
                     for name, shape in shapes.items()}, {}
+        if spec["op"] == "repeat":
+            return {}, self._repeat_born(spec, bases, host)
         if spec["op"] == "split":
+            face = (None if spec.get("face") is None else
+                    self._picks_feature(host, spec).Shape.Faces[spec["face"]])
             steps, born = {}, {}
             for name, shape in shapes.items():
                 body = doc.getObject(name)
-                kept, other = self._split_shape(spec, shape, body)
+                kept, other = self._split_shape(spec, shape, body, face)
                 steps[name] = kept
                 born[(name, "1")] = (other, body.Label,
                                      self._body_looks(body))
@@ -708,21 +758,30 @@ class BodyOpsMixin(InsertFollowMixin):
                               "l'échelle")
         return result
 
-    def _split_shape(self, spec, shape, body):
+    def _split_shape(self, spec, shape, body, face=None):
         """Les deux côtés de ``shape`` : contre la normale de l'outil (la
-        part que garde le corps), puis dans son sens."""
+        part que garde le corps), puis dans son sens. D'une ``face`` ronde :
+        l'extérieur, puis l'intérieur."""
         import FreeCAD as App
         import Part
         from engine.kernel import KernelError
         doc = self._require_doc()
         reach = 4 * shape.BoundBox.DiagonalLength + 1
         sheet = None
-        if spec.get("surface"):
+        half = None if face is None else _inside_of(face, shape, reach)
+        if half is not None:
+            pass
+        elif face is not None and not _is_flat(face):
+            # Une face quelconque ne se prolonge pas : elle coupe telle
+            # quelle, si elle traverse.
+            sheet = face
+        elif spec.get("surface"):
             sheet = doc.getObject(spec["surface"])
             if sheet is None or not sheet.Shape.Faces:
                 raise KernelError("surface inconnue : {}".format(
                     spec["surface"]))
             sheet = sheet.Shape
+        if sheet is not None:
             normal = self._surface_normal(sheet)
             if normal.Length < 1e-9:
                 raise KernelError("la surface n'a pas de côté défini — elle "
@@ -730,8 +789,11 @@ class BodyOpsMixin(InsertFollowMixin):
             normal.normalize()
             half = sheet.extrude(
                 normal * (reach + 4 * sheet.BoundBox.DiagonalLength))
-        else:
-            if spec.get("datum"):
+        elif half is None:
+            if face is not None:
+                from engine.bodymirror import _outward
+                point, normal = face.CenterOfMass, _outward(face)
+            elif spec.get("datum"):
                 plane = doc.getObject(spec["datum"])
                 if plane is None:
                     raise KernelError("plan de référence introuvable")
@@ -760,7 +822,9 @@ class BodyOpsMixin(InsertFollowMixin):
                 or kept.Volume < floor or other.Volume < floor):
             raise KernelError(
                 "la surface ne traverse pas « {} » de part en part".format(
-                    self._body_title(body)) if sheet is not None else
+                    self._body_title(body))
+                if sheet is not None or face is not None
+                and not _is_flat(face) else
                 "le plan ne traverse pas « {} »".format(
                     self._body_title(body)))
         return kept, other
@@ -812,7 +876,6 @@ class BodyOpsMixin(InsertFollowMixin):
         formes finales de l'atelier Part. Gardés tant que le fichier ne
         change pas : l'aperçu les redemande à chaque saisie."""
         import os
-        from engine.files import _baked, part_leaves
         from engine.kernel import KernelError, _explain
         App = self._app()
         doc = self._require_doc()
@@ -832,46 +895,55 @@ class BodyOpsMixin(InsertFollowMixin):
         for other in list(App.listDocuments().values()):
             if other is not doc and same(getattr(other, "FileName", "")):
                 App.closeDocument(other.Name)
-        saved = (self._doc, self._body)
         source = None
         try:
             try:
                 source = App.openDocument(path, True)
             except Exception as exc:  # noqa: BLE001
                 raise KernelError(_explain(exc))
-            found = []
-            bodies = [o for o in source.Objects
-                      if o.TypeId == "PartDesign::Body"
-                      and not self._is_internal_tool(o)]
-            if bodies:
-                # Le noyau lit cette pièce le temps de la lire.
-                self._doc, self._body = source, bodies[0]
+            found = self._bodies_of(source, path)
+        finally:
+            if source is not None:
+                App.closeDocument(source.Name)
+            App.setActiveDocument(doc.Name)
+        self._part_bodies_read = (stamp, found)
+        return found
+
+    def _bodies_of(self, source, path):
+        """Les corps d'une pièce ouverte, ce que rend
+        ``_read_part_bodies``."""
+        from engine.files import _baked, part_leaves
+        from engine.kernel import KernelError
+        found = []
+        bodies = [o for o in source.Objects
+                  if o.TypeId == "PartDesign::Body"
+                  and not self._is_internal_tool(o)]
+        if bodies:
+            # Le noyau lit cette pièce le temps de la lire.
+            saved = (self._doc, self._body)
+            self._doc, self._body = source, bodies[0]
+            try:
                 for name in self._alive_inventory()["bodies"]:
                     body = source.getObject(name)
                     shape = body.Shape.copy()
                     shape.Placement = body.getGlobalPlacement()
                     found.append((name, self._body_title(body), shape,
                                   self._body_looks(body)))
-            else:
-                for leaf in part_leaves(source.Objects):
-                    if leaf.Shape.Solids:
-                        shape = leaf.Shape.copy()
-                        shape.Placement = leaf.getGlobalPlacement()
-                        found.append((leaf.Name, leaf.Label, shape, []))
-            if not found:
-                raise KernelError(
-                    "ni corps PartDesign ni solide dans {}".format(path))
-            found = [{"name": name, "label": label, "looks": looks,
-                      "names": source_names(shape),
-                      "shape": _plain(_baked(shape))}
-                     for name, label, shape, looks in found]
-        finally:
-            self._doc, self._body = saved
-            if source is not None:
-                App.closeDocument(source.Name)
-            App.setActiveDocument(doc.Name)
-        self._part_bodies_read = (stamp, found)
-        return found
+            finally:
+                self._doc, self._body = saved
+        else:
+            for leaf in part_leaves(source.Objects):
+                if leaf.Shape.Solids:
+                    shape = leaf.Shape.copy()
+                    shape.Placement = leaf.getGlobalPlacement()
+                    found.append((leaf.Name, leaf.Label, shape, []))
+        if not found:
+            raise KernelError(
+                "ni corps PartDesign ni solide dans {}".format(path))
+        return [{"name": name, "label": label, "looks": looks,
+                 "names": source_names(shape),
+                 "shape": _plain(_baked(shape))}
+                 for name, label, shape, looks in found]
 
     # ---------- arbre ----------
 
@@ -898,7 +970,12 @@ class BodyOpsMixin(InsertFollowMixin):
         spec = self._body_op_spec(host)
         if spec is None:
             return None
+        if spec["op"] == "repeat":
+            return {**self._repeat_state(spec),
+                    "bodies": list(spec["bodies"])}
         state = {k: spec.get(k) for k in _DEFAULTS[spec["op"]]}
+        if spec["op"] == "split" and spec.get("face") is not None:
+            state.update(self._pick_owner_state(spec, "face"))
         state["bodies"] = list(spec["bodies"])
         if state.get("edge_body"):
             state.update(self._edge_owner_state(state["edge_body"]))
@@ -918,6 +995,14 @@ class BodyOpsMixin(InsertFollowMixin):
         doc = self._require_doc()
         return born or [doc.getObject(n) for n in self._body_op_parts(host)]
 
+    def _body_op_preview(self, host):
+        """Le maillage de l'aperçu ; une répétition y met où sont ses
+        copies, pour celles qu'on saute."""
+        mesh = self._bodies_mesh(self._body_op_ghost(host))
+        if self._body_op_spec(host)["op"] == "repeat":
+            mesh["occurrences"] = self._instance_points(host)
+        return mesh
+
     def _body_op_rows(self, entry):
         """Lignes d'arbre : ``body_op`` (le genre), ``op_state`` (les
         réglages) et ``copies`` (les corps nés d'elle)."""
@@ -927,7 +1012,7 @@ class BodyOpsMixin(InsertFollowMixin):
             if spec is None:
                 continue
             item = entry(host)
-            item["kind"] = self._t(BODYOP_LABELS[spec["op"]])
+            item["kind"] = self._body_op_kind(spec)
             item["body_op"] = spec["op"]
             item["op_state"] = self._body_op_state(host)
             born = self._body_pattern_copies(host).values()
@@ -938,6 +1023,37 @@ class BodyOpsMixin(InsertFollowMixin):
                 item["error"] = True
             rows.append(item)
         return rows
+
+
+def _is_flat(face):
+    return type(face.Surface).__name__ == "Plane"
+
+
+def _inside_of(face, shape, reach):
+    """L'intérieur de la surface entière que porte ``face`` (cylindre,
+    cône, sphère, tore), assez long pour ``shape`` ; None pour une autre."""
+    import Part
+    surface, kind = face.Surface, type(face.Surface).__name__
+    if kind == "Sphere":
+        return Part.makeSphere(surface.Radius, surface.Center)
+    if kind == "Toroid":
+        return Part.makeTorus(surface.MajorRadius, surface.MinorRadius,
+                              surface.Center, surface.Axis)
+    if kind == "Cylinder":
+        axis = surface.Axis
+        middle = surface.Center + axis * (
+            shape.BoundBox.Center - surface.Center).dot(axis)
+        return Part.makeCylinder(surface.Radius, 2 * reach,
+                                 middle - axis * reach, axis)
+    if kind == "Cone":
+        # La nappe qui porte la face, depuis sa pointe.
+        axis = surface.Axis
+        if (face.CenterOfMass - surface.Apex).dot(axis) < 0:
+            axis = axis * -1
+        length = reach + (shape.BoundBox.Center - surface.Apex).Length
+        return Part.makeCone(0, length * math.tan(abs(surface.SemiAngle)),
+                             length, surface.Apex, axis)
+    return None
 
 
 def copy_key_of(host, key):

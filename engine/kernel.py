@@ -47,6 +47,7 @@ from engine.selftest import SelftestMixin
 from engine.text import TextMixin
 from engine.assembly import AssemblyMixin
 from engine.opencomponent import OpenComponentMixin
+from engine.savebodies import SaveBodiesMixin
 from engine.partbodies import PartBodiesMixin
 from engine.surfacefeat import SurfaceMixin
 from engine.graphfeat import GraphMixin
@@ -350,7 +351,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -1373,7 +1374,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                     if o.Name not in body_ops]
             if made:
                 # Travail sur des corps : ceux qu'il change ou fait naître.
-                return self._bodies_mesh(self._body_op_ghost(made[-1]))
+                return self._body_op_preview(made[-1])
             if op == "add_body_pattern" and not params.get("merge"):
                 # Le fantôme : les corps qui apparaissent, pas le corps actif.
                 # Et où sont ses occurrences, pour celles qu'on saute.
@@ -1399,7 +1400,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                 mesh["occurrences"] = self._instance_points(edited)
                 return mesh
             if BODYOP_PROP in getattr(edited, "PropertiesList", ()):
-                return self._bodies_mesh(self._body_op_ghost(edited))
+                return self._body_op_preview(edited)
             if edited is not None and self._is_surface_obj(edited):
                 # Réédition d'une surface : elle-même, rééditée.
                 return self._bodies_mesh([edited])

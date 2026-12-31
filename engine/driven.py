@@ -194,6 +194,9 @@ def _body_op(k, obj):
                              else ("fx", "fy", "fz")))
     if spec.get("op") == "insert":
         return _pick(spec, "x", "y", "z")
+    if spec.get("op") == "repeat":
+        return _pick(k._repeat_state(spec),
+                     "offsets", "count", "spacing", "margin")
     if spec.get("op") != "move":
         return {}
     turned = spec.get("mode") == "rotate"
@@ -272,7 +275,7 @@ _THIN = ("thinT", "thinT2", "thinCapT")
 _KINDS = (
     ("body_op", _prop("FreeSolidBodyOp"), _body_op,
      ("dx", "dy", "dz", "angle", "copies", "factor", "fx", "fy", "fz",
-      "x", "y", "z")),
+      "x", "y", "z", r"offsets\.\d+\.\d+", "count", "spacing", "margin")),
     ("reference", lambda k, obj: k._is_reference(obj), _reference,
      ("offset", "angle", "at", r"point\.\d+")),
     ("text", _prop("FreeSolidTextString"), _text,
@@ -312,7 +315,7 @@ _WHOLE = frozenset({"count", "count2", "copies"})
 _QUIET = {
     "extrude": {"taper", "taper2", "offset"}, "reference": {"angle"},
     "text": {"x", "y"}, "move_face": {"dx", "dy", "dz"},
-    "body_op": {"dx", "dy", "dz", "x", "y", "z", "copies"},
+    "body_op": {"dx", "dy", "dz", "x", "y", "z", "copies", "margin"},
     "pattern": {"margin"},
 }
 

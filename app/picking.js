@@ -105,11 +105,15 @@ export function installPicking(ctx) {
 
   /** Face ou arête d'un autre corps sous le pointeur, numérotée comme
    *  quand il sera actif. Pendant une commande, le clic changerait de
-   *  corps : seule une zone qui prend l'arête d'un autre corps la vise. */
+   *  corps : seule une zone qui prend l'arête ou la face d'un autre corps
+   *  la vise. */
   function pickOtherBodyHit(filter) {
     if (!ctx.othersMeshes.length) return null;
-    if (panel.active && !panel.accepts("otheredge")) return null;
-    const allow = panel.active ? { ...filter, faces: false } : filter;
+    const wants = (kind) => !panel.active || panel.accepts(kind);
+    const [edges, faces] = [wants("otheredge"), wants("otherface")];
+    if (!edges && !faces) return null;
+    const allow = { ...filter, ...(edges ? {} : { edges: false }),
+                    ...(faces ? {} : { faces: false }) };
     const faceHit = raycaster.intersectObjects(ctx.othersMeshes, false)[0];
     let edgeHit;
     if (ctx.othersEdges.length && allow.edges !== false) {
@@ -227,7 +231,8 @@ export function installPicking(ctx) {
         // Corps entier (ou solide) : survolé, ou retenu par le panneau.
         const group = mesh.userData.groups[i];
         const whole = wholeHover(name, group) ? 1
-          : pickedBody(name, group) ? 2 : null;
+          : pickedBody(name, group)
+            || ctx.pickedOtherFaces?.has(`${name}:${group.faceId}`) ? 2 : null;
         g.materialIndex = whole ?? (mine && i === hover.faceGroup ? 1
           : (group.baseIndex ?? 0));
       });
@@ -768,15 +773,22 @@ export function installPicking(ctx) {
     // milieu reste à la navigation.
     if (ctx.hoveredOther && event.button !== 1) {
       const body = ctx.hoveredOther;
-      // Une commande ouverte prend son arête, sans changer de corps.
+      // Une commande ouverte prend son arête ou sa face, sans changer de
+      // corps.
       if (panel.active) {
         if (event.button !== 0) return;
         ctx.selectedFaceId = null;
         ctx.selectedEdges = new Set();
         repaintGroups();
         repaintEdges();
-        panel.notifyPick("otheredge", { kind: "otheredge", name: body.name,
-          label: body.label, edges: [body.edge] });
+        const { name, label, edge, face } = body;
+        if (edge === undefined) {
+          panel.notifyPick("otherface", { kind: "otherface", name, label,
+                                          face });
+        } else {
+          panel.notifyPick("otheredge", { kind: "otheredge", name, label,
+                                          edges: [edge] });
+        }
         return;
       }
       Promise.resolve(refresh(call("set_active_body", { body: body.name })))

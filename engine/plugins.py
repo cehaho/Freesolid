@@ -320,6 +320,15 @@ class Registry:
         """Vide tous les sacs. Appelé par le noyau, pas par les plugins."""
         self._state.clear()
 
+    def take_state(self):
+        """Les sacs du document ouvert, le temps qu'un autre noyau serve ;
+        ``give_state`` les rend."""
+        return dict(self._state)
+
+    def give_state(self, state):
+        self._state.clear()
+        self._state.update(state)
+
     def extend(self, other):
         """Ajoute les crochets d'un registre, dans l'ordre."""
         self._after.extend(other._after)
