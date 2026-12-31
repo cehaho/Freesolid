@@ -1144,10 +1144,11 @@ def p81_proprietes_document(self, mark, report, etat):
         if quality == "finest":
             finest_edges = len(self.tessellate_edges()["positions"])
     # Plus grossière après plus fine : la copie maillée, pas la
-    # triangulation fine qu'OCCT garderait ; la pièce garde la sienne.
+    # triangulation fine qu'OCCT garderait. Un écart demandé, lui, se lit
+    # sur la pièce, à l'angle du noyau.
     finer = (counts["coarse"] < normal < counts["fine"] < counts["finest"]
              and normal_edges < finest_edges
-             and len(self.tessellate(0.1)["indices"]) == normal)
+             and len(self.tessellate(0.1)["indices"]) > normal)
     # La copie maillée a les faces dans l'ordre de la pièce (le clic les
     # vise par leur numéro).
     shape = self._require_body().Shape

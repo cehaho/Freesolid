@@ -165,8 +165,8 @@ class DocPropsMixin:
         return options
 
     def _display_mesh(self):
-        """La qualité d'image du document : (écart des faces, angle ou
-        None, écart des arêtes) — ``docoptions.mesh_settings``."""
+        """La qualité d'image du document : (écart des faces, angle,
+        écart des arêtes) — ``docoptions.mesh_settings``."""
         from engine import docoptions
         return docoptions.mesh_settings(
             getattr(self._require_doc(), "FreeSolidOptions", ""))

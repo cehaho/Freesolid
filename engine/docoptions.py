@@ -28,11 +28,12 @@ DEFAULTS = {
 
 #: Qualité d'image -> (écart de corde des faces en mm, angle maximal entre
 #: deux facettes en radians). Sur une courbure ordinaire, c'est l'angle qui
-#: fixe le nombre de facettes. « normal » garde celui que le noyau prend de
-#: lui-même (None, 0,1 rad) : ce maillage-là reste en cache dans la pièce.
+#: fixe le nombre de facettes. « normal » donne 36 côtés au moins à un
+#: cercle ; l'angle que le noyau prend de lui-même en donnait 126, et une
+#: face percée de 200 trous prenait 6 s à découper en triangles.
 QUALITY = {
     "coarse": (0.5, 0.5),
-    "normal": (0.1, None),
+    "normal": (0.1, 0.35),
     "fine": (0.05, 0.07),
     "finest": (0.02, 0.05),
 }
@@ -96,7 +97,7 @@ def merge(current, values):
 
 
 def mesh_settings(options):
-    """Ce que la qualité demande : (écart des faces, angle ou None, écart
+    """Ce que la qualité demande : (écart des faces, angle, écart
     des arêtes)."""
     face, angle = QUALITY[normalize(options)["quality"]]
     return face, angle, face / 2
