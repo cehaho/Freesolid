@@ -4,6 +4,7 @@
 
 import { t } from "./i18n.js";
 import { num } from "./num.js";
+import { nearestReference, referencePick } from "./refpicks.js";
 
 const KINDS = {
   datum_axis: "axis",
@@ -246,48 +247,136 @@ const sameValue = (a, b) => (Array.isArray(a)
   : typeof a === "number" && typeof b === "number"
     ? Math.abs(a - b) < 1e-9 : a === b);
 
+/** Un plan d'origine choisi dans l'arbre. */
+export const originPick = (plane) => ({ kind: "origin", plane,
+  label: t(ORIGIN_PLANES.find(([id]) => id === plane)?.[1] ?? plane) });
+
+/** Façons de définir un axe, puis un point, dans l'ordre de la liste. */
+const AXIS_WAYS = [
+  ["X", "Axe X de l'origine"], ["Y", "Axe Y de l'origine"],
+  ["Z", "Axe Z de l'origine"], ["edge", "Arête du solide"],
+  ["points", "Par deux points"], ["planes", "Intersection de deux plans"],
+  ["cylinder", "Axe d'une face cylindrique"],
+  ["normal", "Normal à un plan, par un point"],
+];
+const POINT_WAYS = [
+  ["vertex", "Sommet cliqué"], ["center", "Centre d'une arête circulaire"],
+  ["face", "Centre d'une face"], ["xyz", "Coordonnées"],
+];
+
 /** Groupe du panneau d'un axe, d'un point ou d'un repère, à la création
- *  comme à la réédition : ce qui le porte (`by`), l'arête, le sommet ou
- *  les coordonnées. */
+ *  comme à la réédition : ce qui le porte (`by`), et les zones de sa
+ *  définition : arête, sommet, face, deux points (`points`), deux plans
+ *  (`planes`) ou un plan et un point (`normal`), coordonnées. */
 export function referenceGroups(kind, { by, edge = null, vertex = null,
-  point = [0, 0, 0] } = {}) {
+  point = [0, 0, 0], face = null, points = [], planes = [] } = {}) {
   const isAxis = kind === "axis";
-  const byOptions = isAxis
-    ? [["X", "Axe X de l'origine"], ["Y", "Axe Y de l'origine"],
-       ["Z", "Axe Z de l'origine"], ["edge", "Arête du solide"]]
-    : [["vertex", "Sommet cliqué"],
-       ...(kind === "point" ? [["center", "Centre d'une arête circulaire"]] : []),
-       ["xyz", "Coordonnées"]];
+  const byOptions = isAxis ? AXIS_WAYS
+    : POINT_WAYS.filter(([way]) => kind === "point"
+      || way === "vertex" || way === "xyz");
+  const only = (...ways) => (v) => ways.includes(v.by);
+  const pointZone = (key, label, value, way) => ({ type: "selection", key,
+    label, accepts: ["vertex", "refpoint"], value: value ?? null,
+    inTurn: true, showIf: only(way),
+    hint: "Cliquez un sommet ou un point de référence" });
+  const planeZone = (key, label, value, way) => ({ type: "selection", key,
+    label, accepts: ["face", "datum", "origin"], value: value ?? null,
+    inTurn: true, showIf: only(way),
+    hint: "Cliquez une face plane, ou un plan dans la vue ou l'arbre" });
   return [{ label: "Référence", rows: [
     { type: "select", key: "by", options: byOptions,
       value: by ?? (isAxis ? (edge ? "edge" : "Z") : "vertex") },
     { type: "selection", key: "edge", accepts: ["edges"], value: edge,
       hint: isAxis ? "Cliquez une arête droite ou circulaire"
         : "Cliquez une arête circulaire",
-      showIf: (v) => v.by === "edge" || v.by === "center" },
-    { type: "selection", key: "vertex", accepts: ["vertex"], value: vertex,
-      hint: "Cliquez près d'un coin de la pièce",
-      showIf: (v) => v.by === "vertex" },
-    ...["x", "y", "z"].map((axis, i) => ({
-      type: "number", key: axis, label: axis.toUpperCase(), value: point[i],
-      unit: "mm", showIf: (v) => v.by === "xyz" })),
+      showIf: only("edge", "center") },
+    ...(isAxis ? [
+      pointZone("point1", "Premier point", points[0], "points"),
+      pointZone("point2", "Deuxième point", points[1], "points"),
+      planeZone("plane1", "Premier plan", planes[0], "planes"),
+      planeZone("plane2", "Second plan", planes[1], "planes"),
+      planeZone("plane", "Plan", planes[0], "normal"),
+      pointZone("through", "Point", points[0], "normal"),
+      { type: "selection", key: "face", accepts: ["face"], value: face,
+        hint: "Cliquez une face cylindrique ou conique",
+        showIf: only("cylinder") },
+    ] : [
+      { type: "selection", key: "vertex", accepts: ["vertex"], value: vertex,
+        hint: "Cliquez près d'un coin de la pièce", showIf: only("vertex") },
+      ...(kind === "point" ? [{ type: "selection", key: "face",
+        accepts: ["face"], value: face, hint: "Cliquez une face",
+        showIf: only("face") }] : []),
+      ...["x", "y", "z"].map((axis, i) => ({
+        type: "number", key: axis, label: axis.toUpperCase(), value: point[i],
+        unit: "mm", showIf: only("xyz") })),
+    ]),
   ] }];
+}
+
+/** Un point ou un plan du moteur → la valeur de sa zone : coordonnées
+ *  d'un sommet, numéro d'une face, plan d'origine, ou élément de
+ *  référence (`kind` : le genre de son choix). */
+function pickOf(item, kind) {
+  if (Array.isArray(item)) {
+    const [x, y, z] = item;
+    return { kind: "vertex", x, y, z };
+  }
+  if (Number.isInteger(item)) return { kind: "face", face: item };
+  if (typeof item === "string") return originPick(item);
+  return item?.datum ? { kind, name: item.datum,
+                         label: item.label ?? item.datum } : null;
+}
+
+/** … et la valeur d'une zone → l'élément du moteur, null si vide. */
+function itemOf(pick) {
+  switch (pick?.kind) {
+    case "vertex": return [pick.x, pick.y, pick.z];
+    case "face": return pick.face;
+    case "origin": return pick.plane;
+    case "datum":
+    case "refpoint": return { datum: pick.name };
+    default: return null;
+  }
 }
 
 /** Valeurs du panneau d'un axe, d'un point ou d'un repère réédité
  *  (`spec` : sa ligne `reference` de l'arbre). */
 export function referenceSpecValues(spec) {
+  const face = (id) => (Number.isInteger(id) ? { kind: "face", face: id } : null);
   const edge = Number.isInteger(spec?.edge)
     ? { kind: "edges", edges: [spec.edge] } : null;
   if (spec?.kind === "axis") {
+    if (spec.points) {
+      return { by: "points", points: spec.points.map(
+        (item) => pickOf(item, "refpoint")) };
+    }
+    if (spec.planes) {
+      return { by: "planes", planes: spec.planes.map(
+        (item) => pickOf(item, "datum")) };
+    }
+    if (spec.normal) {
+      return { by: "normal", planes: [pickOf(spec.normal[0], "datum")],
+               points: [pickOf(spec.normal[1], "refpoint")] };
+    }
+    if ("cylinder" in spec) return { by: "cylinder", face: face(spec.cylinder) };
     return { by: spec.axis ?? "edge", edge };
   }
   if (Array.isArray(spec?.vertex)) {
     const [x, y, z] = spec.vertex;
     return { by: "vertex", vertex: { kind: "vertex", x, y, z } };
   }
+  if ("face" in (spec ?? {})) return { by: "face", face: face(spec.face) };
   if ("edge" in (spec ?? {})) return { by: "center", edge };
   return { by: "xyz", point: spec?.point ?? [0, 0, 0] };
+}
+
+/** Le même appui ? Un élément de référence se compare par son nom. */
+function sameSupport(a, b) {
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length
+      && a.every((item, i) => sameSupport(item, b[i]));
+  }
+  return a?.datum && b?.datum ? a.datum === b.datum : sameValue(a, b);
 }
 
 /** Ce qui change à la réédition d'un axe, d'un point ou d'un repère : `{}`
@@ -297,19 +386,34 @@ export function referenceEditValues(kind, v, spec) {
   const built = referenceBuild(kind, v);
   if (!built) return null;
   const [[key, value]] = Object.entries(built.params);
-  const was = spec?.[key];
-  const same = Array.isArray(value)
-    ? Array.isArray(was) && value.every((c, i) => Math.abs(c - was[i]) < 1e-9)
-    : value === was;
-  return same ? {} : { [key]: value };
+  return sameSupport(value, spec?.[key]) ? {} : { [key]: value };
+}
+
+/** Ce qui définit l'axe du panneau : { clé: valeur }, null à cliquer. */
+function axisParams(v) {
+  const both = (key, ...picks) => {
+    const items = picks.map(itemOf);
+    return items.some((item) => item === null) ? null : { [key]: items };
+  };
+  switch (v.by) {
+    case "edge": {
+      const edge = v.edge?.edges?.[0];
+      return edge == null ? null : { edge };
+    }
+    case "points": return both("points", v.point1, v.point2);
+    case "planes": return both("planes", v.plane1, v.plane2);
+    case "normal": return both("normal", v.plane, v.through);
+    case "cylinder": return Number.isInteger(v.face?.face)
+      ? { cylinder: v.face.face } : null;
+    default: return { axis: v.by };
+  }
 }
 
 /** Paramètres d'un panneau → { op, params }, ou null s'il manque le choix. */
 export function referenceBuild(kind, v) {
   if (kind === "axis") {
-    if (v.by !== "edge") return { op: "add_datum_axis", params: { axis: v.by } };
-    const edge = v.edge?.edges?.[0];
-    return edge == null ? null : { op: "add_datum_axis", params: { edge } };
+    const params = axisParams(v);
+    return params && { op: "add_datum_axis", params };
   }
   const op = kind === "point" ? "add_datum_point" : "add_datum_cs";
   if (v.by === "vertex") {
@@ -319,6 +423,10 @@ export function referenceBuild(kind, v) {
   if (v.by === "center") {
     const edge = v.edge?.edges?.[0];
     return edge == null ? null : { op, params: { edge } };
+  }
+  if (v.by === "face") {
+    return Number.isInteger(v.face?.face)
+      ? { op, params: { face: v.face.face } } : null;
   }
   const point = [num(v.x), num(v.y), num(v.z)];
   return point.every(Number.isFinite) ? { op, params: { point } } : null;
@@ -373,9 +481,23 @@ export function installRefGeometry(ctx) {
     group = null;
   }
 
+  let drawn = []; // ce qui se clique : { pick, ends, object }
+  let hovered = null;
+  let picked = new Set();
+
+  /** Teinte l'axe ou le point survolé, et ceux que le panneau retient. */
+  function paint() {
+    for (const { pick, object } of drawn) {
+      const strong = pick.name === hovered || picked.has(pick.name);
+      object.traverse((part) => part.material?.color?.set(
+        strong ? sceneTheme.selection : sceneTheme.accent));
+    }
+  }
+
   /** Redessine les axes, points et repères de l'arbre. */
   function draw(tree) {
     clear();
+    drawn = [];
     const items = referenceItems(tree);
     // Créés par l'utilisateur : toujours visibles (la case « Plans de
     // référence » ne vise que les trois plans d'origine).
@@ -385,20 +507,63 @@ export function installRefGeometry(ctx) {
     group = new THREE.Group();
     group.name = "reference-geometry";
     for (const item of items) {
-      group.add(referenceObject(THREE, item,
-        { reach, color: sceneTheme.accent }));
+      const object = referenceObject(THREE, item,
+        { reach, color: sceneTheme.accent });
+      group.add(object);
+      const pick = referencePick(item);
+      if (pick) {
+        const ends = item.shape === "axis" ? [[0, 0, -reach], [0, 0, reach]]
+          : [[0, 0, 0]];
+        drawn.push({ pick, object, ends: ends.map(
+          (at) => new THREE.Vector3(...at).applyMatrix4(object.matrix)) });
+      }
     }
     scene.add(group);
+    paint();
+  }
+
+  /** L'axe ou le point de référence sous le pointeur que prend le panneau
+   *  ouvert, null sinon. Une arête de la pièce, visée de plus près, passe
+   *  avant l'axe. */
+  function under(event) {
+    const wanted = drawn.filter(({ pick }) => ctx.panel.accepts(pick.kind)
+      && !(pick.kind === "refaxis" && ctx.hoveredEdgeGroup >= 0));
+    if (!wanted.length) return null;
+    return nearestReference(wanted.map((item) => ({ pick: item.pick,
+      ends: item.ends.map((end) => ctx.worldToScreen(end)) })),
+    { x: event.clientX, y: event.clientY })?.pick ?? null;
+  }
+
+  /** Le survol : l'élément visé se teinte, le pointeur l'annonce. */
+  function hover(event) {
+    const pick = ctx.sketchMode.active ? null : under(event);
+    const { style } = ctx.renderer.domElement;
+    if ((pick?.name ?? null) !== hovered) {
+      hovered = pick?.name ?? null;
+      paint();
+      if (!pick && ctx.hoveredGroup < 0) style.cursor = "";
+    }
+    if (pick) style.cursor = "pointer";
+  }
+
+  /** Ceux que retiennent les zones du panneau restent teintés. */
+  function mark(items) {
+    picked = new Set((items ?? []).filter(
+      (item) => item.kind === "refaxis" || item.kind === "refpoint")
+      .map((item) => item.name));
+    paint();
   }
 
   function open(kind) {
     const edges = ctx.currentSelection(["edges"]);
+    const face = ctx.currentSelection(["face"]);
     const titles = { axis: "Axe de référence", point: "Point de référence",
                      cs: "Repère" };
     ctx.featureCommand(() => ctx.panel.open({
       icon: REFERENCE_ICONS[kind],
       title: t(titles[kind]),
-      groups: referenceGroups(kind, { edge: edges }),
+      groups: referenceGroups(kind, kind === "axis" ? { edge: edges }
+        : kind === "point" && face ? { by: "face", face } : {}),
       // Aperçu : l'élément se dessine là où il se posera.
       onChange: (v) => ctx.schedulePreview(referenceBuild(kind, v)),
       onPreview: (on, v) => ctx.schedulePreview(
@@ -420,5 +585,5 @@ export function installRefGeometry(ctx) {
     document.getElementById(id)?.addEventListener("click", () => open(kind));
   }
 
-  return { draw };
+  return { draw, hover, under, mark };
 }

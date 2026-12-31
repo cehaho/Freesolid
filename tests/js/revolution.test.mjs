@@ -122,7 +122,7 @@ describe("révolution : deux directions et arête pour axe", () => {
     const missing = { angle: 90, cond: "one", axis: "edge" };
     assert.equal(revolutionCreationParams(missing, "add_revolution"), null);
     assert.equal(revolutionProblem(missing),
-      "Cliquez une arête droite pour l'axe");
+      "Cliquez une arête droite ou un axe de référence");
   });
 
   it("la zone d'arête se montre d'un clic, sans en garder deux", () => {

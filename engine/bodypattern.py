@@ -30,6 +30,7 @@ FreeCAD restent dans les méthodes.
 
 import json
 
+from engine.refaxes import axis_word, datum_axis_name
 from engine.skipinstances import (
     body_skip_entries, body_skip_ranks, parse_skip,
 )
@@ -139,7 +140,7 @@ def body_pattern_offsets(kind, count, length, spacing,
 def _direction_words(suffix, axis, edge, reversed):
     """Une direction dans les mots de la création, pour la réédition :
     l'axe d'origine ou le numéro d'arête, et le sens."""
-    return {"axis" + suffix: None if edge is not None else str(axis).upper(),
+    return {"axis" + suffix: None if edge is not None else axis_word(axis),
             "edge" + suffix: int(edge) if edge is not None else None,
             "reversed" + suffix: bool(reversed)}
 
@@ -250,7 +251,7 @@ class BodyPatternMixin:
                                Occurrences2=int(count2))
         doc = self._require_doc()
         host = doc.addObject("App::DocumentObjectGroup", "BodyPattern")
-        host.Label = self._t(BODY_PATTERN_LABELS[kind])
+        host.Label = self._numbered(self._t(BODY_PATTERN_LABELS[kind]))
         self._mark_body_pattern_tool(host)
         host.addProperty("App::PropertyString", "FreeSolidBodyPattern",
                          "FreeSolid", "Réseau de corps (JSON)")
@@ -307,6 +308,9 @@ class BodyPatternMixin:
     def _global_line(self, axis, edge, reversed=False):
         """(point, direction) dans le repère de la pièce : un axe
         d'origine du corps actif ou une arête droite de sa pièce."""
+        if edge is None and datum_axis_name(axis) is not None:
+            base, direction = self._body_line_at(None, axis, None)
+            return base, [-c for c in direction] if reversed else direction
         body = self._require_body()
         obj, subs = self._pattern_direction(axis, edge)
         base, direction = self._link_line(obj, subs[0] if subs else "")
@@ -375,6 +379,10 @@ class BodyPatternMixin:
         aussi de l'axe d'une arête circulaire."""
         import FreeCAD as App
         from engine.kernel import KernelError
+        if obj.TypeId == "PartDesign::Line":
+            placement = self._local_placement(obj)
+            return (placement.Base,
+                    placement.Rotation.multVec(App.Vector(0, 0, 1)))
         if obj.TypeId == "App::Line":
             placement = self._local_placement(obj)
             return (placement.Base,
@@ -435,6 +443,9 @@ class BodyPatternMixin:
             state.update(self._edge_owner_state(spec.get("edge_body")))
         first = int(_number(host, "Occurrences", 2))
         second = int(_number(host, "Occurrences2", 1))
+        label = self._axis_label(state["axis"])
+        if label is not None:
+            state["axis_label"] = label
         state["skip"] = [[i, j] for i, j in body_skip_ranks(
             spec.get("skip") or (), state["sources"])
             if i < first and j < second]
@@ -448,6 +459,9 @@ class BodyPatternMixin:
             state.update(axis2=second["axis"], edge2=second["edge"],
                          reversed2=second["reversed"], count2=count2,
                          length2=_number(host, "Length2"))
+            label = self._axis_label(second["axis"])
+            if label is not None:
+                state["axis2_label"] = label
         return state
 
     def _body_direction_state(self, spec, suffix, through_origin):
@@ -457,9 +471,11 @@ class BodyPatternMixin:
         import FreeCAD as App
         if "axis" + suffix in spec or "edge" + suffix in spec:
             edge = spec.get("edge" + suffix)
-            return {"axis": None if edge is not None
-                    else spec.get("axis" + suffix),
-                    "edge": edge,
+            axis = None if edge is not None else spec.get("axis" + suffix)
+            if (datum_axis_name(axis) is not None
+                    and self._axis_label(axis) is None):
+                axis = None   # l'axe de référence a été supprimé
+            return {"axis": axis, "edge": edge,
                     "reversed": bool(spec.get("reversed" + suffix))}
         direction = App.Vector(*(spec.get("dir" + suffix)
                                  or ((0, 1, 0) if suffix else (1, 0, 0))))
@@ -492,6 +508,9 @@ class BodyPatternMixin:
             if type(edge) is not int or not 0 <= edge < len(edges):
                 raise KernelError("arête inconnue : {}".format(edge))
             obj, sub = tip, "Edge{}".format(edge + 1)
+        elif datum_axis_name(axis) is not None:
+            obj, sub = self._datum_axis(axis, host), ""
+            body = obj.getParentGeoFeatureGroup()
         else:
             obj, sub = self._origin_axis(axis, body), ""
         base, direction = self._link_line(obj, sub, circular)
@@ -666,6 +685,23 @@ class BodyPatternMixin:
                   and order_of.get(o.Name, -1) < at]
         return self._tip_with_helpers(before[-1]) if before else source
 
+    def _follow_datum_axes(self, host, spec):
+        """La direction prise sur un axe de référence le suit ; ``spec``,
+        qui garde le vecteur, est mise à jour. Sans l'axe, elle reste."""
+        before = json.dumps(spec)
+        for suffix in ("", "2"):
+            axis = spec.get("axis" + suffix)
+            if self._axis_label(axis) is None:
+                continue
+            base, direction = self._body_line_at(None, axis, None)
+            if spec.get("reversed" + suffix):
+                direction = [-c for c in direction]
+            spec["dir" + suffix] = direction
+            if not suffix and spec.get("kind") == "polar":
+                spec["base"] = base
+        if json.dumps(spec) != before:
+            host.FreeSolidBodyPattern = json.dumps(spec)
+
     def _body_pattern_wanted(self, host, spec):
         """{(source, occurrence): (numéro, placement ou None)} attendus.
 
@@ -687,6 +723,7 @@ class BodyPatternMixin:
         length2 = _number(host, "Length2")
         if count2 > 1 and length2 <= 0:
             raise KernelError("indiquez la distance de la direction 2")
+        self._follow_datum_axes(host, spec)
         offsets = body_pattern_offsets(
             kind, count, length, spec.get("spacing"), count2, length2, angle)
         direction = App.Vector(*(spec.get("dir") or (1, 0, 0)))
@@ -1052,14 +1089,16 @@ class BodyPatternMixin:
 
     def _repeating(self, obj):
         """``[(répétition, fonctions restantes)]`` : les répétitions de
-        fonctions qui reprennent ``obj`` (ou son esquisse de points), et ce
+        fonctions qui reprennent ``obj`` (ou son esquisse, sa courbe), et ce
         qu'il leur resterait sans lui — vide si elles en vivent."""
+        from engine.curvepattern import parse_curve
         from engine.sketchpattern import parse_spec
         found = []
         for other in self._require_doc().Objects:
             props = getattr(other, "PropertiesList", ())
             if "FreeSolidSpatspec" in props and other.FreeSolidSpatspec:
                 sketch, names = parse_spec(other.FreeSolidSpatspec)
+                sketch = (parse_curve(sketch) or {}).get("curve", sketch)
                 keep = [name for name in names if name != obj.Name]
                 if obj.Name == sketch:
                     found.append((other, []))

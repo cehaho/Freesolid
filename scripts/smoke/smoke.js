@@ -127,6 +127,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { id: "btn-graph-feature", tab: "features" },
     { id: "btn-sketch-pattern", tab: "features" },
     { id: "btn-table-pattern", tab: "features" },
+    { id: "btn-curve-pattern", tab: "features" },
+    { id: "btn-fill-pattern", tab: "features" },
     { id: "btn-repeat-variable", tab: "features" },
     { id: "btn-fillet", tab: "features" },
     { id: "btn-chamfer", tab: "features" },
@@ -1059,7 +1061,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Le compte du NOYAU seul. La palette vient de `graphPaletteItems(FEATURES)`
   // et un plugin y ajoute les siennes : avec un plugin installé, c'est plus.
   // Ajouter une fonction au noyau doit faire bouger ce nombre — c'est le but.
-  const PALETTE_NOYAU = 54;
+  const PALETTE_NOYAU = 56;
   if (paletteState.count !== PALETTE_NOYAU) {
     errors.push("N005 : palette " + paletteState.count
       + " items (attendu " + PALETTE_NOYAU + " sans plugin)");

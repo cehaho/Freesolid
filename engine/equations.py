@@ -4,6 +4,7 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module :
 les méthodes importent le noyau à l'appel, pour éviter un cycle.
 """
 
+from engine.extrudeaxis import keep_inside_problem
 from engine.holestandard import (
     KEYS as HOLE_STANDARD_KEYS, head_of, is_driven, standard_of, tapped_blind,
 )
@@ -134,9 +135,13 @@ class EquationsMixin:
             # extrémités fermées veulent des profondeurs borgnes).
             values = dict(values)
             thin = values.pop("thin")
+            # Garder l'intérieur attend que la paroi mince soit partie.
+            inside = ({"keep_inside": values.pop("keep_inside")}
+                      if not thin and values.get("keep_inside") else None)
             if values:
                 self.set_params(obj.Name, values)
-            return self._set_thin_wall(obj, thin)
+            tree = self._set_thin_wall(obj, thin)
+            return self.set_params(obj.Name, inside) if inside else tree
         if (obj.TypeId in self._SWEPT_TYPES and set(values) & {
                 "profiles", "ruled", "closed", "start", "end",
                 "guides",
@@ -190,6 +195,10 @@ class EquationsMixin:
                    if obj.TypeId in self._EXTRUDE_KINDS else None)
         # Le sommet ou le corps où elle s'arrête, et d'où elle part.
         ends = ({key: values.pop(key) for key in self._EXTRUDE_END_KEYS
+                 if key in values}
+                if obj.TypeId in self._EXTRUDE_KINDS else {})
+        # Sa direction, et si un enlèvement garde l'intérieur du profil.
+        pull = ({key: values.pop(key) for key in ("axis", "keep_inside")
                  if key in values}
                 if obj.TypeId in self._EXTRUDE_KINDS else {})
         # Deux directions d'une révolution : l'angle de la seconde, ou
@@ -393,6 +402,13 @@ class EquationsMixin:
         if obj.TypeId in self._EXTRUDE_KINDS:
             # Conditions de fin : posées ensemble, avant les cotes.
             editable = editable + ("Length2", "FreeSolidThinReversed")
+            if "axis" in pull:
+                self._set_pull(obj, getattr(obj, "BaseFeature", None),
+                               pull["axis"], owner=obj)
+            if "keep_inside" in pull:
+                if obj.TypeId != "PartDesign::Pocket":
+                    raise KernelError("propriété non éditable : keep_inside")
+                self._set_keep_inside(obj, pull["keep_inside"])
             options = {prop: values[prop] for prop in values
                        if prop in self._EXTRUDE_OPTIONS}
             if options or arrival is not None or ends:
@@ -406,6 +422,15 @@ class EquationsMixin:
                     self._restore_props(obj, previous)
                     self._drop_unused_arrivals(obj)
                     raise
+            if self._inside_profile(obj) is not None:
+                ending = self._extrude_state(obj) or {}
+                problem = keep_inside_problem(
+                    ending.get("cond"), ending.get("cond2"),
+                    self._thin_spec(obj) is not None)
+                if problem:
+                    self._restore_props(obj, previous)
+                    self._drop_unused_arrivals(obj)
+                    raise KernelError(problem)
         if "FreeSolidBodyPattern" in obj.PropertiesList:
             # Réseau de corps : ses cotes sont des propriétés de l'hôte.
             editable = editable + ("Length2", "Occurrences2")
@@ -642,6 +667,7 @@ class EquationsMixin:
                 raise KernelError(self._DRAFT_NO_EFFECT)
             if obj.TypeId in self._EXTRUDE_KINDS:
                 self._check_body_arrival(obj)
+                self._check_inside_left(obj)
         except KernelError as exc:
             self._restore_props(obj, previous)
             if stop or obj.TypeId in self._EXTRUDE_KINDS:

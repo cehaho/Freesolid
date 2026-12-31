@@ -292,6 +292,61 @@ describe("réédition de l'extrusion", () => {
       "Jusqu'au corps : cliquez le corps d'arrivée");
   });
 
+  it("suit une arête ou un axe, et revient à la normale", () => {
+    const f = feature();
+    const edge = { kind: "edges", edges: [4] };
+    const axis = { kind: "refaxis", name: "DatumLine", label: "Axe1" };
+    const pick = (value) => ({ ...opened(f), along: "pick", alongPick: value });
+    assert.deepEqual(extrudeEditValues(pick(edge), f), { axis: "edge:4" });
+    assert.deepEqual(extrudeEditValues(pick(axis), f),
+      { axis: "datum:DatumLine" });
+    assert.equal(extrudeEditValues(pick(null), f), null);
+    assert.equal(extrudeEditProblem(pick(null), f),
+      "Direction : cliquez une arête droite ou un axe");
+    for (const [was, label] of [["edge:4", null], ["datum:DatumLine", "Axe1"],
+                                ["Z", null], ["edge:", null]]) {
+      const kept = feature({ axis: was, axis_label: label });
+      assert.deepEqual(extrudeEditValues(opened(kept), kept), {}, was);
+      assert.deepEqual(extrudeEditValues(
+        { ...opened(kept), along: "normal" }, kept), { axis: null });
+    }
+    // Premier volume de son corps : pas d'arête à suivre.
+    const zone = row(extrudeGroups("pad", extrudeEditInitial(
+      feature({ alone: true }))), "alongPick");
+    assert.deepEqual(zone.accepts, ["refaxis"]);
+    // Une arête reste dans son corps, un axe non.
+    const merged = { ...feature(), type_key: "pad", merged: true };
+    const out = (value) => extrudeMergeProblem(
+      { ...pick(value), merge: false }, merged, null);
+    assert.equal(out(axis), null);
+    assert.equal(out(edge),
+      "Nouveau corps : suivez un axe, pas une arête de la pièce");
+  });
+
+  it("un enlèvement garde l'intérieur de son profil", () => {
+    const f = { ...feature({ cond: "travers" }), type_key: "pocket" };
+    const open = (g) => {
+      const v = {};
+      for (const group of extrudeGroups("pocket", extrudeEditInitial(g))) {
+        for (const r of group.rows) if (r.key) v[r.key] = r.value;
+      }
+      return v;
+    };
+    assert.deepEqual(extrudeEditValues({ ...open(f), keepInside: true }, f),
+      { keep_inside: true });
+    const on = { ...f, extrude: { ...f.extrude, keep_inside: true } };
+    assert.deepEqual(extrudeEditValues(open(on), on), {});
+    // Jusqu'au suivant, la case disparaît : elle ne vaut plus.
+    assert.deepEqual(extrudeEditValues({ ...open(on), cond: "suivant" }, on),
+      { cond: "suivant", keep_inside: false });
+    const made = extrudeBuild("add_pocket", { ...open(f), keepInside: true,
+                                              along: "Z" });
+    assert.equal(made.params.keep_inside, true);
+    assert.equal(made.params.axis, "Z");
+    assert.equal(extrudeBuild("add_pocket", { ...open(f),
+      keepInside: true, thin: true }).params.keep_inside, undefined);
+  });
+
   it("paroi mince : épaisseurs et côté, extrémités fermées borgnes", () => {
     const thin = { type: "un", thickness: 2, thickness2: 0, reversed: false,
                    caps: 0 };

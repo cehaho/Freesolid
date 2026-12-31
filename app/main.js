@@ -575,6 +575,7 @@ function repaintBoundaries() {
  *  le corps actif compris — une zone qui le tient l'a choisi (répéter,
  *  supprimer). */
 function setPickedBodies(items) {
+  ctx.markReferences?.(items);
   const picked = (items ?? []).filter((i) => i.kind === "body")
     .map((i) => (Number.isInteger(i.solid) ? `${i.name}#${i.solid}` : i.name));
   const surfaces = (items ?? []).filter((i) => i.kind === "surface")
@@ -1172,8 +1173,9 @@ Object.assign(ctx, {
 const {
   raycaster, pointer, setPointerFromEvent,
   repaintGroups, repaintSurfaces, findFeatureInTree, clearFeatureDims,
-  selectEdgeIds, selectFaceId, repaintOtherBodies,
+  selectEdgeIds, selectFaceId, repaintOtherBodies, worldToScreen,
 } = installPicking(ctx);
+ctx.worldToScreen = worldToScreen;
 ctx.selectEdgeIds = selectEdgeIds;
 ctx.selectFaceId = selectFaceId;
 ctx.raycaster = raycaster;
@@ -2196,6 +2198,9 @@ ctx.handles = installHandles(ctx);
 // Axes, points et repères : panneaux du ruban, dessin à chaque arbre.
 Object.assign(ctx, { currentSelection, featureCommand });
 const refGeometry = installRefGeometry(ctx);
+ctx.referenceUnder = refGeometry.under;
+ctx.markReferences = refGeometry.mark;
+renderer.domElement.addEventListener("pointermove", refGeometry.hover);
 ctx.treeHooks.push((tree) => refGeometry.draw(tree));
 // Propriétés du document : elles arrivent avec chaque arbre de pièce.
 ctx.treeHooks.push((tree) => applyDocOptions(tree.options ?? null));

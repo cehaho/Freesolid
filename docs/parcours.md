@@ -301,3 +301,26 @@ relevés sont justes, les plans et l'arrêt suivent les cotes.
 | 97 | Fonction d'origine d'une répétition supprimée : les copies restent, figées, sans message. | **Corrigé** : refusé tant que la répétition n'a qu'elle ; sinon elle continue avec les autres (selftest p248). |
 
 Non essayé : Windows.
+
+## 16. Les fonctions de modélisation suivantes, combinées
+
+Petites pièces dont l'esquisse est posée par script, chaque commande
+ensuite à la souris, volumes contrôlés : congé à rayon variable, symétrie
+d'un corps, révolution jusqu'à une face et à paroi mince, balayage rond et
+torsion, coque à plusieurs épaisseurs, répétition d'une répétition,
+répétition le long d'une courbe. Création, réédition, cote changée en
+amont, puis mélanges : répéter une rainure en hélice, symétriser une
+répétition sur courbe ou une pièce coquée, percer une coque, ajouter une
+anse à un vase coqué.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 98 | Ressort rond : plus d'une minute avant de voir la pièce ou son aperçu. | **Corrigé** : environ 2 s (selftest p351). |
+| 99 | Révolution « jusqu'à la face » quand le profil est déjà dans le plan de cette face : elle tourne d'environ 267°, sans message. | **Corrigé** : refusée ; le message dit de donner un angle (selftest p350). |
+| 100 | Balayage plus gros que son pas, ou copies torsadées confondues : de la matière manque, sans message. | **Corrigé** : refusé (pytest, test_lostmatter). |
+| 101 | Rainure torsadée répétée : copies perdues ou volume faux. | **Corrigé** (selftest p352). La répétition reste lente, 10 à 30 s. |
+| 102 | Extrusion « jusqu'à la face » : le décalage va avant ou après la face selon la place du profil. | **Corrigé** : avant la face, après avec « Inverser le décalage » (selftest p353). |
+| 103 | Corps symétrisés tous nommés « Symétrie de corps », puis « …001 ». | **Corrigé** : numérotés (selftest p354). |
+
+Reste : un ressort dont le diamètre égale exactement le pas est accepté,
+alors que ses spires se touchent. Non essayé : Windows.

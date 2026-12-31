@@ -10,6 +10,8 @@ Les imports FreeCAD restent dans les méthodes ; ``drag_factor`` et
 ``extrude_arrow`` sont testées en CI.
 """
 
+from engine.refaxes import datum_axis_name
+
 _EXTRUDES = ("PartDesign::Pad", "PartDesign::Pocket")
 _HELICES = ("PartDesign::AdditiveHelix", "PartDesign::SubtractiveHelix")
 
@@ -120,6 +122,9 @@ class DirectEditMixin:
             direction.normalize()
             origin = (start + end) * 0.5
             dir_ = [direction.x, direction.y, direction.z]
+        elif datum_axis_name(axis) is not None:
+            _, dir_ = self._body_line_at(None, axis, None)
+            origin = shape.BoundBox.Center
         else:
             dir_ = self._AXIS_DIRECTIONS.get(str(axis).upper())
             if dir_ is None:
@@ -161,7 +166,11 @@ class DirectEditMixin:
         center = target.CenterOfMass
         origin = sketch.Placement.Base
         origin = origin + self._start_shift(obj, origin, axis)
-        offset = (center - origin).dot(axis)
+        # La profondeur se compte le long de la direction choisie : elle
+        # grandit plus que la face n'avance.
+        way = self._pull_way(obj)
+        rise = way.dot(axis) if way is not None else 1.0
+        offset = (center - origin).dot(axis) / rise
         length = float(obj.Length.Value)
         midplane = _symmetric(obj)
         expected = length / 2 if midplane else length
@@ -174,7 +183,7 @@ class DirectEditMixin:
             "value": length,
             "point": [center.x, center.y, center.z],
             "normal": [normal.x, normal.y, normal.z],
-            "factor": drag_factor(dot, offset, obj.TypeId, midplane),
+            "factor": drag_factor(dot, offset, obj.TypeId, midplane) / rise,
         }}
 
     def feature_drag_info(self, feature):
@@ -182,7 +191,7 @@ class DirectEditMixin:
         qu'on réédite, au bout de la fonction — mêmes champs que
         ``face_drag_info``. ``{"drag": None}`` pour une autre fonction,
         une autre condition que borgne ou plan milieu, une profondeur
-        pilotée par une équation ou une direction choisie."""
+        pilotée par une équation. La flèche suit la direction choisie."""
         from engine.kernel import KernelError
         from engine.vocab import param_key_for, type_key_for
         obj = self._require_doc().getObject(str(feature))
@@ -194,8 +203,9 @@ class DirectEditMixin:
             return {"drag": self._hole_drag(obj)}
         if obj.TypeId in _HELICES:
             return {"drag": self._helix_drag(obj)}
-        # L'axe caché qui suit la normale de l'esquisse (profil par un
-        # liant) ne change pas la direction : la flèche reste juste.
+        # Un axe caché suit la normale de l'esquisse (profil par un liant)
+        # ou la direction choisie (``_pull_way``) ; celui d'un fichier fait
+        # ailleurs n'a pas de flèche.
         axis = getattr(obj, "ReferenceAxis", None)
         if (not _depth_editable(obj)
                 or str(getattr(obj, "SideType", "One side"))
@@ -212,8 +222,13 @@ class DirectEditMixin:
         center = Vector(*frame["center"])
         center = center + self._start_shift(obj, center,
                                             Vector(*frame["normal"]))
+        way = self._pull_way(obj)
+        normal = frame["normal"]
+        if way is not None:
+            normal = list(obj.getParentGeoFeatureGroup().getGlobalPlacement()
+                          .Rotation.multVec(way))
         point, direction, factor = extrude_arrow(
-            [center.x, center.y, center.z], frame["normal"], length,
+            [center.x, center.y, center.z], normal, length,
             pocket=obj.TypeId == "PartDesign::Pocket",
             reversed=bool(getattr(obj, "Reversed", False)),
             symmetric=_symmetric(obj))

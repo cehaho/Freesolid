@@ -37,6 +37,8 @@ Périmètre complet et critère « fait » : [esquisse.md](esquisse.md).
 | Filetage réel | ✅ | fait (hélice) ; assistant filetages normalisés = données + UI |
 | Répétition pilotée par esquisse | ✅ **fait** | une copie des fonctions sur chaque point d'une esquisse, dans son plan ; forme calculée (outil de chaque fonction déplacé), recalculée quand l'esquisse ou les fonctions changent |
 | Répétition pilotée par table | ✅ **fait** | une ligne de décalages X, Y, Z par copie, depuis l'original ; même moteur que par esquisse |
+| Répétition le long d'une courbe | ✅ **fait** | depuis le 2026-12-30 (`engine/curvepattern.py`) : une esquisse, une courbe 3D ou des arêtes qui se suivent ; copies réparties ou à pas constant, tournées avec la courbe ou non ; départ au point de la courbe le plus proche de l'original. Restent : corps entiers, cotes pilotées par une équation |
+| Répétition de remplissage | ✅ **fait** | depuis le 2026-12-30 (`engine/fillpattern.py`) : une face plane couverte de copies en quinconce, en carré ou en cercles, au pas et à la marge voulus ; les trous de la face sont évités ; 500 copies au plus. Restent : plusieurs faces ou un contour d'esquisse, corps entiers, cotes pilotées par une équation |
 
 ## Surfacique avancé
 

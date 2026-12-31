@@ -170,6 +170,9 @@ class _Obj:
         for prop, value in props.items():
             setattr(self, prop, value)
 
+    def addProperty(self, _type, prop, *_rest):
+        self.PropertiesList.append(prop)
+
     def setExpression(self, prop, expr):
         self.ExpressionEngine = [
             (path, text) for path, text in self.ExpressionEngine if path != prop]
@@ -389,7 +392,8 @@ def test_les_conditions_d_une_extrusion_se_reeditent():
         "cond": "borgne", "midplane": False, "reversed": False,
         "taper": 2.0, "offset": 0.0, "cond2": "borgne", "taper2": -3.0,
         "face": None, "alone": True, "vertex": None, "to_body": None,
-        "start": "esquisse", "start_offset": 0.0, "start_face": None}
+        "start": "esquisse", "start_offset": 0.0, "start_face": None,
+            "axis": None, "axis_label": None, "keep_inside": False}
     kernel.set_params("F", {"cond2": None})
     assert obj.SideType == "One side"
 
@@ -433,8 +437,9 @@ def test_la_face_d_arrivee_se_re_choisit_sur_la_piece_a_son_rang():
     obj = _pad(BaseFeature=base, Reversed=True)
     kernel = _kernel(obj, base)
     kernel.set_params("F", {"cond": "face", "face": 2, "offset": 1.5})
-    assert (obj.Type, obj.UpToFace, obj.Offset) == (
-        "UpToFace", (base, ["Face3"]), 1.5)
+    # Gardé tel que demandé ; le signe d'Offset se cale sur le résultat.
+    assert (obj.Type, obj.UpToFace, obj.FreeSolidFaceOffset,
+            abs(obj.Offset)) == ("UpToFace", (base, ["Face3"]), 1.5, 1.5)
     assert kernel._extrude_state(obj)["face"] == 2
     kernel.set_params("F", {"face": 5})
     assert obj.UpToFace == (base, ["Face6"])
