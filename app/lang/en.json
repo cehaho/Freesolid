@@ -1842,5 +1842,12 @@
  "Direction : cliquez une arête droite ou un axe": "Direction: click a straight edge or an axis",
  "Nouveau corps : suivez un axe, pas une arête de la pièce": "New body: follow an axis, not an edge of the part",
  "Le long d'une arête : fusionnez avec le corps actif": "Along an edge: merge with the active body",
- "Seul le corps actif est creusé, sauf « Corps choisis ».": "Only the active body is cut, unless “Selected bodies”."
+ "Seul le corps actif est creusé, sauf « Corps choisis ».": "Only the active body is cut, unless “Selected bodies”.",
+ "Distance {n}": "Distance {n}",
+ "Rayon de fin": "End radius",
+ "Décalage du départ": "Start offset",
+ "Dépouille (direction 2)": "Draft (direction 2)",
+ "Profondeur (direction 2)": "Depth (direction 2)",
+ "Position sur la courbe": "Position on the curve",
+ "Un nombre, ou une équation : 2*Variables.Largeur": "A number, or an equation: 2*Variables.Width"
 }

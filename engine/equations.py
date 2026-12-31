@@ -43,7 +43,7 @@ class EquationsMixin:
         """
         return self.set_params(feature, {str(prop): value})
 
-    def set_params(self, feature, values):
+    def _set_params(self, feature, values):
         """Set several properties at once, one recompute — the edit panel
         applies (and previews) its whole form atomically.
 
@@ -52,7 +52,9 @@ class EquationsMixin:
         still accepted during the transition, any other key is refused.
         A value may be a number, or a string: a numeric string is a
         number, anything else is an **expression** (``2*Largeur + 5``) —
-        an equation, via the expression engine.
+        an equation, via the expression engine. L'op est ``set_params``
+        (driven.py) : elle remplace d'abord par un nombre l'équation d'un
+        réglage qui n'est pas une propriété FreeCAD.
         """
         from engine.kernel import (
             KernelError,
@@ -142,9 +144,9 @@ class EquationsMixin:
             inside = ({"keep_inside": values.pop("keep_inside")}
                       if not thin and values.get("keep_inside") else None)
             if values:
-                self.set_params(obj.Name, values)
+                self._set_params(obj.Name, values)
             tree = self._set_thin_wall(obj, thin)
-            return self.set_params(obj.Name, inside) if inside else tree
+            return self._set_params(obj.Name, inside) if inside else tree
         if (obj.TypeId in self._SWEPT_TYPES and set(values) & {
                 "profiles", "ruled", "closed", "start", "end",
                 "guides",
@@ -857,7 +859,8 @@ class EquationsMixin:
     def _has_params(self, obj):
         """Vrai quand ``get_params`` propose au moins une cote : l'arbre le
         dit (``has_params``), le menu « Modifier » le suit."""
-        return any(hasattr(obj, prop) for prop in self._editable_props(obj))
+        return (any(hasattr(obj, prop) for prop in self._editable_props(obj))
+                or bool(self._setting_params(obj)))
 
     def get_params(self, feature):
         """Editable numeric properties of a feature, with current values.
@@ -886,6 +889,14 @@ class EquationsMixin:
             if prop in exprs:
                 entry["expr"] = exprs[prop]
             params.append(entry)
+        # Les réglages rangés ailleurs que dans une propriété (driven.py).
+        known = {entry["key"]: entry for entry in params}
+        for entry in self._setting_params(obj):
+            if entry["key"] in known:
+                if "expr" in entry:
+                    known[entry["key"]]["expr"] = entry["expr"]
+            else:
+                params.append(entry)
         return {"feature": feature, "label": obj.Label, "params": params}
 
     @staticmethod
@@ -942,7 +953,7 @@ class EquationsMixin:
             setattr(varset, name, float(value))
         except Exception as exc:  # noqa: BLE001
             raise KernelError(_explain(exc))
-        self._require_doc().recompute()
+        self._follow_variables()
         return self.list_variables()
 
     def delete_variable(self, name):
@@ -958,8 +969,17 @@ class EquationsMixin:
             varset.removeProperty(name)
         except Exception as exc:  # noqa: BLE001 - encore référencée
             raise KernelError(_explain(exc))
-        self._require_doc().recompute()
+        self._follow_variables()
         return self.list_variables()
+
+    def _follow_variables(self):
+        """La pièce suit ses variables. Une fonction que la nouvelle valeur
+        casse passe en erreur dans l'arbre, la variable garde sa valeur."""
+        from engine.kernel import KernelError
+        try:
+            self._recompute()
+        except KernelError:
+            pass
 
     @staticmethod
     def _expression_map(obj):

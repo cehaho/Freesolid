@@ -519,7 +519,8 @@ class MultiShellMixin:
             raise KernelError("une face ouverte n'a pas d'épaisseur")
         plan = {face: 0.0 for face in opened}
         plan.update((face, value) for face, value in own.items()
-                    if abs(value - common) > 1e-9)
+                    if abs(value - common) > 1e-9
+                    or "f{}".format(face) in self._kept_apart)
         return plan, common
 
     def _add_multi_shell(self, faces, thickness, thicknesses, outward):
@@ -796,6 +797,7 @@ class MultiShellMixin:
         moved = not seated and self._shell_outdated(owner, root, base)
         if not (moved or missing):
             return False
+        noted = (self._shell_picks or {}).get(owner.Name)
         back, found, still = self._sort_faces(missing, base.Shape)
         plan, kept, lost = {}, [], []
         link = getattr(root, _FACES, None)
@@ -839,6 +841,10 @@ class MultiShellMixin:
         if not opened:
             lost, kept, found = kept + found + lost, [], []
             self._unseat_shell(owner, root)
+        if moved:
+            self._follow_elements(owner, "thicknesses", "f", noted,
+                                  lambda picks: self._sort_faces(
+                                      picks, base.Shape)[0], plan)
         # Désactivée, elle le reste : elle dira ce qu'elle a perdu ensuite.
         self._set_missing_faces(owner, lost + still,
                                 not opened and not disabled)
