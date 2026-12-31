@@ -11,7 +11,10 @@ nom topologique quand la pièce change avant elles.
 La description (``spec``) porte ``faces`` (numéros, base 0), ``mode`` et ses
 réglages : ``distance`` ; ``dx``, ``dy``, ``dz`` ; ``angle`` avec ``axis``
 (X, Y, Z, au milieu des faces) ou ``edge``. ``tangent`` : les faces raccordées
-sans angle suivent. ``count`` : nombre de faces de la forme numérotée. Pas
+sans angle suivent. ``count`` : nombre de faces de la forme numérotée.
+
+Le congé plein (``engine/roundface.py``) se range et se suit de la même
+façon : son mode est ``round`` et ses faces sont en trois groupes. Pas
 d'import FreeCAD au niveau du module.
 """
 
@@ -23,6 +26,10 @@ PICKS_PROP = "FreeSolidMovePicks"
 MODES = ("offset", "translate", "rotate")
 _SETTINGS = ("faces", "mode", "distance", "dx", "dy", "dz", "axis", "edge",
              "angle", "tangent")
+
+#: Les groupes de faces d'un congé plein : un flanc, la face centrale,
+#: l'autre flanc.
+ROUND_GROUPS = ("side1", "center", "side2")
 
 #: Combien de calculs récents se gardent : un aperçu puis OK, ou une
 #: reconstruction où rien n'a bougé avant la fonction, ne recalculent pas.
@@ -95,12 +102,16 @@ class MoveFaceMixin:
         """Déplacer des faces du solide : ``offset`` (``distance``, positive
         vers l'extérieur), ``translate`` (``dx``, ``dy``, ``dz``) ou
         ``rotate`` (``angle`` autour de ``axis`` ou de ``edge``)."""
-        from engine.kernel import KernelError
         tip = self._solid_tip("déplacer une face demande un solide")
         spec = self._move_spec(tip.Shape, {
             "faces": faces, "mode": mode, "distance": distance, "dx": dx,
             "dy": dy, "dz": dz, "axis": axis, "edge": edge, "angle": angle,
             "tangent": tangent})
+        return self._add_moved(tip, spec, "Déplacer la face")
+
+    def _add_moved(self, tip, spec, label):
+        """Range dans l'historique la fonction que décrit ``spec``."""
+        from engine.kernel import KernelError
         text = json.dumps(spec)
         stamps = {"movebase": tip.Name, "move": text}
         result = self._frozen_result(stamps, tip.Shape)
@@ -109,7 +120,7 @@ class MoveFaceMixin:
         plan = self._move_plan(tip.Shape, text)
         for steps in ([plan, None] if plan else [None]):
             try:
-                self._commit_frozen(tip, result, stamps, "Déplacer la face",
+                self._commit_frozen(tip, result, stamps, label,
                                     {"movespec": text}, plan=steps)
                 break
             except KernelError:
@@ -191,6 +202,7 @@ class MoveFaceMixin:
         """Le calcul ; déjà fait sur la même forme, il se reprend (une
         grosse pièce importée demande des secondes)."""
         from engine.facemove import move_faces
+        from engine.fullround import full_round
         from engine.kernel import KernelError
         kept = self._move_results or []
         for base, words, result in kept:
@@ -200,11 +212,19 @@ class MoveFaceMixin:
                 return result
         spec = json.loads(text)
         try:
-            for face in spec["faces"]:
-                if not 0 <= face < len(shape.Faces):
-                    raise ValueError("une face à déplacer a disparu")
-            result = move_faces(shape, spec["faces"],
-                                _motion(shape, spec), spec["tangent"])
+            rounded = spec["mode"] == "round"
+            for key in _groups(spec):
+                for face in spec[key]:
+                    if not 0 <= face < len(shape.Faces):
+                        raise ValueError(
+                            "une face du congé plein a disparu" if rounded
+                            else "une face à déplacer a disparu")
+            if rounded:
+                result = full_round(shape, *(spec[key]
+                                             for key in ROUND_GROUPS))
+            else:
+                result = move_faces(shape, spec["faces"],
+                                    _motion(shape, spec), spec["tangent"])
         except ValueError as exc:
             result = str(exc)
         except KernelError as exc:
@@ -250,7 +270,9 @@ class MoveFaceMixin:
                 numbers.append(-1)
                 continue
             numbers.append((split_sub(old) if lost else pick)[1] - 1)
-        spec["faces"] = sorted(set(numbers[:len(spec["faces"])]))
+        rest = iter(numbers)
+        for key in _groups(spec):
+            spec[key] = sorted({next(rest) for _ in spec[key]})
         if "edge" in spec:
             spec["edge"] = numbers[-1]
         if -1 in numbers:
@@ -268,8 +290,9 @@ class MoveFaceMixin:
         spec = json.loads(self._followed_move(frozen, old))
         before = getattr(old, "Shape", None)
         after = new.Shape
-        spec["faces"] = sorted({_same_face(before, after, f)
-                                for f in spec["faces"]})
+        for key in _groups(spec):
+            spec[key] = sorted({_same_face(before, after, f)
+                                for f in spec[key]})
         if "edge" in spec:
             spec["edge"] = _same_edge(before, after, spec["edge"])
         spec["count"] = len(after.Faces)
@@ -278,8 +301,8 @@ class MoveFaceMixin:
     # ---------- arbre et réédition ----------
 
     def _move_face_state(self, owner):
-        """Ligne d'arbre : les réglages, dans les mots de la création ; None
-        pour une autre fonction."""
+        """Ligne d'arbre d'un déplacement ou d'un congé plein : les réglages,
+        dans les mots de la création ; None pour une autre fonction."""
         if not getattr(owner, "FreeSolidMovespec", ""):
             return None
         frozen = self._frozen_steps(owner)[-1][1]
@@ -289,7 +312,8 @@ class MoveFaceMixin:
         spec = json.loads(self._followed_move(frozen, base)
                           if base is not None else frozen.FreeSolidMove)
         spec.pop("count", None)
-        spec["faces"] = [f for f in spec["faces"] if f >= 0]
+        for key in _groups(spec):
+            spec[key] = [f for f in spec[key] if f >= 0]
         if spec.get("edge", 0) < 0:
             spec.pop("edge")
         return spec
@@ -303,25 +327,35 @@ class MoveFaceMixin:
             getattr(frozen, "FreeSolidMovebase", ""))
         if base is None:
             raise KernelError("déplacement incomplet — la forme est absente")
-        wanted = {**self._move_face_state(owner), **values}
+        state = self._move_face_state(owner)
+        rounded = state["mode"] == "round"
+        wanted = {**state, **values}
         if "axis" in values and "edge" not in values:
             wanted.pop("edge", None)
-        spec = self._move_spec(base.Shape, wanted)
+        spec = (self._round_spec if rounded else self._move_spec)(
+            base.Shape, wanted)
         text = json.dumps(spec)
         stamps = {"movebase": base.Name, "move": text}
         result = self._frozen_result(stamps, base.Shape)
         self._refuse_unmoved(base.Shape, result)
         self._replace_frozen(owner, base.Shape, result, stamps,
-                             {"movespec": text}, "Déplacer la face",
+                             {"movespec": text},
+                             "Congé plein" if rounded else "Déplacer la face",
                              lambda shape: self._set_move_picks(shape, base,
                                                                 spec),
                              self._move_plan(base.Shape, text))
         return self.get_tree()
 
 
+def _groups(spec):
+    """Les listes de faces d'une description."""
+    return ROUND_GROUPS if spec["mode"] == "round" else ("faces",)
+
+
 def _subs(spec):
     """Les noms suivis d'une description : ses faces, puis son arête."""
-    return ["Face{}".format(f + 1) for f in spec["faces"]] + (
+    return ["Face{}".format(f + 1) for key in _groups(spec)
+            for f in spec[key]] + (
         ["Edge{}".format(spec["edge"] + 1)] if "edge" in spec else [])
 
 

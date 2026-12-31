@@ -179,7 +179,8 @@ describe("l'organisation transposée", () => {
   it("ordonne l'habillage et les transformations", () => {
     assert.deepEqual(sequence(groupe("features", "Habillage")),
       ["btn-fillet", "btn-chamfer", "btn-shell", "btn-draft",
-        "btn-rib", "btn-vertex-chamfer", "btn-move-face"]);
+        "btn-rib", "btn-vertex-chamfer", "btn-full-round",
+        "btn-move-face"]);
     assert.deepEqual(sequence(groupe("features", "Transformations")),
       ["btn-linpattern", "btn-polpattern", "btn-mirror",
         "btn-sketch-pattern", "btn-table-pattern", "btn-curve-pattern",

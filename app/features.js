@@ -161,7 +161,8 @@ export {
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem,
 } from "./features/corps.js";
 export {
-  moveFaceEditValues, moveFaceGroups, moveFaceProblem, moveFaceZone,
+  fullRoundZone, moveFaceEditValues, moveFaceGroups, moveFaceProblem,
+  moveFaceZone,
 } from "./features/faces.js";
 export {
   WRAP_FACE_MISSING, wrapEditValues, wrapFaceRow, wrapGroups, wrapParams,
