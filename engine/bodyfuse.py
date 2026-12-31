@@ -53,8 +53,9 @@ class BodyFuseMixin:
                 raise KernelError(
                     "jusqu'à la face : fusionnez avec le corps actif, "
                     "celui de la face cliquée")
-            if target is not active and (conditions.get("cond") == "sommet"
-                                         or conditions.get("start") == "face"):
+            if target is not active and (
+                    conditions.get("cond") == "sommet"
+                    or conditions.get("start") in ("face", "sommet")):
                 raise KernelError(
                     "départ ou arrêt sur la pièce : fusionnez avec le corps "
                     "actif, celui qui a été cliqué")

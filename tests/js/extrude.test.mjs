@@ -115,11 +115,29 @@ describe("extrudeBuild", () => {
     assert.match(mergeProblem({ ...from, merge: false }, []), /^Nouveau corps/);
   });
 
+  it("départ : depuis un sommet", () => {
+    const from = { cond: "borgne", length: 10, start: "sommet",
+      startVertex: { kind: "vertex", x: 1, y: 2, z: 3 } };
+    const { start, start_vertex: at } = extrudeBuild("add_pad", from).params;
+    assert.deepEqual([start, at], ["sommet", [1, 2, 3]]);
+    assert.equal(extrudeBuild("add_pad", { ...from, startVertex: null }), null);
+    assert.equal(extrudeInvalid({ ...from, startVertex: null }),
+      "Départ : cliquez le sommet de départ");
+    assert.match(mergeProblem({ ...from, merge: false }, []), /^Nouveau corps/);
+    const f = feature({ start: "sommet", start_vertex: [1, 2, 3] });
+    assert.deepEqual(extrudeEditValues(opened(f), f), {});
+    assert.deepEqual(extrudeEditValues({ ...opened(f),
+      startVertex: { kind: "vertex", x: 1, y: 2, z: 9 } }, f),
+    { start_vertex: [1, 2, 9] });
+    assert.deepEqual(extrudeEditValues({ ...opened(f), start: "esquisse" },
+      f), { start: "esquisse" });
+  });
+
   it("départ grisé quand FreeCAD ne sait pas le faire", () => {
     const disabled = (start) => row(extrudeGroups("pad", null, { start }),
       "start").options.map(([, , off]) => !!off);
-    assert.deepEqual(disabled(false), [false, true, true]);
-    assert.deepEqual(disabled(true), [false, false, false]);
+    assert.deepEqual(disabled(false), [false, true, true, true]);
+    assert.deepEqual(disabled(true), [false, false, false, false]);
   });
 
   it("à travers tout : pas de profondeur", () => {
@@ -168,6 +186,20 @@ describe("coque", async () => {
     assert.equal(shellBuild({ faces: { items: [] }, thickness: 2 }), null);
     assert.equal(shellBuild({ faces: { items: [{ face: 1 }] }, thickness: 0 }),
       null);
+  });
+  it("fermée : sans face, des épaisseurs partout", async () => {
+    const { shellOpeningValues } = await import("../../app/features.js");
+    const faces = { kind: "face", items: [{ face: 3 }] };
+    assert.deepEqual(shellBuild({ faces, closed: true, thickness: 2,
+      thick: faces, thicks: { f3: "4" } }).params,
+    { closed: true, thickness: 2, outward: false,
+      thicknesses: [{ face: 3, thickness: 4 }] });
+    const change = (v, was) => shellOpeningValues(v, was ? [] : [3], was);
+    assert.deepEqual(change({ closed: true, faces }, false), { closed: true });
+    assert.deepEqual(change({ closed: true, faces: null }, true), {});
+    assert.deepEqual(change({ closed: false, faces }, true), { faces: [3] });
+    assert.equal(change({ closed: false, faces: null }, true), null);
+    assert.deepEqual(change({ faces }, false), {});
   });
 });
 

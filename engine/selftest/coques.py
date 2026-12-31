@@ -322,3 +322,195 @@ def p342_coque_plusieurs_epaisseurs_suit(self, mark, report, etat):
         run("set_params", feature=name, values={"thickness": 3})
         report["p342_rouverte"] = (
             same and taller and close(120000 - 54 * 34 * 44) and clean())
+
+
+def p470_coque_fermee(self, mark, report, etat):
+    mark("p470: une coque fermée, sans ouverture")
+    run, tip, close, clean, lines = _outils(self)
+
+    # Une boîte pleine, un vide enfermé ; une seule ligne d'arbre.
+    pad = _bloc(self, "Fermée")
+    made = run("add_thickness", thickness=2, closed=True)
+    row = lines()[-1]
+    solid = self._require_body().Shape
+    report["p470_boite"] = (
+        bool(made.get("ok")) and close(72000 - 56 * 36 * 26) and clean()
+        and len(solid.Shells) == 2)
+    report["p470_une_ligne_de_coque"] = (
+        len(lines()) == 2 and row["type_key"] == "thickness"
+        and row["shell"] == {"closed": True, "outward": False,
+                             "thickness": 2.0, "faces": [],
+                             "thicknesses": []})
+
+    # Vers l'extérieur ; des épaisseurs par face ; les deux.
+    floor, left = (_face(pad.Shape, *p) for p in ((30, 20, 0), (0, 20, 15)))
+
+    def boite(name, wanted, **params):
+        _bloc(self, name)
+        reply = run("add_thickness", closed=True, **params)
+        return bool(reply.get("ok")) and close(wanted) and clean()
+    report["p470_vers_l_exterieur"] = boite(
+        "Fermée dehors", 64 * 44 * 34 - 72000, thickness=2, outward=True)
+    report["p470_epaisseurs_par_face"] = (
+        boite("Fermée, fond épais", 72000 - 54 * 36 * 22, thickness=2,
+              thicknesses=_parois((floor, 6), (left, 4)))
+        and boite("Fermée dehors, fond épais", 66 * 44 * 38 - 72000,
+                  thickness=2, outward=True,
+                  thicknesses=_parois((floor, 6), (left, 4)))
+        and boite("Fermée, fond mince", 72000 - 54 * 34 * 26, thickness=3,
+                  thicknesses=_parois((floor, 1))))
+
+    # Un cylindre, une équerre, une pièce percée.
+    def ronde(name, *circles):
+        self.new_part(name)
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        for circle in circles:
+            self.sketch_add_circle(sketch, *circle)
+        self.sketch_finish(sketch)
+        self.add_pad(30)
+    ronde("Cylindre fermé", (0, 0, 10))
+    run("add_thickness", thickness=2, closed=True)
+    round_ok = close(math.pi * (100 * 30 - 64 * 26)) and clean()
+    ronde("Tube fermé", (0, 0, 20), (0, 0, 8))
+    run("add_thickness", thickness=2, closed=True)
+    tube = (close(math.pi * ((400 - 64) * 30 - (324 - 100) * 26))
+            and clean())
+    points = [(0, 0), (60, 0), (60, 20), (20, 20), (20, 50), (0, 50)]
+    _profil(self, "Équerre fermée", points, 30)
+    run("add_thickness", thickness=2, closed=True)
+    report["p470_autres_formes"] = (
+        round_ok and tube and clean()
+        and close(54000 - (56 * 16 + 16 * 30) * 26))
+
+    # Refus : trop épaisse (le modeleur l'accepte dans un cylindre), un des
+    # deux vides oublié (de même), une face à ouvrir donnée avec « fermée ».
+    ronde("Cylindre trop épais", (0, 0, 10))
+    thick = run("add_thickness", thickness=11, closed=True)
+    intact = close(math.pi * 3000) and clean()
+    waist = [(0, 0), (40, 0), (40, 13), (60, 13), (60, 0), (100, 0),
+             (100, 30), (60, 30), (60, 16), (40, 16), (40, 30), (0, 30)]
+    shape = _profil(self, "Haltère", waist, 20).Shape
+    full = shape.Volume
+    two = run("add_thickness", thickness=2, closed=True)
+    intact = intact and close(full) and clean()
+    one = run("add_thickness", thickness=1, closed=True)
+    waist_ok = bool(one.get("ok")) and close(
+        full - (2 * 38 * 28 + 22 * 1) * 18) and clean()
+    both = run("add_thickness", thickness=1, closed=True, faces=[0])
+    report["p470_refus"] = (
+        not thick.get("ok") and not two.get("ok") and intact and waist_ok
+        and "aucune face" in str(both.get("error")))
+
+
+def p471_coque_fermee_reeditee_et_suivie(self, mark, report, etat):
+    mark("p471: rééditer une coque fermée, et la pièce avant elle")
+    run, tip, close, clean, lines = _outils(self)
+    pad = _bloc(self, "Fermée rééditée")
+    top, floor = (_face(pad.Shape, *p) for p in ((30, 20, 30), (30, 20, 0)))
+
+    # Une coque ordinaire se ferme, s'ouvre, se referme.
+    self.add_thickness(faces=[top], thickness=2)
+
+    def put(wanted, **values):
+        shell = next(f for f in lines() if f["type_key"] == "thickness")
+        reply = run("set_params", feature=shell["name"], values=values)
+        return bool(reply.get("ok")) and close(wanted) and clean()
+    shut = put(72000 - 56 * 36 * 26, closed=True)
+    marked = lines()[-1]["shell"].get("closed") is True
+    name = lines()[-1]["name"]
+    thicker = put(72000 - 54 * 34 * 24, thickness=3)
+    out = put(66 * 46 * 36 - 72000, outward=True)
+    back = put(72000 - 54 * 34 * 24, outward=False)
+    opened = put(72000 - 54 * 34 * 27, faces=[top])
+    unmarked = "closed" not in lines()[-1]["shell"]
+    again = put(72000 - 54 * 34 * 24, closed=True)
+    report["p471_fermer_et_ouvrir"] = (
+        shut and marked and thicker and out and back and opened and unmarked
+        and again and len(lines()) == 2)
+    nothing = run("set_params", feature=name, values={"closed": False})
+    thick = run("set_params", feature=name, values={"thickness": 40})
+    report["p471_refus"] = (
+        "au moins une face" in str(nothing.get("error"))
+        and not thick.get("ok") and close(72000 - 54 * 34 * 24) and clean())
+    self.undo()
+    undone = close(72000 - 54 * 34 * 27) and clean()
+    self.redo()
+    report["p471_annuler_retablir"] = (
+        undone and close(72000 - 54 * 34 * 24) and clean())
+
+    # Une équation pilote l'épaisseur, fermée ou pas.
+    run("set_variable", name="Paroi", value=4)
+    driven = put(72000 - 52 * 32 * 22, thickness="Variables.Paroi")
+    run("set_variable", name="Paroi", value=5)
+    moved = close(72000 - 50 * 30 * 20) and clean()
+    shown = next((p.get("expr") for p in run(
+        "get_params", feature=name)["result"]["params"]
+        if p["key"] == "thickness"), None)
+    report["p471_equation"] = (driven and moved
+                               and shown == "Variables.Paroi")
+    put(72000 - 56 * 36 * 26, thickness=2)
+    count = len(self._doc.Objects)
+    seen = run("preview", op="set_params", params={
+        "feature": name, "values": {"thickness": 4}})
+    report["p471_apercu"] = (
+        bool(seen.get("ok")) and len(self._doc.Objects) == count
+        and close(72000 - 56 * 36 * 26) and clean())
+
+    # La pièce change avant elle : une cote, un trou posé puis supprimé.
+    run("set_params", feature=pad.Name, values={"length": 45})
+    tall = close(108000 - 56 * 36 * 41) and clean()
+    run("set_tip", feature=pad.Name)
+    sketch = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(sketch, 30, 20, 5)
+    self.sketch_finish(sketch)
+    run("add_pocket", through=True, reversed=True, sketch=sketch)
+    hole = tip().Name
+    run("tip_to_end")
+    drilled = close((2400 - math.pi * 25) * 45
+                    - (56 * 36 - math.pi * 49) * 41) and clean()
+    run("delete_feature", feature=hole)
+    whole = 108000 - 56 * 36 * 41
+    report["p471_piece_changee"] = (
+        tall and drilled and close(whole) and clean())
+    # Trop mince pour ses parois : elle le dit, puis revient.
+    run("set_params", feature=pad.Name, values={"length": 3})
+    said = bool(self.rebuild_errors()["errors"]) or not close(3 * 2400)
+    run("set_params", feature=pad.Name, values={"length": 45})
+    report["p471_trop_mince"] = said and close(whole) and clean()
+
+    # Désactivée, rendue ; déplacée ; enregistrée, rouverte.
+    self.set_suppressed([name], True)
+    off = close(108000)
+    self.set_suppressed([name], False)
+    on = close(whole) and clean()
+    run("set_tip", feature=pad.Name)
+    run("add_move_bodies", bodies=[self._require_body().Name], dx=10)
+    run("tip_to_end")
+    shape = self._require_body().Shape
+    slid = (close(whole) and clean() and abs(shape.BoundBox.XMin - 10) < 1e-6)
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "fermee.FCStd")
+        self.save_part(path)
+        self.open_part(path)
+        same = close(whole) and clean()
+        run("set_params", feature=lines()[0]["name"], values={"length": 30})
+        lower = close(72000 - 56 * 36 * 26) and clean()
+        opened = put(72000 - 56 * 36 * 24, thicknesses=_parois((floor, 4)))
+    report["p471_desactiver_deplacer_rouvrir"] = (
+        off and on and slid and same and lower and opened)
+
+    # Supprimée, elle ne laisse rien.
+    self.delete_feature(name)
+    left_over = [o.Name for o in self._doc.Objects
+                 if o.Name.startswith(("Shell", "MultiShell", "Boolean",
+                                       "FilletBody"))]
+    report["p471_supprimee_sans_reste"] = (
+        not left_over and close(72000) and clean())
+
+    # Une coque ordinaire pilotée se ferme en gardant son équation.
+    self.add_thickness(faces=[top], thickness=2)
+    put(72000 - 50 * 30 * 25, thickness="Variables.Paroi")
+    kept = put(72000 - 50 * 30 * 20, closed=True)
+    run("set_variable", name="Paroi", value=4)
+    report["p471_fermee_garde_son_equation"] = (
+        kept and close(72000 - 52 * 32 * 22) and clean())

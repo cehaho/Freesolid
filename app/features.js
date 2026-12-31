@@ -104,6 +104,7 @@ export {
   shellEditValues,
   shellFacesPick,
   shellFacesValues,
+  shellOpeningValues,
   shellThicknesses,
   vertexChamferDistances,
   vertexChamferEditValues,

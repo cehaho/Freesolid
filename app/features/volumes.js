@@ -545,6 +545,7 @@ const FIRST_SIDE_ONLY = ["sommet", "face", "corps", "milieu"];
  *  d'ailleurs que de l'esquisse, sinon ces choix sont grisés. */
 function startGroup(edit, able) {
   const face = edit?.startFace;
+  const corner = edit?.startVertex;
   return {
     label: "Départ",
     rows: [
@@ -552,9 +553,11 @@ function startGroup(edit, able) {
         options: [["esquisse", "Plan de l'esquisse"],
           ["distance", able ? "À une distance de l'esquisse"
             : "À une distance de l'esquisse (FreeCAD 26.3)", !able],
-          // Premier volume de son corps : pas de face d'où partir.
+          // Premier volume de son corps : ni face ni sommet d'où partir.
           ...(edit?.alone ? [] : [["face", able ? "Depuis une face"
-            : "Depuis une face (FreeCAD 26.3)", !able]])] },
+            : "Depuis une face (FreeCAD 26.3)", !able],
+          ["sommet", able ? "Depuis un sommet"
+            : "Depuis un sommet (FreeCAD 26.3)", !able]])] },
       { type: "number", key: "startOffset", label: "Distance",
         value: edit?.startOffset || 5, unit: "mm",
         showIf: (v) => v.start === "distance" },
@@ -564,12 +567,18 @@ function startGroup(edit, able) {
         ...(Number.isInteger(face)
           ? { value: { kind: "face", face } } : {}),
         showIf: (v) => v.start === "face" },
+      { type: "selection", key: "startVertex", accepts: ["vertex"],
+        label: "Sommet de départ",
+        hint: "Cliquez près d'un coin de la pièce",
+        ...(corner ? { value: { kind: "vertex", x: corner[0], y: corner[1],
+          z: corner[2] } } : {}),
+        showIf: (v) => v.start === "sommet" },
     ],
   };
 }
 
 /** Départ pour le moteur : `{}` depuis l'esquisse, null s'il manque la
- *  distance ou la face. */
+ *  distance, la face ou le sommet. */
 function startParams(v) {
   if (v.start === "distance") {
     const offset = num(v.startOffset);
@@ -578,6 +587,11 @@ function startParams(v) {
   if (v.start === "face") {
     const face = v.startFace?.face;
     return Number.isInteger(face) ? { start: "face", start_face: face } : null;
+  }
+  if (v.start === "sommet") {
+    const at = v.startVertex;
+    return at?.kind === "vertex"
+      ? { start: "sommet", start_vertex: [at.x, at.y, at.z] } : null;
   }
   return {};
 }
@@ -597,8 +611,9 @@ function arrivalParams(v) {
 /** Ce qui manque au départ ou à l'arrivée, sinon null. */
 function endsProblem(v) {
   if (startParams(v) === null) {
-    return v.start === "face" ? "Départ : cliquez la face de départ"
-      : "Départ : distance invalide";
+    return { face: "Départ : cliquez la face de départ",
+             sommet: "Départ : cliquez le sommet de départ" }[v.start]
+      ?? "Départ : distance invalide";
   }
   if (v.cond === "face" && !Number.isInteger(v.face?.face)) {
     return "Jusqu'à la face : cliquez la face d'arrivée";
@@ -811,6 +826,7 @@ export function extrudeEditInitial(feature) {
     start: state.start ?? "esquisse",
     startOffset: state.start_offset ?? 0,
     startFace: state.start_face ?? null,
+    startVertex: state.start_vertex ?? null,
     axis: state.axis ?? null,
     axisLabel: state.axis_label ?? null,
     keepInside: !!state.keep_inside,
@@ -879,8 +895,8 @@ export function extrudeEditValues(v, feature) {
   }
   if (endsProblem(v)) return null;
   const ends = arrivalParams(v);
-  if (ends.vertex && !(state.vertex
-      && ends.vertex.every((c, i) => near(c, state.vertex[i])))) {
+  const samePoint = (a, b) => !!b && a.every((c, i) => near(c, b[i]));
+  if (ends.vertex && !samePoint(ends.vertex, state.vertex)) {
     values.vertex = ends.vertex;
   }
   if (ends.to_body && ends.to_body !== state.to_body?.name) {
@@ -894,6 +910,9 @@ export function extrudeEditValues(v, feature) {
     values.start_offset = start.start_offset;
   } else if (was === "face" && start.start_face !== state.start_face) {
     values.start_face = start.start_face;
+  } else if (was === "sommet"
+             && !samePoint(start.start_vertex, state.start_vertex)) {
+    values.start_vertex = start.start_vertex;
   }
   // La direction ; une arête disparue (« edge: ») reste tant qu'on n'en
   // choisit pas une autre.
@@ -1582,7 +1601,7 @@ export function mergeProblem(v, bodies) {
     if (!newBodyDepth(v)) {
       return "Nouveau corps : profondeur borgne ou plan milieu";
     }
-    if (v.start === "face") {
+    if (["face", "sommet"].includes(v.start)) {
       return "Nouveau corps : départ depuis l'esquisse ou à une distance";
     }
     return alongEdge(v) ? NEW_BODY_BY_AXIS : null;
@@ -1598,6 +1617,9 @@ export function mergeProblem(v, bodies) {
   }
   if (v.start === "face" && target && target !== activeBodyName(bodies)) {
     return "Départ depuis une face : fusionnez avec le corps actif";
+  }
+  if (v.start === "sommet" && target && target !== activeBodyName(bodies)) {
+    return "Départ depuis un sommet : fusionnez avec le corps actif";
   }
   if (v.cond === "face" && target && target !== activeBodyName(bodies)) {
     return "Jusqu'à la face : fusionnez avec le corps actif";

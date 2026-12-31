@@ -118,13 +118,16 @@ class EquationsMixin:
         if self._is_multi_shell(obj):
             # Une coque à plusieurs épaisseurs : ses faces, ses épaisseurs.
             return self._set_multi_shell_params(obj, dict(values))
-        if obj.TypeId == "PartDesign::Thickness" and "thicknesses" in values:
-            # Une coque ordinaire : des épaisseurs par face la remplacent.
+        if obj.TypeId == "PartDesign::Thickness" and {
+                "thicknesses", "closed"} & set(values):
+            # Une coque ordinaire : des épaisseurs par face la remplacent,
+            # ou ses ouvertures qui se ferment.
             values = dict(values)
             done = self._split_shell(obj, values)
             if done is not None:
                 return done
-            values.pop("thicknesses")
+            values.pop("thicknesses", None)
+            values.pop("closed", None)
         if self._combine_spec(obj) is not None:
             # Un « Combiner » : son opération, ses corps outils.
             return self._set_combine_params(obj, dict(values))

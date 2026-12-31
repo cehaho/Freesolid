@@ -18,6 +18,11 @@ l'intérieur, un ajout puis une intersection vers l'extérieur ; l'arbre ne
 montre que le dernier booléen (``FreeSolidMultishell`` : l'épaisseur
 commune).
 
+Fermée, sans face ouverte, la coque ôte à la pièce sa peau décalée
+(``Part::Offset``) au lieu de passer par ``Part::Thickness``, qui veut une
+ouverture. Le modeleur oublie parfois un vide, ou en rend un trop près du
+bord, sans rien dire : la peau est mesurée (``_skin_fits``).
+
 Des faces qui se suivent sans angle ont la même épaisseur. Une dalle droite
 suffit quand les faces voisines sont d'équerre ; en dépouille, elle est
 agrandie puis rognée par la pièce, ou faite par une coque ouverte partout
@@ -39,6 +44,7 @@ _VALUES = "FreeSolidShellValues"
 _PARTS = "FreeSolidShellParts"
 _LAYOUT = "FreeSolidShellLayout"
 _SEAT = "FreeSolidShellSeat"
+_CLOSED = "FreeSolidShellClosed"
 #: Sur la ligne : l'épaisseur de chaque face perdue (0 : ouverte).
 _LOST_VALUES = "FreeSolidLostThicknesses"
 
@@ -104,6 +110,11 @@ class MultiShellMixin:
         return self._frozen_steps(owner)[-1][1]
 
     @staticmethod
+    def _shell_closed(root):
+        """La coque est-elle voulue sans face ouverte ?"""
+        return bool(getattr(root, _CLOSED, False))
+
+    @staticmethod
     def _shell_seated(root):
         """La racine est-elle sur sa cale, faute de face ouverte ?"""
         return _SEAT in getattr(getattr(root, "Source", None),
@@ -130,7 +141,8 @@ class MultiShellMixin:
             return None
         plan = ({} if self._shell_seated(root)
                 else self._shell_plan_of(root) or {})
-        return {"outward": bool(owner.FreeSolidShelloutward),
+        return {**({"closed": True} if self._shell_closed(root) else {}),
+                "outward": bool(owner.FreeSolidShelloutward),
                 "thickness": float(owner.FreeSolidMultishell),
                 "faces": [f for f, value in plan.items() if not value],
                 "thicknesses": [{"face": f, "thickness": value}
@@ -358,10 +370,19 @@ class MultiShellMixin:
                 if len(current.Shape.Solids) != 1:
                     raise KernelError(self._shell_refusal())
             opened = [f for f, value in plan.items() if not value]
-            wall = make("Part::Thickness", "ShellWall",
-                        Faces=(current, on(current, opened)),
-                        Value=reference if outward else -reference,
-                        Join="Intersection")
+            depth = reference if outward else -reference
+            if opened:
+                wall = make("Part::Thickness", "ShellWall",
+                            Faces=(current, on(current, opened)),
+                            Value=depth, Join="Intersection")
+            else:
+                skin = make("Part::Offset", "ShellSkin", Source=current,
+                            Value=depth, Join="Intersection")
+                if not self._skin_fits(current.Shape, skin.Shape, depth):
+                    raise KernelError(self._shell_refusal())
+                outer, inner = ((skin, current) if outward
+                                else (current, skin))
+                wall = make("Part::Cut", "ShellWall", Base=outer, Tool=inner)
             if back:
                 wall = make("Part::MultiFuse", "ShellStep",
                             Shapes=[wall] + back)
@@ -383,6 +404,45 @@ class MultiShellMixin:
         return ("coque : le modeleur ne sait pas donner ces épaisseurs à "
                 "cette pièce — essayez une épaisseur plus faible, ou faites "
                 "les congés après la coque")
+
+    @staticmethod
+    def _skin_fits(piece, skin, depth):
+        """La peau décalée de ``depth`` (négatif : vers l'intérieur) est-elle
+        juste ? Aucun de ses points n'est plus près de ``piece`` que
+        ``depth``, et chaque face de ``piece`` y a son vis-à-vis, sauf là où
+        une autre face est plus proche."""
+        import Part
+        size, slack = abs(depth), 1e-4 * max(1.0, abs(depth))
+
+        def middle(face):
+            u0, u1, v0, v1 = face.ParameterRange
+            for a, b in ((.5, .5), (.3, .3), (.7, .3), (.3, .7), (.7, .7),
+                         (.1, .5), (.9, .5), (.5, .1), (.5, .9)):
+                u, v = u0 + (u1 - u0) * a, v0 + (v1 - v0) * b
+                if face.isPartOfDomain(u, v):
+                    return face.valueAt(u, v), face.normalAt(u, v)
+            return None
+
+        around = Part.makeCompound(piece.Faces)
+        across = Part.makeCompound(skin.Faces)
+
+        def gap(point, shape):
+            return Part.Vertex(point).distToShape(shape)[0]
+        points = [vertex.Point for vertex in skin.Vertexes]
+        points += [edge.valueAt((edge.FirstParameter + edge.LastParameter)
+                                / 2)
+                   for edge in skin.Edges if not edge.Degenerated]
+        points += [found[0] for found in map(middle, skin.Faces) if found]
+        if any(gap(point, around) < size - slack for point in points):
+            return False
+        for found in map(middle, piece.Faces):
+            if found is None:
+                continue
+            facing = found[0] + found[1] * depth
+            if (gap(facing, around) > size - slack
+                    and gap(facing, across) > slack):
+                return False
+        return True
 
     @staticmethod
     def _slab_inside(slab, piece):
@@ -417,6 +477,7 @@ class MultiShellMixin:
         setattr(root, _FACES, (base, ["Face{}".format(f + 1) for f in plan]))
         setattr(root, _VALUES, [float(v) for v in plan.values()])
         setattr(root, _LAYOUT, key)
+        self._set_shell_closed(root, all(plan.values()))
         if "Invalid" in (root.State or ()) or not root.Shape.isValid():
             raise KernelError(self._shell_refusal())
 
@@ -426,6 +487,16 @@ class MultiShellMixin:
         root.recompute()
         setattr(root, _PARTS, [part.Name for part in parts])
         self._drop_shell_parts(old)
+
+    @staticmethod
+    def _set_shell_closed(root, closed):
+        if _CLOSED not in root.PropertiesList:
+            if not closed:
+                return
+            root.addProperty("App::PropertyBool", _CLOSED, "FreeSolid",
+                             "Coque sans face ouverte")
+            root.setEditorMode(_CLOSED, 2)
+        setattr(root, _CLOSED, closed)
 
     def _new_shell_root(self):
         root = self._require_doc().addObject("Part::Refine", "MultiShell")
@@ -501,16 +572,19 @@ class MultiShellMixin:
             raise
         return owner
 
-    def _shell_plan(self, shape, faces, thickness, thicknesses):
-        """``({face: épaisseur}, commune)`` de ce qui est choisi."""
+    def _shell_plan(self, shape, faces, thickness, thicknesses,
+                    closed=False):
+        """``({face: épaisseur}, commune)`` de ce qui est choisi ;
+        ``closed`` : sans face ouverte."""
         from engine.kernel import KernelError, parse_user_number
         try:
             common = thickness_number(thickness, parse_user_number)
             own = thickness_by_face(thicknesses or (), parse_user_number)
         except ValueError as exc:
             raise KernelError(str(exc))
-        opened = list(dict.fromkeys(int(f) for f in faces or ()))
-        if not opened:
+        opened = ([] if closed
+                  else list(dict.fromkeys(int(f) for f in faces or ())))
+        if not opened and not closed:
             raise KernelError("coque : cliquez au moins une face à ouvrir")
         for face in opened + list(own):
             if not 0 <= face < len(shape.Faces):
@@ -523,23 +597,25 @@ class MultiShellMixin:
                     or "f{}".format(face) in self._kept_apart)
         return plan, common
 
-    def _add_multi_shell(self, faces, thickness, thicknesses, outward):
-        """``add_thickness`` avec des épaisseurs par face. None quand elles
-        reviennent toutes à la commune : une coque ordinaire suffit."""
+    def _add_multi_shell(self, faces, thickness, thicknesses, outward,
+                         closed=False):
+        """``add_thickness`` avec des épaisseurs par face, ou fermée. None
+        quand elles reviennent toutes à la commune et qu'une face s'ouvre :
+        une coque ordinaire suffit."""
         from engine.kernel import KernelError
         base = getattr(self._require_body(), "Tip", None)
         if base is None:
             raise KernelError("pas de solide à habiller")
         plan, common = self._shell_plan(base.Shape, faces, thickness,
-                                        thicknesses)
-        if not any(plan.values()):
+                                        thicknesses, closed)
+        if not closed and not any(plan.values()):
             return None
         self._build_multi_shell(base, plan, common, bool(outward))
         return self.get_tree()
 
     # ---------- réédition ----------
 
-    _SHELL_KEYS = ("thickness", "thicknesses", "faces", "outward")
+    _SHELL_KEYS = ("thickness", "thicknesses", "faces", "outward", "closed")
 
     def _edited_shell(self, values, state):
         """L'état ``state`` une fois ``values`` posées. Des faces à ouvrir
@@ -549,6 +625,11 @@ class MultiShellMixin:
             if key not in self._SHELL_KEYS:
                 raise KernelError("propriété non éditable : {}".format(key))
         merged = {**state, **values}
+        if not isinstance(merged.get("closed", False), bool):
+            raise KernelError("coque fermée : booléen attendu")
+        if values.get("faces") and not values.get("closed"):
+            merged["closed"] = False  # une face s'ouvre
+        merged["closed"] = merged.get("closed", False)
         if "faces" in values and "thicknesses" not in values:
             merged["thicknesses"] = [
                 item for item in state["thicknesses"]
@@ -568,14 +649,16 @@ class MultiShellMixin:
         everything = self._lost_all(owner)
         # Re-choisies, les faces perdues sont oubliées.
         still = [(face, value) for face, value in missing
-                 if ("thicknesses" if value else "faces") not in values]
+                 if ("thicknesses" if value else "faces") not in values
+                 and (value or not wanted["closed"])]
         outward = bool(wanted["outward"])
         base = self._frozen_steps(owner)[0][0].BaseFeature
-        if seated and "faces" not in values:
+        if seated and "faces" not in values and not wanted["closed"]:
             raise KernelError("coque : cliquez au moins une face à ouvrir")
         plan, common = self._shell_plan(base.Shape, wanted["faces"],
                                         wanted["thickness"],
-                                        wanted["thicknesses"])
+                                        wanted["thicknesses"],
+                                        wanted["closed"])
         before = ({f: v for f, v in (self._shell_plan_of(root) or {}).items()},
                   state["thickness"], state["outward"])
 
@@ -606,9 +689,9 @@ class MultiShellMixin:
         return self.get_tree()
 
     def _split_shell(self, obj, values):
-        """Une coque ordinaire à qui l'on donne des épaisseurs par face :
-        elle laisse sa place à une coque à plusieurs épaisseurs. None quand
-        toutes reviennent à la commune."""
+        """Une coque ordinaire à qui l'on donne des épaisseurs par face, ou
+        que l'on ferme : elle laisse sa place à une coque à plusieurs
+        épaisseurs. None quand toutes reviennent à la commune."""
         from engine.kernel import KernelError
         if any(path == "Value" for path, _ in obj.ExpressionEngine or ()):
             common = None  # une équation : refusée, pas remplacée en silence
@@ -617,15 +700,16 @@ class MultiShellMixin:
         wanted = self._edited_shell(values, {
             "thickness": common, "outward": not obj.Reversed,
             "faces": self._base_face_ids(obj) or [], "thicknesses": []})
-        if not wanted["thicknesses"]:
+        if not wanted["thicknesses"] and not wanted["closed"]:
             return None
         base = self._pick_base(obj)
         if base is None:
             raise KernelError("pas de solide à habiller")
         plan, common = self._shell_plan(base.Shape, wanted["faces"],
                                         wanted["thickness"],
-                                        wanted["thicknesses"])
-        if not any(plan.values()):
+                                        wanted["thicknesses"],
+                                        wanted["closed"])
+        if not wanted["closed"] and not any(plan.values()):
             return None
         return self._replace_feature(obj, lambda: self._build_multi_shell(
             base, plan, common, bool(wanted["outward"]), instead=obj))
@@ -784,8 +868,19 @@ class MultiShellMixin:
         if self._layout_key(base.Shape, plan, slabs,
                             reference) != getattr(root, _LAYOUT):
             return True
+        if self._shell_closed(root) and not self._closed_fits(root):
+            return True
         seen[owner.Name] = stamp
         return False
+
+    def _closed_fits(self, root):
+        """Une cote a changé : la peau d'une coque fermée est-elle encore
+        juste ?"""
+        doc = self._require_doc()
+        skin = next(part for part in map(doc.getObject, getattr(root, _PARTS))
+                    if part.TypeId == "Part::Offset" and not part.Fill)
+        return self._skin_fits(skin.Source.Shape, skin.Shape,
+                               float(skin.Value))
 
     def _reseat_shell(self, owner, root, base):
         """Refait une coque dont la base a changé, et lui rend les faces
@@ -802,9 +897,12 @@ class MultiShellMixin:
         plan, kept, lost = {}, [], []
         link = getattr(root, _FACES, None)
         same = bool(link) and link[0] is base
+        closed = self._shell_closed(root)
         if moved:
             linked = self._shell_plan_of(root) if same else None
-            if linked and max(linked) < len(base.Shape.Faces):
+            if closed and not getattr(root, _VALUES, ()):
+                pass  # aucune face choisie : rien à retrouver
+            elif linked and max(linked) < len(base.Shape.Faces):
                 # Les liens tiennent : seule la façon de faire a changé.
                 plan = linked
                 kept = [(base.Shape.Faces[f], v) for f, v in plan.items()]
@@ -824,7 +922,8 @@ class MultiShellMixin:
             kept = [(base.Shape.Faces[f], v) for f, v in plan.items()]
         for face, value in back.items():
             plan.setdefault(face, value)
-        opened = any(not value for value in plan.values())
+        # Fermée, elle tient sans face ouverte.
+        opened = closed or any(not value for value in plan.values())
         if seated and not opened:
             return False
         if opened:
