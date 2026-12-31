@@ -175,6 +175,7 @@ class TreeMixin:
                 # Esquisse partagée : elle voyage avec sa première fonction.
                 consumed.setdefault(linked.Name, obj.Name)
             rib = (self._rib_state(obj)
+                   or self._wrap_sketch_state(obj)
                    or self._sketch_pattern_state(obj)
                    or self._curve_pattern_sketch(obj))
             if rib is not None:
@@ -502,6 +503,7 @@ class TreeMixin:
                 if named is not None:
                     used.add(named.Name)
             rib = (self._rib_state(obj)
+                   or self._wrap_sketch_state(obj)
                    or self._sketch_pattern_state(obj)
                    or self._curve_pattern_sketch(obj))
             if rib is not None:
@@ -1503,6 +1505,12 @@ class TreeMixin:
             if rib is not None:
                 # Nervure : épaisseur, direction et côté se rééditent.
                 item["rib"] = rib
+            wrapped = self._wrap_state(obj)
+            if wrapped is not None:
+                # Enroulement : les mots de la création.
+                item["type_key"] = "feature"
+                item["kind"] = self._t("Enroulement")
+                item["wrap"] = wrapped
             driven = self._sketch_pattern_state(obj)
             if driven is not None:
                 # Répétition pilotée par esquisse : ses fonctions se

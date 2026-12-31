@@ -562,6 +562,7 @@ def test_ops_snapshot_keys():
             "add_text",
             "add_thickness",
             "add_vertex_chamfer",
+            "add_wrap",
             "array_component",
             "assembly_tree",
             "authorize_scripts",

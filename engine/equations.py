@@ -93,6 +93,9 @@ class EquationsMixin:
         if getattr(obj, "FreeSolidMovespec", ""):
             # Déplacer la face : ses faces, son mouvement.
             return self._set_move_face_params(obj, dict(values))
+        if self._is_wrap(obj):
+            # Un enroulement : sa face, son dessin, ses cotes.
+            return self._set_wrap_params(obj, dict(values))
         if getattr(obj, "FreeSolidRibspec", ""):
             # Une nervure : épaisseur, direction, côté.
             return self._set_rib_params(obj, dict(values))

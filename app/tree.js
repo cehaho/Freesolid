@@ -17,6 +17,7 @@ import {
   chamferRows, chamferFieldValue, chamferEditValues, chamferProblem,
   draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
   moveFaceEditValues, moveFaceGroups, moveFaceProblem, moveFaceZone,
+  wrapEditValues, wrapFaceRow, wrapGroups, wrapProblem,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
   holePositionValues, holePositions, holePositionsPick,
   holePositionsRow, holeProblem, textEditValues, textRows,
@@ -1765,6 +1766,7 @@ export function installTree(ctx) {
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.move_face ? "move_face"
+            : feature.wrap ? "wrap"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
             : TREE_ICONS[feature.type_key];
     if (icon) row.appendChild(treeIcon(icon));
@@ -2864,6 +2866,33 @@ export function installTree(ctx) {
     });
   }
 
+  /** Enroulement : le panneau de la création, sa face sur la pièce à son
+   *  rang ; son esquisse se redessine à part. */
+  function editWrap(feature) {
+    const state = feature.wrap;
+    const child = feature.children?.find((c) => c.name === state.sketch);
+    const sketch = state.sketch
+      ? { name: state.sketch, label: child?.label } : null;
+    const problem = (v) => {
+      const missing = wrapProblem(v);
+      return missing.text ?? missing;
+    };
+    return editAtRank(feature, {
+      icon: "wrap",
+      zone: {
+        label: "Face cylindrique",
+        row: wrapFaceRow(state.face),
+        changed: (v) => wrapEditValues(v, state),
+        missing: problem,
+        select: () => (Number.isInteger(state.face)
+          ? ctx.selectFaceId?.(state.face) : null),
+      },
+      groups: wrapGroups(state, sketch),
+      values: () => ({}),
+      problem,
+    });
+  }
+
   /** Dépouille : ses faces, son plan neutre, son angle et son sens. */
   function editDraft(feature) {
     const faces = feature.draft?.faces;
@@ -3568,6 +3597,7 @@ export function installTree(ctx) {
     delete_face: (feature) => editDeleteFace(feature),
     replace_face: (feature) => editReplaceFace(feature),
     move_face: (feature) => editMoveFace(feature),
+    wrap: (feature) => editWrap(feature),
     combine: (feature) => editCombine(feature),
     chamfer: (feature) => editChamfer(feature),
     fillet: (feature) => editFillet(feature),
