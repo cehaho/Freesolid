@@ -6,6 +6,8 @@ les méthodes importent le noyau à l'appel, pour éviter un cycle.
 
 import os
 
+from engine.moveface import ROUND_GROUPS
+
 #: Esquisse sortie de sa fonction par la barre de retour (propriété du corps).
 _BAR_SKETCH_PROP = "FreeSolidBarSketch"
 #: Corps nommé à la main : le dossier garde son nom (propriété du corps).
@@ -175,6 +177,7 @@ class TreeMixin:
                 # Esquisse partagée : elle voyage avec sa première fonction.
                 consumed.setdefault(linked.Name, obj.Name)
             rib = (self._rib_state(obj)
+                   or self._wrap_sketch_state(obj)
                    or self._sketch_pattern_state(obj)
                    or self._curve_pattern_sketch(obj))
             if rib is not None:
@@ -502,6 +505,7 @@ class TreeMixin:
                 if named is not None:
                     used.add(named.Name)
             rib = (self._rib_state(obj)
+                   or self._wrap_sketch_state(obj)
                    or self._sketch_pattern_state(obj)
                    or self._curve_pattern_sketch(obj))
             if rib is not None:
@@ -1505,6 +1509,12 @@ class TreeMixin:
             if rib is not None:
                 # Nervure : épaisseur, direction et côté se rééditent.
                 item["rib"] = rib
+            wrapped = self._wrap_state(obj)
+            if wrapped is not None:
+                # Enroulement : les mots de la création.
+                item["type_key"] = "feature"
+                item["kind"] = self._t("Enroulement")
+                item["wrap"] = wrapped
             driven = self._sketch_pattern_state(obj)
             if driven is not None:
                 # Répétition pilotée par esquisse : ses fonctions se
@@ -1537,7 +1547,11 @@ class TreeMixin:
                     "face": int(obj.FreeSolidReplacedface) - 1,
                     "surface": replaced}
             moved = self._move_face_state(obj)
-            if moved is not None:
+            if moved is not None and moved["mode"] == "round":
+                item["kind"] = self._t("Congé plein")
+                item["full_round"] = {key: moved[key]
+                                      for key in ROUND_GROUPS}
+            elif moved is not None:
                 item["kind"] = self._t("Déplacer la face")
                 item["move_face"] = moved
             cut = self._surface_cut_spec(obj)
