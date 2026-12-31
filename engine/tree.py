@@ -899,6 +899,10 @@ class TreeMixin:
         self._release_tool_body(obj)
         leftovers = self._scope_before_delete(obj)
         label = obj.Label
+        if self._assembly and self._delete_in_assembly(obj):
+            self._drop_unused_carriers(doc)
+            doc.recompute()
+            return self._current_tree()
         if obj.TypeId == "PartDesign::Body":
             bodies = [o for o in doc.Objects
                       if o.TypeId == "PartDesign::Body"]

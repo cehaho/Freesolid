@@ -1,9 +1,15 @@
 """Assemblage : composants, contraintes, solveur, interférences.
 
-Méthodes : assembly.py, opencomponent.py.
+Méthodes : assembly.py, mates.py, componentpattern.py, opencomponent.py.
 """
 
 from engine.ops._base import Op, Req
+
+
+#: Répétition de composants : au pas (dx, dy, dz), ou selon un élément.
+_PATTERN = {"dx": float, "dy": float, "dz": float, "kind": str,
+            "axis_component": str, "axis_sub": str, "step": float,
+            "angle": float, "reverse": bool}
 
 
 OPS = (
@@ -15,8 +21,12 @@ OPS = (
                                        # optional: x, y, z, yaw, pitch, roll
     Op("set_component_grounded", Req(("component", str),
                                      optional={"grounded": bool}), undo=True),
-    Op("array_component", Req(("component", str), ("count", int)), undo=True),
-                                       # optional: dx, dy, dz
+    Op("array_component", Req(("component", str), ("count", int),
+                              optional=_PATTERN), undo=True),
+    Op("component_pattern_params", Req(("pattern", str))),   # lecture
+    Op("edit_component_pattern", Req(("pattern", str), ("count", int),
+                                     optional=_PATTERN), undo=True),
+    Op("assembly_edges"),              # lecture : arêtes à cliquer (axe)
     Op("assembly_tree"),
     Op("tessellate_assembly"),         # optional: deviation
     # Phase C3 — contraintes d'assemblage (joints natifs + solveur MbD).

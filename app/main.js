@@ -2092,6 +2092,8 @@ clearAssemblyViewImpl = assemblyApi.clearAssemblyView;
 const { tickExplode } = assemblyApi;
 ctx.tickExplode = tickExplode;
 ctx.editJoint = assemblyApi.editJoint;
+ctx.editPattern = assemblyApi.editPattern;
+ctx.assemblyPicks = assemblyApi; // `picking`, `edgeLines`
 
 // ---------- actions ----------
 

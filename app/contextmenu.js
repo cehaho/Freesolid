@@ -64,10 +64,22 @@ export function isMateTarget(feature) {
   return !!feature?.mate;
 }
 
+/** Répétition de composants d'un assemblage. */
+export function isComponentPatternTarget(feature) {
+  return Array.isArray(feature?.copies);
+}
+
+/** Question avant de supprimer un composant : ce qui part avec lui. */
+export function componentDeleteQuestion(component, patterns = []) {
+  return patterns.some((p) => p.source === component.name)
+    ? "Supprimer « {f} », ses contraintes et ses copies ?"
+    : "Supprimer « {f} » et ses contraintes ?";
+}
+
 /** « Modifier » quand le double-clic rouvre quelque chose (editkind.js).
  *  `surface` : la ligne est une surface de l'arbre. */
 export function canModifyMenuTarget(feature, { surface = false } = {}) {
-  if (isMateTarget(feature)) return true;
+  if (isMateTarget(feature) || isComponentPatternTarget(feature)) return true;
   if (!feature?.type_key || isBodyMenuTarget(feature)
       || typeof feature.grounded === "boolean") return false;
   return (surface ? surfaceEditor(feature) : featureEditor(feature)) !== null;
@@ -149,6 +161,8 @@ export function installContextMenu(ctx) {
   function modifyMenuTarget(feature) {
     if (isMateTarget(feature)) {
       ctx.editJoint(feature);
+    } else if (isComponentPatternTarget(feature)) {
+      ctx.editPattern(feature);
     } else if (feature.type_key === "sketch") {
       onSketchRowDblClick(feature);
     } else if (onSurfaceRow(feature)) {
@@ -215,7 +229,7 @@ export function installContextMenu(ctx) {
     hide.hidden = !isHideableTarget(feature, { surface });
     hide.textContent = t(feature.hidden ? "Afficher" : "Masquer");
     const ground = document.getElementById("ctx-ground");
-    ground.hidden = !onComponent;
+    ground.hidden = !onComponent || !!feature.pattern; // une copie suit
     ground.textContent = t(feature.grounded ? "Libérer" : "Fixer");
     document.getElementById("ctx-rollback").hidden = !!ctx.assemblyState;
     // Fonction reculée : la barre peut avancer d'un pas vers elle.
@@ -414,7 +428,11 @@ export function installContextMenu(ctx) {
       ctx.openRemoveBodies(target);
       return;
     }
-    if (confirm(t("Supprimer « {f} » ?", { f: menuFeature.label })))
+    const question = ctx.assemblyState
+      && typeof menuFeature.grounded === "boolean"
+      ? componentDeleteQuestion(menuFeature, ctx.assemblyState.patterns)
+      : "Supprimer « {f} » ?";
+    if (confirm(t(question, { f: menuFeature.label })))
       refreshAny(call("delete_feature", { feature: menuFeature.name }));
   });
 

@@ -6,6 +6,8 @@ les méthodes importent le noyau à l'appel, pour éviter un cycle.
 
 import os
 
+from engine.componentpattern import is_component_pattern
+
 
 def _same_path(a, b):
     """Même fichier : FreeCAD garde « / », Windows écrit « \\ »."""
@@ -123,6 +125,12 @@ class AssemblyMixin:
         asm = self._assembly_object()
         try:
             asm.solve()
+            # Les copies suivent leur pièce d'origine, et ce qui leur est
+            # contraint les suit : deux tours suffisent d'ordinaire.
+            for _ in range(4):
+                if not self._follow_component_patterns():
+                    break
+                asm.solve()
         except Exception as exc:  # noqa: BLE001 - sur-contraint, surtout
             raise KernelError(
                 "le solveur d'assemblage a échoué : {}".format(
@@ -398,6 +406,7 @@ class AssemblyMixin:
         link = doc.getObject(str(component))
         if link is None or link.TypeId != "App::Link":
             raise KernelError("composant inconnu : {}".format(component))
+        self._refuse_copy(link)
         anchors = [o for o in self._joint_group().Group
                    if getattr(o, "ObjectToGround", None) is link]
         if grounded and not anchors:
@@ -464,6 +473,8 @@ class AssemblyMixin:
         ends = self._joint_ends(component1, sub1, component2, sub2)
         label = self._joint_label(kind, ends)
         held = self._grounded_placements(doc)
+        unmet = self._unmet_mates()
+        before = self._placements()
 
         joint = doc.addObject("App::FeaturePython", "Joint")
         self._joint_group().addObject(joint)
@@ -476,12 +487,13 @@ class AssemblyMixin:
             self._set_joint_ends(joint, kind, ends)
             self._set_joint_values(
                 joint, kind, distance=distance, distance2=distance2,
-                angle=angle, flip=flip,
+                angle=angle,
                 limits=(angle_min, angle_max, length_min, length_max))
             joint.Label = label
-            self._settle_joint(held)
+            self._settle_joint(held, joint, flip, unmet, before)
         except KernelError:
             doc.removeObject(joint.Name)
+            self._put_back(before)
             doc.recompute()
             raise
         return self.assembly_tree()
@@ -537,6 +549,8 @@ class AssemblyMixin:
             self._joint_label(old_kind, before),
             self._joint_label(old_kind, before[::-1]))
         held = self._grounded_placements(doc)
+        unmet = self._unmet_mates()
+        places = self._placements()
         moved = ends not in (before, before[::-1])
         if kind != old_kind:
             self._set_joint_type(obj, kind)
@@ -546,13 +560,13 @@ class AssemblyMixin:
             self._set_joint_ends(obj, kind, ends)
         self._set_joint_values(
             obj, kind, distance=distance, distance2=distance2, angle=angle,
-            flip=flip, limits=(angle_min, angle_max, length_min, length_max),
+            limits=(angle_min, angle_max, length_min, length_max),
             clear=True)
         # FreeCAD réécrit le nom quand le type change.
         obj.Label = (self._joint_label(kind, ends)
                      if automatic else old_label)
         # Un refus : la transaction de l'op remet la contrainte d'avant.
-        self._settle_joint(held)
+        self._settle_joint(held, obj, flip, unmet, places)
         return self.assembly_tree()
 
     def _joint_kind(self, type):
@@ -616,16 +630,6 @@ class AssemblyMixin:
             ends.append((link, sub))
         return ends
 
-    def _held_apart(self, joint):
-        """Les deux pièces tiennent au bâti sans cette contrainte ?"""
-        asm = self._assembly_object()
-        joint.Suppressed = True
-        try:
-            return all(link is not None and self._connected(asm, link)
-                       for link, _sub in self._read_joint_ends(joint))
-        finally:
-            joint.Suppressed = False
-
     def _set_joint_type(self, joint, kind):
         from engine.kernel import KernelError
         target = self._JOINT_TYPES[kind]
@@ -647,20 +651,23 @@ class AssemblyMixin:
         """Pose les deux éléments ; FreeCAD y amène la pièce libre."""
         from engine.kernel import KernelError, _explain
         asm = self._assembly_object()
-        # Le solveur garde la première pièce et amène la seconde : celle
-        # qui tient déjà au bâti passe devant, quel que soit l'ordre des
-        # clics. Les contraintes mécaniques gardent le leur (rayon 1, 2).
+        # Le solveur garde la première pièce et amène la seconde : la fixée,
+        # puis celle qui tient au bâti, puis la plus ancienne passe devant.
+        # L'ordre des clics ne change donc rien. Les contraintes mécaniques
+        # gardent le leur (rayon 1, 2).
+        doc = self._require_assembly()
         if self._JOINT_TYPES[kind] not in ("Gears", "RackPinion", "Screw",
                                            "Belt"):
+            fixed = {link.Name for link, _p in self._grounded_placements(doc)}
+            age = {o.Name: i for i, o in enumerate(doc.Objects)}
             # Sans compter cette contrainte-ci, quand on la modifie.
             joint.Suppressed = True
             try:
-                swap = (self._connected(asm, ends[1][0])
-                        and not self._connected(asm, ends[0][0]))
+                ends = sorted(ends, key=lambda end: (
+                    end[0].Name not in fixed,
+                    not self._connected(asm, end[0]), age[end[0].Name]))
             finally:
                 joint.Suppressed = False
-            if swap:
-                ends = ends[::-1]
         # 1.1.3 : forme directe doublée via setJointConnectors. Un sub vide
         # se double aussi (["", ""]) — banc natif : Face2+Face2 → centre.
         # 1.0.2 lève AttributeError ('NoneType' … 'Placement') : repli.
@@ -687,26 +694,15 @@ class AssemblyMixin:
                 raise KernelError(_explain(last_error))
 
     def _set_joint_values(self, joint, kind, distance=None, distance2=None,
-                          angle=None, flip=False, limits=(), clear=False):
+                          angle=None, limits=(), clear=False):
         """Valeurs de la contrainte. ``clear`` : une limite absente est
         levée."""
-        from engine.kernel import KernelError, _explain
         if kind in self._ZERO_DISTANCE_MATES:
             distance = 0.0
         if distance is not None and hasattr(joint, "Distance"):
             joint.Distance = float(distance)
         if angle is not None and hasattr(joint, "Angle"):
             joint.Angle = float(angle)
-        if flip:
-            if clear and self._held_apart(joint):
-                raise KernelError(
-                    "alignement non retourné : d'autres contraintes "
-                    "tiennent déjà les deux pièces")
-            # Aligné / opposé : retourne un des deux repères de liaison.
-            try:
-                joint.Proxy.flipOnePart(joint)
-            except Exception as exc:  # noqa: BLE001
-                raise KernelError(_explain(exc))
         if distance2 is not None and hasattr(joint, "Distance2"):
             joint.Distance2 = float(distance2)
         # Limites de mouvement (contraintes avancées).
@@ -719,16 +715,6 @@ class AssemblyMixin:
             elif clear and getattr(joint, enable, False):
                 setattr(joint, enable, False)
 
-    def _settle_joint(self, held):
-        """Résout, et refuse ce qui déplacerait une pièce fixée."""
-        from engine.kernel import KernelError
-        self._require_assembly().recompute()
-        self._solve_assembly()
-        if any(not link.Placement.isSame(placement, 1e-6)
-               for link, placement in held):
-            raise KernelError(
-                "contrainte refusée : elle déplacerait une pièce fixée")
-
     @staticmethod
     def _connected(asm, link):
         """Vrai si le composant tient au bâti : fixé, ou relié à un
@@ -740,10 +726,14 @@ class AssemblyMixin:
 
     @staticmethod
     def _grounded_placements(doc):
-        """``[(composant fixé, position)]``."""
+        """``[(composant fixé, position)]``, sans les copies : fixées pour
+        le solveur, elles suivent leur pièce d'origine."""
+        copies = {c.Name for o in doc.Objects if is_component_pattern(o)
+                  for c in o.Copies}
         return [(o.ObjectToGround, o.ObjectToGround.Placement.copy())
                 for o in doc.Objects
-                if getattr(o, "ObjectToGround", None) is not None]
+                if getattr(o, "ObjectToGround", None) is not None
+                and o.ObjectToGround.Name not in copies]
 
     def solve_assembly(self):
         """Relancer le solveur — après un déplacement à la main."""
@@ -776,6 +766,8 @@ class AssemblyMixin:
         link = doc.getObject(str(component))
         if link is None or link.TypeId != "App::Link":
             raise KernelError("composant inconnu : {}".format(component))
+        self._refuse_copy(link)
+        state = self._mate_state()
         link.Placement = App.Placement(
             App.Vector(float(x), float(y), float(z)),
             App.Rotation(float(yaw), float(pitch), float(roll)))
@@ -787,46 +779,20 @@ class AssemblyMixin:
                       if o.TypeId == "Assembly::JointGroup"), None)
         if group is not None and any(hasattr(o, "JointType")
                                      for o in group.Group):
-            try:
-                self._solve_assembly()
-                doc.recompute()
-            except KernelError:
-                pass  # sur-contraint : la position saisie reste
-        return self.assembly_tree()
-
-    def array_component(self, component, count, dx=0.0, dy=0.0, dz=0.0):
-        """Répétition de composants : n instances du même fichier, au pas
-        donné — visserie, entretoises, séries à imprimer."""
-        from engine.kernel import KernelError
-        doc = self._require_assembly()
-        App = self._app()
-        link = doc.getObject(str(component))
-        if link is None or link.TypeId != "App::Link":
-            raise KernelError("composant inconnu : {}".format(component))
-        total = int(count)
-        if total < 2:
-            raise KernelError("au moins 2 occurrences")
-        base_placement = link.Placement
-        for i in range(1, total):
-            copy = doc.addObject("App::Link", "Component")
-            copy.LinkedObject = link.LinkedObject
-            copy.Label = self._t("{} ({})").format(link.Label, i + 1)
-            offset = App.Vector(float(dx) * i, float(dy) * i,
-                                float(dz) * i)
-            copy.Placement = App.Placement(
-                base_placement.Base + offset, base_placement.Rotation)
-            try:
-                self._assembly_object().addObject(copy)
-            except KernelError:
-                pass
-        doc.recompute()
+            self._solve_after_move(state)
+            doc.recompute()
+        elif self._follow_component_patterns():
+            doc.recompute()
         return self.assembly_tree()
 
     def assembly_tree(self):
         from engine.vocab import type_key_for
         doc = self._require_assembly()
+        patterns = self._pattern_rows(doc)
         joints = []
         grounded = set()
+        copies = {copy: row["name"] for row in patterns
+                  for copy in row["copies"]}
         group = next((o for o in doc.Objects
                       if o.TypeId == "Assembly::JointGroup"), None)
         for obj in (group.Group if group is not None else ()):
@@ -834,6 +800,8 @@ class AssemblyMixin:
                 target = getattr(obj, "ObjectToGround", None)
                 if target is not None:
                     grounded.add(target.Name)
+                    if target.Name in copies:
+                        continue  # l'affaire du solveur
                 joints.append({"name": obj.Name, "label": obj.Label,
                                "type": "Fixé"})
             elif hasattr(obj, "JointType"):
@@ -848,13 +816,15 @@ class AssemblyMixin:
                 "label": obj.Label,
                 "type_key": type_key_for(obj.TypeId),
                 "grounded": obj.Name in grounded,
+                "pattern": copies.get(obj.Name),
                 "position": [placement.Base.x, placement.Base.y,
                              placement.Base.z],
                 "rotation": [float(v)
                              for v in placement.Rotation.toEuler()],
             })
         return {"assembly": True, "components": components,
-                "joints": joints, "options": self.document_options()}
+                "joints": joints, "patterns": patterns,
+                "options": self.document_options()}
 
     def tessellate_assembly(self, deviation=None):
         """Un maillage par composant — la sélection au clic est par

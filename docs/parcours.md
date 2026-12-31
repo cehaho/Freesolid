@@ -387,3 +387,21 @@ en deux par un plan, gravure sur un congé plein, fichier rouvert.
 | 120 | Enregistrer les corps : un fichier de sauvegarde de l'assemblage dès la première écriture. | **Corrigé** (selftest p484). |
 
 Non essayé : Windows.
+
+## 20. Contraintes et répétitions d'assemblage
+
+Un socle percé, un arbre, un plot : contraintes posées dans les deux ordres
+de clic, retournées, modifiées ; composant supprimé ; plot répété autour du
+perçage puis le long d'une arête, original déplacé, copie supprimée.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 121 | Coïncidente, distance ou parallèle entre deux faces à 90° exactement (pièce juste insérée) : la pièce reste de travers, « Assemblage à jour ». | **Corrigé** : la pièce est orientée avant de résoudre, la contrainte vérifiée après ; impossible, elle est refusée et rien ne bouge (selftest p510). |
+| 122 | « Opposé » refusé selon l'ordre des clics quand la pièce est déjà centrée. | **Corrigé** : la pièce fixée ou la plus ancienne sert toujours de référence (selftest p510). |
+| 123 | Distance : pas moyen de choisir l'autre côté de la face. | **Corrigé** : case « Autre côté ». |
+| 124 | Supprimer un composant laisse ses contraintes. | **Corrigé** : elles partent avec lui, sa fixation aussi (selftest p511). |
+| 125 | Panneau Contrainte : toute la pièce s'allume, les flèches de déplacement couvrent les faces, les faces se comptent depuis 0. | **Corrigé**. |
+| 126 | Répéter un composant : pas X, Y, Z seulement, copies indépendantes. | **Corrigé** : le long d'une arête ou d'une face, ou autour d'un axe ; les copies suivent l'original, une pièce se contraint à une copie, la répétition se modifie (selftest p512). |
+
+Restent : glisser une pièce ignore ses contraintes jusqu'au lâcher ; pas
+d'aperçu avant de valider une répétition ; un seul composant à la fois.

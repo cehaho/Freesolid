@@ -194,6 +194,14 @@ class PartBodiesMixin:
                 except Exception:  # noqa: BLE001 - déjà perdue
                     continue
                 found.append((joint, prop, link, sub, shape))
+        for pattern in self._component_patterns(link.Document):
+            end, sub = self._pattern_axis_ref(pattern)
+            if end is link and sub:
+                try:
+                    shape = Part.getShape(link).getElement(sub).copy()
+                except Exception:  # noqa: BLE001 - déjà perdu
+                    continue
+                found.append((pattern, "Axis", link, sub, shape))
         return found
 
     @staticmethod
@@ -219,4 +227,5 @@ class PartBodiesMixin:
                 shape.ShapeType, len(getattr(
                     now, {"Vertex": "Vertexes", "Edge": "Edges"}.get(
                         shape.ShapeType, "Faces"))) + 1)
-            setattr(joint, prop, (link, [name, name]))
+            setattr(joint, prop, (link, [name] if prop == "Axis"
+                                  else [name, name]))

@@ -77,6 +77,22 @@ export function installPicking(ctx) {
     return hit.point.distanceTo(foot) <= 3 * px;
   }
 
+  /** Arête d'un composant sous le pointeur, quand un panneau en demande. */
+  function asmEdgeAt(faceHit) {
+    const lines = ctx.assemblyPicks?.edgeLines ?? [];
+    if (!lines.length || !panel.active) return null;
+    const threshold = linePickThreshold();
+    raycaster.params.Line.threshold = threshold;
+    const hits = raycaster.intersectObjects(lines, false);
+    const hit = faceHit ? hits.find((h) => edgeOnFace(h)
+      && h.distance <= faceHit.distance + threshold) : hits[0];
+    const { component, label, groups } = hit?.object.userData ?? {};
+    const group = groups?.find((g) => hit.index >= g.start
+      && hit.index < g.start + g.count);
+    return group ? { kind: "asmedge", component, componentLabel: label,
+                     edge: group.edgeId } : null;
+  }
+
   function pickHoveredSketch() {
     if (!ctx.sketchLineMeshes.length) return null;
     raycaster.params.Line.threshold = linePickThreshold();
@@ -729,6 +745,8 @@ export function installPicking(ctx) {
       raycaster.setFromCamera(pointer, camera);
       const hit = ctx.asmGroup
         ? raycaster.intersectObjects(ctx.asmGroup.children, false)[0] : null;
+      const edge = asmEdgeAt(hit);
+      if (edge && panel.notifyPick("asmedge", edge)) return;
       // Panneau Contrainte ouvert : le clic vise une FACE du composant.
       if (hit && panel.active) {
         const groups = hit.object.userData.groups ?? [];
@@ -739,11 +757,9 @@ export function installPicking(ctx) {
               kind: "asmface",
               component: hit.object.userData.component,
               componentLabel: hit.object.userData.componentLabel,
-              face: g.faceId })) {
-          selectComponent(hit.object.userData.component);
-          return;
-        }
+              face: g.faceId })) return;
       }
+      if (ctx.assemblyPicks?.picking) return; // le panneau garde ses choix
       selectComponent(hit ? hit.object.userData.component : null);
       return;
     }
