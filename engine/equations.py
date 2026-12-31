@@ -671,6 +671,9 @@ class EquationsMixin:
                     and not self._lost_all(obj)
                     and self._draft_without_effect(obj)):
                 raise KernelError(self._DRAFT_NO_EFFECT)
+            if self._is_feature_pattern(obj):
+                self._check_pattern_dressing(obj)
+            self._check_coils_after(obj)
             if obj.TypeId in self._EXTRUDE_KINDS:
                 self._check_body_arrival(obj)
                 self._check_inside_left(obj)

@@ -866,21 +866,17 @@ class AssemblyMixin:
         angle = None
         if deviation is None:
             deviation, angle, _edges = self._display_mesh()
+        store = self._mesh_store()
+        store.next_pass()
         components = []
         for obj in self._components(doc):
             linked = getattr(obj, "LinkedObject", None)
             shape = getattr(linked, "Shape", None)
             if shape is None or not shape.Faces:
                 continue
-            moved = shape.copy()
-            moved.Placement = obj.Placement.multiply(moved.Placement)
-            faces = []
-            for i, face in enumerate(self._meshed(moved, deviation, angle).Faces):
-                vertices, triangles = face.tessellate(float(deviation))
-                faces.append(
-                    (i, [(v.x, v.y, v.z) for v in vertices], triangles))
             component = {"name": obj.Name, "label": obj.Label,
-                         "mesh": protocol.pack_mesh(faces)}
+                         "mesh": self._component_mesh(
+                             shape, obj.Placement, deviation, angle)}
             threads = protocol.pack_edges(
                 (i, [obj.Placement.multVec(App.Vector(*p)) for p in points])
                 for source in self._component_sources(obj)
@@ -890,6 +886,24 @@ class AssemblyMixin:
                                         "indices": threads["indices"]}
             components.append(component)
         return {"components": components}
+
+    def _component_mesh(self, shape, placement, deviation, angle):
+        """Les facettes d'un composant, à sa place. Celles de la pièce sont
+        gardées et servent à toutes ses instances ; déplacer un composant
+        ne refait que ses positions."""
+        from . import protocol
+        # Demandées même si la place n'a pas changé : elles restent gardées.
+        faces = self._surface_faces(shape, deviation, angle)
+
+        def placed():
+            where = placement.multVec
+            vector = self._app().Vector
+            return protocol.pack_mesh(
+                (i, [tuple(where(vector(*p))) for p in points], triangles)
+                for i, points, triangles in faces)
+        return self._mesh_store().get(
+            shape, ("component", deviation, angle, placement.Matrix.A),
+            placed)
 
     def check_interference(self):
         """Détection d'interférences : volume commun de chaque paire de

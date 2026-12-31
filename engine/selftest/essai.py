@@ -190,3 +190,126 @@ def p355_affichage_d_une_plaque_percee(self, mark, report, etat):
         and again["indices"] == first["indices"])
     report["p355_piece_changee"] = (
         len(calls) == 2 and changed["positions"] != first["positions"])
+
+
+def p356_ressort_au_pas(self, mark, report, etat):
+    mark("p356: ressort dont les spires se touchent")
+    from engine.kernel import dispatch
+    self.new_part("Ressort serré")
+    curve = self.curve_helix(pitch=10, height=30, radius=12)[
+        "surfaces"][-1]["name"]
+
+    def refused(op, **params):
+        out = dispatch(self, op, params)
+        return out.get("ok") is False and "se touche" in out["error"]
+    born = refused("add_sweep", spine=curve, diameter=10)
+    self.add_sweep(spine=curve, diameter=9)
+    pipe = self._require_body().Tip
+    before = _volume(self)
+    report["p356_diametre_du_pas"] = (
+        born and refused("set_params", feature=pipe.Name,
+                         values={"diameter": 10})
+        and _near(_volume(self), before) and float(pipe.Diameter) == 9)
+    report["p356_pas_resserre"] = (
+        refused("set_params", feature=curve, values={"pitch": 9})
+        and _near(_volume(self), before)
+        and dispatch(self, "set_params", {
+            "feature": curve, "values": {"pitch": 12}}).get("ok") is True)
+
+
+def p357_habillage_repete_seul(self, mark, report, etat):
+    mark("p357: congé ou chanfrein répété seul")
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    def refused(out):
+        return out.get("ok") is False and "pas seul" in out["error"]
+
+    def plate(boss):
+        self.new_part("Habillage")
+        self.add_rect_sketch(100, 60)
+        self.add_pad(10)
+        if boss:
+            self.add_pad(20, sketch=_polygon(self, "XY", _box(10, 5, 20, 15)))
+        pad = self._require_body().Tip.Name
+        edges = [i for i, e in enumerate(self._require_body().Shape.Edges)
+                 if (abs(e.BoundBox.ZMin - 20) < 1e-6 if boss else
+                     e.BoundBox.ZLength > 9 and e.BoundBox.XMin > 49
+                     and e.BoundBox.YMin > 29)]
+        return pad, edges
+    alone, together, corners = [], [], []
+    for op, size in (("add_fillet", "radius"), ("add_chamfer", "size")):
+        # Au coin de la plaque : un autre coin le prend, son milieu non.
+        _, edges = plate(False)
+        full = _volume(self)
+        call(op, edges=edges, **{size: 2})
+        name, one = self._require_body().Tip.Name, _volume(self)
+        alone.append(refused(call("add_linear_pattern", length=30, count=2,
+                                  reversed=True, features=[name])))
+        alone.append(_near(_volume(self), one, 1e-6))
+        for other, params in (("add_mirror", {"plane": "YZ"}),
+                              ("add_polar_pattern", {"count": 2})):
+            good = call(other, features=[name], **params).get("ok")
+            corners.append(good and _near(
+                _volume(self), 2 * one - full, 1e-3))
+            call("undo")
+        # Sur un bossage : seul il est refusé, avec lui il se répète.
+        pad, edges = plate(True)
+        base = 60000
+        call(op, edges=edges, **{size: 2})
+        name, one = self._require_body().Tip.Name, _volume(self) - base
+        alone.append(refused(call("add_mirror", plane="YZ",
+                                  features=[name])))
+        out = call("add_mirror", plane="YZ", features=[pad, name])
+        together.append(out.get("ok") and _near(
+            _volume(self), base + 2 * one, 1e-3))
+        both = self._require_body().Tip.Name
+        alone.append(refused(call("set_params", feature=both,
+                                  values={"features": [name]})))
+        together.append(_near(_volume(self), base + 2 * one, 1e-3))
+    report["p357_seul_refuse"] = all(alone)
+    report["p357_coins_semblables"] = all(corners)
+    report["p357_avec_sa_fonction"] = all(together)
+
+
+def p358_facettes_d_un_assemblage(self, mark, report, etat):
+    mark("p358: assemblage, facettes gardées")
+    import os
+    import tempfile
+    self.new_part("Composant maillé")
+    self.add_rect_sketch(20, 20)
+    self.add_pad(10)
+    path = os.path.join(tempfile.mkdtemp(), "composant.FCStd")
+    self.save_part(path)
+    self.new_assembly()
+    self.insert_component(path)
+    second = self.insert_component(path)["components"][1]["name"]
+    calls = []
+    meshed = self._meshed
+
+    def counted(*args):
+        calls.append(args)
+        return meshed(*args)
+    self._meshed = counted
+    try:
+        first = self.tessellate_assembly()["components"]
+        same = self.tessellate_assembly()["components"]
+        for x in (50, 60, 70, 80):
+            self.move_component(second, x=x, z=5, yaw=90)
+            moved = self.tessellate_assembly()["components"]
+    finally:
+        del self._meshed
+    report["p358_une_seule_fois"] = len(calls) == 1 and same == first
+
+    def box(component):
+        flat = component["mesh"]["positions"]
+        return [round(f(flat[i::3]), 6) for i in range(3) for f in (min, max)]
+    import Part
+    real = Part.getShape(self._doc.getObject(second)).BoundBox
+    report["p358_a_sa_place"] = (
+        box(moved[0]) == box(first[0])
+        and all(_near(a, b, 1e-5) for a, b in zip(box(moved[1]), (
+            real.XMin, real.XMax, real.YMin, real.YMax,
+            real.ZMin, real.ZMax))))
