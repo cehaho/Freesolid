@@ -478,6 +478,7 @@
  "nouveau corps : la révolution se donne par son angle, aucune face ne l'arrête": "new body: the revolve is set by its angle, no face stops it",
  "capture refusée : {} s'arrête sur une face": "capture refused: {} ends at a face",
  "une révolution arrêtée par une face ne se colle pas encore": "a revolve that ends at a face cannot be pasted yet",
+ "« {} » dépend déjà de cette pièce : son arête ne peut pas la diriger": "“{}” already depends on this part: its edge cannot direct it",
  "« {} » ne se répète pas seul ici : une copie ne trouve pas la même arête ou la même face. Choisissez aussi la fonction qu'il habille": "“{}” cannot be patterned on its own here: a copy does not meet the same edge or face. Also select the feature it dresses",
  "{} : Le modeleur n'a pas su réunir ces formes, de la matière manque. Évitez que le balayage ou les copies se recoupent d'aussi près.": "{}: The modeler could not join these shapes, some material is missing. Keep the sweep or the copies from overlapping so closely.",
  "{} : Le profil est déjà dans le plan de la face d'arrivée. Choisissez « Une direction » et un angle de 180°.": "{}: The profile already lies in the plane of the target face. Choose “One Direction” and an angle of 180°.",

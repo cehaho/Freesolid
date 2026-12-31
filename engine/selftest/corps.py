@@ -293,6 +293,151 @@ def p247_repeter_selon_un_autre_corps(self, mark, report, etat):
             round_ok, by_axis, spots(polar)]
 
 
+def p252_repeter_des_fonctions_selon_un_autre_corps(self, mark, report, etat):
+    mark("p252: répéter une fonction selon l'arête d'un autre corps")
+    import os
+    import tempfile
+    from engine.kernel import dispatch
+
+    def call(op, **params):
+        return dispatch(self, op, params)
+
+    def edge_of(body, test):
+        return next(i for i, e in enumerate(
+            self._doc.getObject(body).Tip.Shape.Edges) if test(e))
+
+    def along(e):
+        return e.BoundBox.YLength > 1 and e.BoundBox.XLength < 1e-4
+
+    def ring(e):
+        return type(e.Curve).__name__ == "Circle"
+
+    def holes(body):
+        return sorted({(round(f.Surface.Center.x, 2),
+                        round(f.Surface.Center.y, 2))
+                       for f in self._doc.getObject(body).Shape.Faces
+                       if type(f.Surface).__name__ == "Cylinder"})
+
+    def drill(x, y):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_circle(sketch, x, y, 2)
+        self.sketch_finish(sketch)
+        self.add_pocket(5, sketch=sketch, reversed=True)
+        return self._require_body().Tip.Name
+
+    def state(name):
+        return self._pattern_state(self._doc.getObject(name))
+
+    # Une plaque percée, une règle et un poteau rond à côté.
+    self.new_part("Direction d'un autre corps")
+    _box(self, 0, 0, 100, 100, 5)
+    plate = self._require_body().Name
+    hole = drill(20, 50)
+    dispatch(self, "add_body", {})
+    _box(self, 200, 0, 10, 40, 5)
+    ruler = self._require_body().Name
+    dispatch(self, "add_body", {})
+    circle = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(circle, 150, 50, 10)
+    self.sketch_finish(circle)
+    self.add_pad(5)
+    post = self._require_body().Name
+    self.set_active_body(plate)
+    side = edge_of(ruler, along)
+    sign = 1 if self.pattern_frame(edge=side, edge_body=ruler)["dir"][1] > 0 \
+        else -1
+    ask = {"length": 20, "count": 2, "spacing": True, "edge": side,
+           "edge_body": ruler, "features": [hole]}
+    ghost = dispatch(self, "preview", {"op": "add_linear_pattern",
+                                       "params": ask})
+    made = call("add_linear_pattern", **ask)
+    line = self._require_body().Tip.Name
+    seen = state(line)
+    report["p252_lineaire"] = bool(
+        ghost.get("ok") and made.get("ok")
+        and holes(plate) == sorted([(20, 50), (20, 50 + 20 * sign)])
+        and seen["edge"] == side and seen["edge_body"] == ruler
+        and seen["edge_label"]) or [ghost.get("error"), made.get("error"),
+                                    holes(plate), seen]
+
+    # Un axe, l'arête de la pièce, puis de nouveau celle de l'autre corps ;
+    # la ligne cachée ne reste pas quand elle ne sert plus.
+    def tools():
+        return [o for o in self._doc.Objects
+                if getattr(o, "AxisOtherEdge", None)]
+    call("set_params", feature=line, values={"axis": "X"})
+    axis = holes(plate) == [(20, 50), (40, 50)] and not tools()
+    own = edge_of(plate, along)
+    call("set_params", feature=line, values={"edge": own})
+    mine = "edge_body" not in state(line) and state(line)["edge"] is not None
+    call("set_params", feature=line, values={"edge": side,
+                                             "edge_body": ruler,
+                                             "reversed": True})
+    back = holes(plate) == sorted([(20, 50), (20, 50 - 20 * sign)])
+    bad = [call("set_params", feature=line,
+                values={"edge": n, "edge_body": b}).get("ok")
+           for n, b in ((999, ruler), (0, "Absent"),
+                        (edge_of(post, ring), post))]
+    report["p252_reediter"] = (
+        axis and mine and back and bad == [False] * 3 and len(tools()) == 1
+        and state(line)["edge_body"] == ruler) or [
+            axis, mine, back, bad, holes(plate), state(line)]
+    call("delete_feature", feature=line)
+
+    # L'axe d'une arête ronde ; déplacée, les copies la suivent.
+    self.set_active_body(plate)
+    round_edge = edge_of(post, ring)
+    call("add_polar_pattern", count=2, angle=60, edge=round_edge,
+         edge_body=post, features=[hole])
+    polar = self._require_body().Tip
+
+    def expected(x):
+        turn = 1 if self._ranked_occurrences(polar)[1][1][1].Rotation.Axis.z \
+            > 0 else -1
+        a = math.radians(180 + 60 * turn)
+        r = x - 20
+        return sorted([(20, 50), (round(x + r * math.cos(a), 2),
+                                  round(50 + r * math.sin(a), 2))])
+    # Un rayon de 130 mm sort de la plaque : on regarde l'occurrence.
+
+    def second():
+        place = self._ranked_occurrences(polar)[1][1][1]
+        p = place.multVec(self._app().Vector(20, 50, 0))
+        return round(p.x, 2), round(p.y, 2)
+    first = second() in expected(150)
+    self._doc.getObject(circle).moveGeometry(
+        0, 3, self._app().Vector(60, 50, 0), 0)
+    self._recompute()
+    moved = second() in expected(60) and len(holes(plate)) == 2
+    path = os.path.join(tempfile.mkdtemp(), "autre-corps.FCStd")
+    polar_name = polar.Name
+    self.save_part(path)
+    self.open_part(path)
+    polar = self._doc.getObject(polar_name)
+    kept = (state(polar_name).get("edge_body") == post
+            and second() in expected(60))
+    report["p252_axe_suivi"] = (first and moved and kept) or [
+        first, moved, kept, second(), holes(plate), state(polar_name)]
+
+    # Dans l'autre sens, le poteau dépendrait de la plaque qui dépend de
+    # lui : refusé. Le poteau parti, la répétition reste en place.
+    self.set_active_body(post)
+    notch = drill(60, 50)
+    loop = call("add_linear_pattern", length=5, count=2,
+                edge=edge_of(plate, along), edge_body=plate,
+                features=[notch])
+    self.set_active_body(plate)
+    # Son encoche creusait aussi la plaque : elle part avec lui.
+    before = [at for at in holes(plate) if at != (60, 50)]
+    gone = call("delete_feature", feature=post)
+    report["p252_boucle_et_perte"] = bool(
+        loop.get("ok") is False and "dépend" in loop["error"]
+        and gone.get("ok") and holes(plate) == before
+        and state(polar_name)["edge"] is None) or [
+            loop, gone.get("error"), holes(plate), before,
+            state(polar_name)]
+
+
 def p197_copier_des_corps(self, mark, report, etat):
     mark("p197: copier un corps — les copies suivent, se modifient, partent")
     from engine.kernel import dispatch

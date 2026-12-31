@@ -185,11 +185,11 @@ export function patternFeaturesParams(v) {
   return items.length ? { features: items.map((i) => i.name) } : {};
 }
 
-/** `otherBody(v)` : l'arête peut être celle d'un autre corps. Répéter des
- *  corps le permet ; une répétition de fonctions reste dans le sien.
+/** `otherBody` : l'arête peut être celle d'un autre corps ; pas pour la
+ *  trame d'un remplissage.
  *  `pick` : l'axe de référence choisi avant la commande. */
 export function patternDirectionRows(defaultAxis, { circular = false,
-  otherBody = repeatsBodies, pick = null } = {}) {
+  otherBody = false, pick = null } = {}) {
   return [
     { type: "select", key: "dirKind", value: pick ? "edge" : "axis",
       options: [["axis", "Axe d'origine"], ["edge", EDGE_OR_AXIS]] },
@@ -200,7 +200,7 @@ export function patternDirectionRows(defaultAxis, { circular = false,
     // direction, même quand la liste est sur un axe d'origine.
     { type: "selection", key: "edge",
       accepts: ["edges", "otheredge", "refaxis"],
-      takes: (kind, v) => kind !== "otheredge" || otherBody(v),
+      takes: (kind) => kind !== "otheredge" || otherBody,
       ...(pick ? { value: pick } : {}),
       hint: circular
         ? "Cliquez une arête droite ou circulaire, ou un axe de référence"
@@ -591,7 +591,7 @@ export const REPETITIONS = [
       {
         label: "Direction 1",
         rows: [
-          ...newDirectionRows(ctx, "X"),
+          ...newDirectionRows(ctx, "X", { otherBody: true }),
           patternModeRow("spacing"),
           { type: "number", key: "length", label: "Distance",
             value: 20, unit: "mm", min: 0.01 },
@@ -700,7 +700,7 @@ export const REPETITIONS = [
       {
         label: "Axe",
         rows: [
-          ...newDirectionRows(ctx, "Z", { circular: true }),
+          ...newDirectionRows(ctx, "Z", { circular: true, otherBody: true }),
           { type: "number", key: "angle", label: "Angle total", value: 360,
             unit: "°", min: 0.01 },
           { type: "number", key: "count", label: "Nombre d'occurrences",
@@ -818,12 +818,12 @@ const lostDirection = (pattern) => !pattern?.axis
 /** Rangées de la direction d'une répétition rééditée : axe d'origine,
  *  arête ou axe de référence (la zone est remplie du sien), et son sens. */
 function directionEditRows(pattern, { circular = false,
-                                      bodies = false } = {}) {
+                                      otherBody = false } = {}) {
   const pick = edgePick(pattern);
   const rows = patternDirectionRows(
     (isDatumAxis(pattern?.axis) ? null : pattern?.axis)
       ?? (circular ? "Z" : "X"),
-    { circular, otherBody: () => bodies });
+    { circular, otherBody });
   return rows.map((row) => {
     if (row.key === "dirKind") {
       // Une arête qui n'est plus sur la pièce : « Arête », zone vide.
@@ -858,7 +858,7 @@ export function patternEditGroups(pattern, typeKey, dims = [],
   const polar = typeKey === "polar_pattern";
   const linear = typeKey === "linear_pattern";
   const groups = [{ label: polar ? "Axe" : "Direction 1", rows: [
-    ...directionEditRows(pattern, { circular: polar, bodies }),
+    ...directionEditRows(pattern, { circular: polar, otherBody: true }),
     ...(linear ? [patternModeRow(pattern?.mode ?? "extent")] : []),
     ...dims] }];
   if (linear) {
