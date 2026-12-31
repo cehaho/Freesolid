@@ -43,6 +43,8 @@ export function featureEditor(item) {
   if (item.replace_face) return "replace_face";
   // Déplacer une face : ses faces, son mouvement.
   if (item.move_face) return "move_face";
+  // Congé plein : ses trois faces.
+  if (item.full_round) return "full_round";
   // Combiner : son opération et son corps outil.
   if (item.combine) return "combine";
   if (item.type_key === "chamfer" && item.chamfer) return "chamfer";

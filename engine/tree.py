@@ -6,6 +6,8 @@ les méthodes importent le noyau à l'appel, pour éviter un cycle.
 
 import os
 
+from engine.moveface import ROUND_GROUPS
+
 #: Esquisse sortie de sa fonction par la barre de retour (propriété du corps).
 _BAR_SKETCH_PROP = "FreeSolidBarSketch"
 #: Corps nommé à la main : le dossier garde son nom (propriété du corps).
@@ -1535,7 +1537,11 @@ class TreeMixin:
                     "face": int(obj.FreeSolidReplacedface) - 1,
                     "surface": replaced}
             moved = self._move_face_state(obj)
-            if moved is not None:
+            if moved is not None and moved["mode"] == "round":
+                item["kind"] = self._t("Congé plein")
+                item["full_round"] = {key: moved[key]
+                                      for key in ROUND_GROUPS}
+            elif moved is not None:
                 item["kind"] = self._t("Déplacer la face")
                 item["move_face"] = moved
             cut = self._surface_cut_spec(obj)

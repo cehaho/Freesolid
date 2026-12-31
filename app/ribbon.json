@@ -41,6 +41,7 @@
             {"id": "btn-draft", "titre": "Dépouille des faces choisies par rapport à une face neutre ou un plan", "icon": "draft", "libelle": "Dépouille"},
             {"id": "btn-rib", "titre": "Nervure — une esquisse ouverte épaissie jusqu'à la pièce", "icon": "rib", "libelle": "Nervure"},
             {"id": "btn-vertex-chamfer", "titre": "Chanfrein de sommet — coupe le coin cliqué", "icon": "vertex_chamfer", "libelle": "Chanfrein de sommet"},
+            {"id": "btn-full-round", "titre": "Congé plein — un arrondi tangent à trois faces, comme le dessus d'une nervure", "icon": "full_round", "libelle": "Congé plein"},
             {"id": "btn-move-face", "titre": "Déplacer une face — la décaler, la glisser ou la tourner ; ses voisines se prolongent", "icon": "move_face", "libelle": "Déplacer face"}
           ]
         },

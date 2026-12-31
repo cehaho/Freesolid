@@ -913,7 +913,8 @@ class SurfaceSolidMixin:
 
 def _same_face(before, after, index):
     """Le numéro sur ``after`` de la face ``index`` de ``before`` : même
-    aire, même centre ; ``index`` si elle n'y est plus."""
+    aire, même centre ; sinon, entamée (un perçage posé avant), celle qui la
+    recouvre le plus ; ``index`` si elle n'y est plus."""
     try:
         face = before.Faces[index]
     except (AttributeError, IndexError):
@@ -923,6 +924,24 @@ def _same_face(before, after, index):
         if (abs(other.Area - face.Area) < tolerance
                 and (other.CenterOfMass - face.CenterOfMass).Length < 1e-6):
             return i
+    return _overlapping(face, after, index)
+
+
+def _overlapping(face, after, index):
+    """Le numéro sur ``after`` de la face qui partage la surface de ``face``
+    et en recouvre le plus ; ``index`` sans aucune."""
+    from engine.facemove import same_surface, surface_of
+    surface = surface_of(face)
+    best = tolerance = 1e-6 * max(face.Area, 1.0)
+    for i, other in enumerate(after.Faces):
+        try:
+            if not same_surface(surface, surface_of(other)):
+                continue
+            shared = face.common(other).Area
+        except Exception:  # noqa: BLE001 - surface que le modeleur refuse
+            continue
+        if shared > best + tolerance:
+            best, index = shared, i
     return index
 
 

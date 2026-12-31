@@ -16,7 +16,7 @@ import { renameClickAction } from "./rename.js";
 import {
   chamferRows, chamferFieldValue, chamferEditValues, chamferProblem,
   draftEditGroups, draftEditValues, draftFacesValues, dressupPick, dressupPickValues,
-  moveFaceEditValues, moveFaceGroups, moveFaceProblem, moveFaceZone,
+  fullRoundZone, moveFaceEditValues, moveFaceGroups, moveFaceProblem, moveFaceZone,
   filletEditRows, filletEditValues, shellFacesPick, shellFacesValues,
   holePositionValues, holePositions, holePositionsPick,
   holePositionsRow, holeProblem, textEditValues, textRows,
@@ -1765,6 +1765,7 @@ export function installTree(ctx) {
           : feature.delete_face ? "surface_delete_face"
             : feature.replace_face ? "replace_face"
             : feature.move_face ? "move_face"
+            : feature.full_round ? "full_round"
             : feature.body_pattern ? BODY_PATTERN_ICONS[feature.body_pattern]
             : TREE_ICONS[feature.type_key];
     if (icon) row.appendChild(treeIcon(icon));
@@ -2864,6 +2865,18 @@ export function installTree(ctx) {
     });
   }
 
+  /** Congé plein : ses trois faces, sur la pièce à son rang. */
+  function editFullRound(feature) {
+    const zone = fullRoundZone(feature.full_round);
+    return editAtRank(feature, {
+      icon: "full_round",
+      zone,
+      groups: [],
+      values: () => ({}),
+      problem: (v) => zone.missing(v),
+    });
+  }
+
   /** Dépouille : ses faces, son plan neutre, son angle et son sens. */
   function editDraft(feature) {
     const faces = feature.draft?.faces;
@@ -2966,7 +2979,8 @@ export function installTree(ctx) {
     let applied = false;
     // La zone vient d'abord, ou après les autres groupes (`after`) ; elle
     // peut ne se montrer que selon eux (`showIf`).
-    const zoneGroups = pick ? [{ label: pick.label,
+    // `groups` : plusieurs zones, chacune son titre.
+    const zoneGroups = pick ? pick.groups ?? [{ label: pick.label,
       rows: pick.rows ?? [pick.row],
       ...(pick.showIf ? { showIf: pick.showIf } : {}) }] : [];
     panel.open({
@@ -3568,6 +3582,7 @@ export function installTree(ctx) {
     delete_face: (feature) => editDeleteFace(feature),
     replace_face: (feature) => editReplaceFace(feature),
     move_face: (feature) => editMoveFace(feature),
+    full_round: (feature) => editFullRound(feature),
     combine: (feature) => editCombine(feature),
     chamfer: (feature) => editChamfer(feature),
     fillet: (feature) => editFillet(feature),
