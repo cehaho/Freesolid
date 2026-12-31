@@ -1403,20 +1403,26 @@ document.addEventListener("keydown", (event) => {
     return;
   } else if (graphHandleDelete(event)) {
     // consommé par la vue en graphe
+  } else if (event.key === "Delete" && !panel.active && !ctx.assemblyState
+             && selectedFeatureName) {
+    event.preventDefault();
+    deleteSelectedFeature();
   }
 });
+
+/** Supprime la fonction choisie, après confirmation (menu Édition, Suppr). */
+function deleteSelectedFeature() {
+  const feature = findFeatureInTree(lastTree, selectedFeatureName);
+  if (feature) deleteFeatureWithConfirm(feature);
+  else say("Sélectionnez une fonction à supprimer.");
+}
 
 let welcomeApi = null;
 
 installMenuBar(document, menuBarModel(RIBBON_LAYOUT), {
   onAction(name) {
     if (name === "delete") {
-      const feature = findFeatureInTree(lastTree, selectedFeatureName);
-      if (!feature) {
-        say("Sélectionnez une fonction à supprimer.");
-        return;
-      }
-      deleteFeatureWithConfirm(feature);
+      deleteSelectedFeature();
     } else if (name === "orient") {
       openOrientBox();
     } else if (name === "origin") {

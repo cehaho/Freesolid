@@ -11,6 +11,8 @@ souvent la cause.
 Purs : aucun import du modeleur, testés sans lui.
 """
 
+import re
+
 # (fragment en minuscules, gabarit « {} » = libellé de la fonction).
 # Les fragments sont en anglais : c'est ainsi que le modeleur les écrit.
 _TRANSLATIONS: tuple[tuple[str, str], ...] = (
@@ -55,6 +57,28 @@ _TRANSLATIONS: tuple[tuple[str, str], ...] = (
      "{} : Le modeleur n'a pas pu tourner ce profil. Jusqu'à une face, le "
      "profil doit la rencontrer en tournant : inversez la direction ou "
      "choisissez une autre face."),
+    ("pattern length too small",
+     "{} : La distance doit être positive. Pour répéter dans l'autre sens, "
+     "cochez « Inverser la direction »."),
+)
+
+# Équations : (message brut, gabarit). Premier {} = libellé, les suivants =
+# ce que l'expression capture.
+_EXPRESSION_ERRORS: tuple[tuple[str, str], ...] = (
+    (r"property '([^']+)' not found in 'variables'",
+     "{} : Il n'y a pas de variable « {} » — créez-la dans Évaluer, "
+     "Équations."),
+    (r"property '([^']+)' not found in '[^']*'",
+     "{} : « {} » n'est pas connu — une variable s'écrit avec son préfixe, "
+     "par exemple Variables.Largeur."),
+    (r"failed to parse expression '(.*)'",
+     "{} : L'équation « {} » est incomplète ou mal écrite."),
+    (r"unit mismatch",
+     "{} : L'équation mélange des unités — écrivez les nombres seuls, sans "
+     "« mm »."),
+    (r"unknown function",
+     "{} : L'équation appelle une fonction inconnue."),
+    (r"division by zero", "{} : L'équation divise par zéro."),
 )
 
 # TypeId → gabarit. Premier {} = libellé, second {} = texte brut.
@@ -106,7 +130,17 @@ def friendly_error(text: str) -> str | None:
     for fragment, template in _TRANSLATIONS:
         if fragment in lowered:
             return _explanation(template)
-    return None
+    template, found = _expression_error(text)
+    return None if template is None else _fill(_explanation(template), found)
+
+
+def _expression_error(text):
+    """``(gabarit, captures)`` d'une équation refusée, ou ``(None, ())``."""
+    for pattern, template in _EXPRESSION_ERRORS:
+        match = re.search(pattern, text or "", re.IGNORECASE)
+        if match:
+            return template, match.groups()
+    return None, ()
 
 
 def lost_picks_message(label: str, lost: int, everything: bool) -> str:
@@ -137,6 +171,9 @@ def failure_message(label: str, text: str, kind: str = "") -> str | None:
     for fragment, template in _TRANSLATIONS:
         if fragment in lowered:
             return _fill(template, (label,))
+    template, found = _expression_error(raw)
+    if template is not None:
+        return _fill(template, (label, *found))
     template = _OPAQUE_BY_KIND.get(kind or "")
     if template is None or not _opaque(kind, raw, lowered):
         return None

@@ -409,6 +409,8 @@ def validate_expression(text):
     """Expression paramétrique client — retourne le texte épuré,
     ou lève ProtocolError."""
     cleaned = str(text).strip() if text is not None else ""
+    # « =Variables.L », comme dans un tableur : le signe ne compte pas.
+    cleaned = cleaned.removeprefix("=").strip()
     if not cleaned:
         raise ProtocolError("expression refusée — vide")
     if len(cleaned) > _EXPR_MAX_LEN:

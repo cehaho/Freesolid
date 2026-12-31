@@ -27,6 +27,7 @@ export const HELP_KEYS = [
   ["Ctrl+8", "Normal à la face choisie"],
   ["Tab", "Masquer ce qui est sous le pointeur"],
   ["Clic droit glissé", "Geste : huit commandes autour du pointeur"],
+  ["Suppr", "Supprimer la fonction choisie"],
   ["Entrée / Échap", "Valider / annuler la commande en cours"],
 ];
 

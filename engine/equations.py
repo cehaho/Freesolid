@@ -911,6 +911,19 @@ class EquationsMixin:
         import re
         return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", str(name)))
 
+    @staticmethod
+    def _check_not_reserved(obj, name):
+        """Refuse un nom que les équations liraient comme une unité ou un
+        mot à elles (H, T, e, mm, pi) : rien ne pourrait s'en servir."""
+        from engine.kernel import KernelError
+        try:
+            obj.evalExpression("Variables." + name)
+        except Exception as exc:  # noqa: BLE001 - inconnu ici : permis
+            if "failed to parse" in str(exc).lower():
+                raise KernelError(
+                    "« {} » est une unité ou un mot réservé des équations — "
+                    "prenez un nom plus long".format(name))
+
     def _varset(self, create=False):
         doc = self._require_doc()
         obj = doc.getObject(self._VARSET_NAME)
@@ -955,6 +968,7 @@ class EquationsMixin:
                 "sans commencer par un chiffre".format(name))
         varset = self._varset(create=True)
         if name not in varset.PropertiesList:
+            self._check_not_reserved(varset, name)
             varset.addProperty("App::PropertyFloat", name, "Variables")
         try:
             setattr(varset, name, float(value))

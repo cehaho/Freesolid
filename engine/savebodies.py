@@ -151,5 +151,7 @@ class SaveBodiesMixin:
             if known:  # le premier l'est déjà
                 self._ground(link)
         self._doc.recompute()
+        # L'essai vide d'au-dessus prendrait la place de la sauvegarde.
+        os.remove(path)
         self.save_part(path)
         self._close_current()

@@ -146,6 +146,20 @@ class ConfigsMixin:
             snap["var:" + var["name"]] = float(var["value"])
         return snap
 
+    def _config_snapshots(self, data):
+        """Les relevés de toutes les configurations, comme elles
+        s'appliqueraient : l'état courant pour l'active, et pour les autres
+        ses valeurs là où elles n'ont encore rien relevé (une fonction
+        ajoutée après elles)."""
+        now = self._snapshot()
+        configs = dict(data["configs"])
+        if data["active"] in configs:
+            configs[data["active"]] = now
+        return {name: {**{key: value for key, value in now.items()
+                          if key not in snap},
+                       **complete(snap, configs.values())}
+                for name, snap in configs.items()}
+
     def _apply_snapshot(self, snap):
         from engine.vocab import param_key_for, type_key_for
         doc = self._require_doc()
@@ -263,11 +277,7 @@ class ConfigsMixin:
         from engine.vocab import param_key_for, type_key_for
         doc = self._require_doc()
         data = self._config_data()
-        configs = dict(data["configs"])
-        if data["active"] in configs:
-            configs[data["active"]] = self._snapshot()
-        configs = {name: complete(snap, configs.values())
-                   for name, snap in configs.items()}
+        configs = self._config_snapshots(data)
         keys = []
         for name in data["order"]:
             for key in configs[name]:
@@ -310,14 +320,13 @@ class ConfigsMixin:
         data = self._config_data()
         if data["active"] in data["configs"]:
             data["configs"][data["active"]] = self._snapshot()
+        known = self._config_snapshots(data)
         for name, changes in (values or {}).items():
             if name not in data["configs"]:
                 raise KernelError("configuration inconnue : {}".format(name))
             for key, value in (changes or {}).items():
                 stored = self._stored_config_key(key)
-                data["configs"][name] = complete(
-                    data["configs"][name], data["configs"].values())
-                if stored not in data["configs"][name]:
+                if stored not in known[name]:
                     raise KernelError("cote inconnue : {}".format(key))
                 data["configs"][name][stored] = float(value)
         self._store_configs(data)

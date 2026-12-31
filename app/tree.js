@@ -154,7 +154,7 @@ export const PARAM_LABELS = {
   pitch: ["Pas", "mm"],
   height: ["Hauteur", "mm"],
   radius: ["Rayon", "mm"],
-  size: ["Distance", "mm"],
+  size: ["Hauteur", "mm"],   // un texte
   twist: ["Torsion", "°"],
   size2: ["Seconde distance", "mm"],
   angle: ["Angle", "°"],
@@ -165,7 +165,7 @@ export const PARAM_LABELS = {
   thickness2: ["Épaisseur côté 2", "mm"],
   capThickness: ["Épaisseur des extrémités", "mm"],
   value: ["Épaisseur", "mm"],
-  distance: ["Épaisseur", "mm"],
+  distance: ["Distance", "mm"],
   count: ["Nombre d'occurrences", ""],
   count2: ["Occurrences (direction 2)", ""],
   diameter: ["Diamètre", "mm"],
@@ -200,6 +200,7 @@ export const PARAM_LABELS = {
  *  surface extrudée n'est pas une profondeur. */
 const PARAM_LABELS_BY_KIND = {
   surface_extrude: { length: ["Longueur", "mm"] },
+  chamfer: { size: ["Distance", "mm"] },
   polar_pattern: { angle: ["Angle total", "°"] },
   linear_pattern: { length: ["Distance", "mm"],
                     length2: ["Distance (direction 2)", "mm"] },

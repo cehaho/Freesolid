@@ -387,3 +387,71 @@ def p455_equations_dans_l_historique(self, mark, report, etat):
     self.open_part(path)
     self.set_variable("L", 2)
     report["p455_fichier"] = radii() == [1, 2, 3]
+
+
+def p456_configurations_et_fonction_ajoutee(self, mark, report, etat):
+    mark("p456: tableau des configurations, fonction ajoutée après elles")
+    from engine.kernel import dispatch
+    pad = _bloc(self, "Fonction ajoutée")
+    self.add_configuration("A")
+    self.add_configuration("B")
+    self.add_chamfer(2, edges=[_at(pad.Shape, 0, 0, 10)])
+    chamfer = _dernier(self)
+    key = "prop:%s.size" % chamfer
+
+    def size():
+        return self._require_doc().getObject(chamfer).Size.Value
+
+    def row():
+        return next(r["values"] for r in self.configuration_table()["rows"]
+                    if r["key"] == key)
+    # A n'a rien relevé du chanfrein : il y vaut ce qu'il vaut ici.
+    shown = row()
+    reply = dispatch(self, "set_configuration_values",
+                     {"values": {"A": {key: 5}}})
+    kept = size()
+    self.activate_configuration("A")
+    first = size()
+    self.activate_configuration("B")
+    report["p456_fonction_ajoutee"] = (
+        shown == {"A": 2, "B": 2} and reply["ok"]
+        and [kept, first, size()] == [2, 5, 2] and row() == {"A": 5, "B": 2})
+    if not report["p456_fonction_ajoutee"]:
+        print("  ", shown, reply.get("error"), kept, first, size(), row(),
+              flush=True)
+
+
+def p457_equations_mal_ecrites(self, mark, report, etat):
+    mark("p457: équations : noms réservés, messages, signe égal ; liant "
+         "caché")
+    from engine.kernel import dispatch
+    pad = _bloc(self, "Équations mal écrites")
+    self.set_variable("L", 12)
+
+    def ask(text):
+        return dispatch(self, "set_params", {
+            "feature": pad.Name, "values": {"length": text}})
+    refused = [dispatch(self, "set_variable", {"name": n, "value": 3})
+               for n in ("H", "e", "mm")]
+    names = [v["name"] for v in self.list_variables()["variables"]]
+    report["p457_noms_reserves"] = (
+        all("unité" in r.get("error", "") for r in refused)
+        and names == ["L"])
+    wanted = {"L": "Variables.Largeur", "Variables.X": "« X »",
+              "Variables.L*": "mal écrite", "Variables.L + 2 mm": "unités"}
+    got = {text: ask(text).get("error", "") for text in wanted}
+    report["p457_messages"] = all(
+        part in got[text] and "Property" not in got[text]
+        for text, part in wanted.items())
+    if not report["p457_messages"]:
+        print("  ", got, flush=True)
+    report["p457_signe_egal"] = (
+        ask("=Variables.L")["ok"]
+        and abs(self._doc.getObject(pad.Name).Length.Value - 12) < 1e-9)
+    # Une trajectoire en hélice : son liant caché reste hors de l'arbre.
+    self.new_part("Ressort")
+    spine = self.curve_helix(pitch=5, height=10, radius=15)[
+        "surfaces"][-1]["name"]
+    tree = self.add_sweep(spine=spine, diameter=2)
+    report["p457_liant_cache"] = [
+        f["type_key"] for f in tree["features"]] == ["sweep"]

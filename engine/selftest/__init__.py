@@ -411,6 +411,8 @@ def _etapes():
         pilotes.p453_equations_volumes_et_repetitions,
         pilotes.p454_configurations_partout,
         pilotes.p455_equations_dans_l_historique,
+        pilotes.p456_configurations_et_fonction_ajoutee,
+        pilotes.p457_equations_mal_ecrites,
         corps_partout.p480_couper_par_une_face,
         corps_partout.p481_repeter_des_corps_table_esquisse,
         corps_partout.p482_repeter_des_corps_courbe,
