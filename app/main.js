@@ -10,6 +10,9 @@ import {
 import { createPropertyPanel, pickedElements } from "./panel.js";
 import { displayDecimals, num, setDisplayDecimals } from "./num.js";
 import { insertPartEntry } from "./insertpart.js";
+import {
+  saveBodiesPanel, saveBodiesParams, savedBodiesText,
+} from "./savebodies.js";
 import { followInserts, followMessage } from "./insertedparts.js";
 import { installDrawingSheet } from "./drawingsheet.js";
 import { ndcToScreen } from "./screen.js";
@@ -580,9 +583,12 @@ function setPickedBodies(items) {
     .map((i) => (Number.isInteger(i.solid) ? `${i.name}#${i.solid}` : i.name));
   const surfaces = (items ?? []).filter((i) => i.kind === "surface")
     .map((i) => i.name);
-  // Arête d'un autre corps (l'axe d'une rotation).
+  // Arêtes et face d'un autre corps (l'axe d'une rotation, la face qui
+  // coupe).
   const edges = (items ?? []).filter((i) => i.kind === "otheredge")
-    .map((i) => boundaryKey(i.name, i.edges[0]));
+    .flatMap((i) => i.edges.map((edge) => boundaryKey(i.name, edge)));
+  const others = (items ?? []).filter((i) => i.kind === "otherface")
+    .map((i) => boundaryKey(i.name, i.face));
   // Faces du corps actif retenues par une zone (les faces ouvertes d'une
   // coque…) : surlignées toutes, pas seulement la dernière cliquée.
   const faces = [
@@ -593,12 +599,14 @@ function setPickedBodies(items) {
       && Array.isArray(i.faces)).flatMap((i) => i.faces)];
   if (!picked.length && !surfaces.length && !faces.length
       && !edges.length && !ctx.pickedOtherEdges?.size
+      && !others.length && !ctx.pickedOtherFaces?.size
       && !ctx.pickedBodies?.size && !ctx.pickedSurfaces?.size
       && !ctx.pickedFaces?.size) return;
   ctx.pickedBodies = new Set(picked);
   ctx.pickedSurfaces = new Set(surfaces);
   ctx.pickedFaces = new Set(faces);
   ctx.pickedOtherEdges = new Set(edges);
+  ctx.pickedOtherFaces = new Set(others);
   repaintGroups();
   repaintOtherBodies();
   repaintSurfaces();
@@ -2608,6 +2616,34 @@ document.getElementById("btn-insert-part").addEventListener("click", () =>
     if (path) openFeaturePanel(insertPartEntry(path));
   }));
 
+// Enregistrer les corps : la pièce d'abord, que leurs fichiers suivent.
+document.getElementById("btn-save-bodies").addEventListener("click", () =>
+  featureCommand(() => {
+    const spec = saveBodiesPanel(() => lastTree);
+    panel.open({
+      ...spec,
+      title: t(spec.title),
+      onApply: async (v) => {
+        const params = saveBodiesParams(v);
+        if (!params) {
+          say(t(spec.hint(v)), true);
+          return;
+        }
+        try {
+          const status = await call("document_status");
+          if ((!status.path || status.modified) && !(await saveDocument())) {
+            return;
+          }
+          const saved = await call("save_bodies", params);
+          if (v.open && saved.assembly) await openDocument(saved.assembly);
+          else say(savedBodiesText(saved, t));
+        } catch (error) {
+          say(error.message, true);
+        }
+      },
+    });
+  }));
+
 async function openDocument(path) {
   if (!path) return;
   if (!(await mayDiscard())) return;
@@ -2680,7 +2716,7 @@ document.getElementById("btn-open").addEventListener("click", async () => {
 
 /** Enregistrer : dans le fichier du document s'il en a un (Ctrl+S), sinon
  *  — ou avec ``askPath`` (Enregistrer sous, Ctrl+Maj+S) — là où le
- *  dialogue de fichiers le dit. */
+ *  dialogue de fichiers le dit. Vrai si c'est écrit. */
 async function saveDocument({ askPath = false } = {}) {
   let path = null;
   if (!askPath) {
@@ -2691,7 +2727,7 @@ async function saveDocument({ askPath = false } = {}) {
     }
   }
   if (!path) path = await pickFile(assemblyState ? "saveAssembly" : "save");
-  if (!path) return;
+  if (!path) return false;
   try {
     const saved = await call("save_part", { path });
     rememberRecent(localStore, saved.path);
@@ -2702,8 +2738,10 @@ async function saveDocument({ askPath = false } = {}) {
     }
     say(t("Enregistré : {path} — ouvrable dans FreeCAD standard.", { path: saved.path }),
       false, { fade: true });
+    return true;
   } catch (error) {
     say(error.message, true);
+    return false;
   }
 }
 

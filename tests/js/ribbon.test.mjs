@@ -187,7 +187,7 @@ describe("l'organisation transposée", () => {
         "btn-fill-pattern", "btn-repeat-variable"]);
     assert.deepEqual(sequence(groupe("features", "Corps")),
       ["btn-move-bodies", "btn-scale-bodies", "btn-split-bodies",
-        "btn-insert-part"]);
+        "btn-insert-part", "btn-save-bodies"]);
   });
 
   it("met en avant les commandes de tête (taille large)", () => {

@@ -43,7 +43,7 @@ import {
   drivenSkipGroup, drivenSkipValues, fillFaceGroup, fillPatternGroups,
   fillPatternPicks, fillPatternProblem, fillPatternValues,
   BODY_PATTERN_TYPES, bodyZoneRow,
-  BODIES_MISSING, BODY_OP_ICONS, bodyOpBodiesValues, bodyOpEditGroups,
+  BODIES_MISSING, bodyOpBodiesValues, bodyOpEditGroups, bodyOpIcon,
   bodyOpEditValues, bodyOpEditZone, bodyOpProblem, edgeAtRank, edgePick,
   COMBINE_MISSING, COMBINE_NOTE, COMBINE_TYPES, combineEditValues,
   combineToolRows,
@@ -1658,7 +1658,7 @@ export function installTree(ctx) {
     const arrow = document.createElement("span");
     arrow.className = "arrow";
     row.appendChild(arrow);
-    row.appendChild(treeIcon(BODY_OP_ICONS[feature.body_op] ?? "body"));
+    row.appendChild(treeIcon(bodyOpIcon(feature)));
     row.appendChild(document.createTextNode(feature.label));
     row.title = `${feature.kind} — `
       + t("double-clic : modifier · clic droit : modifier, barre de retour, renommer, supprimer");
@@ -3219,13 +3219,13 @@ export function installTree(ctx) {
   function editBodyOp(feature) {
     const { body_op: kind, op_state: state } = feature;
     return editAtRank(feature, {
-      icon: BODY_OP_ICONS[kind],
+      icon: bodyOpIcon(feature),
       ...(kind === "insert" ? {} : { zone: () => ({
         label: "Corps",
         row: bodyOpEditZone(() => ctx.lastTree, state),
         changed: (v) => bodyOpBodiesValues(v, state),
         missing: (v) => (bodyOpBodiesValues(v, state) === null
-          ? BODIES_MISSING : bodyOpProblem(kind, v)),
+          ? BODIES_MISSING : bodyOpProblem(kind, v, state)),
       }) }),
       groups: () => bodyOpEditGroups(kind, edgeAtRank(state, ctx.lastTree), {
         chooseFile: async () => {
@@ -3236,7 +3236,7 @@ export function installTree(ctx) {
             { feature: feature.name, values: { path } }));
         } }),
       values: (v) => bodyOpEditValues(kind, v, state),
-      problem: (v) => bodyOpProblem(kind, v),
+      problem: (v) => bodyOpProblem(kind, v, state),
     });
   }
 

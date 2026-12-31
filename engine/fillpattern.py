@@ -42,6 +42,9 @@ MAX_COPIES = 500
 #: Places de la trame essayées au plus.
 _MAX_PLACES = 20000
 
+OFF_FACE = ("la fonction à répéter ne touche pas cette face — choisissez "
+            "la face où elle est posée")
+
 
 def format_fill(spec):
     """« #{…} » — la source d'une répétition de remplissage."""
@@ -122,8 +125,7 @@ class _Region:
                 sheet.Placement)
         marks = [part for tool in tools for part in tool.common(sheet).Faces]
         if not marks:
-            raise KernelError("la fonction à répéter ne touche pas cette "
-                              "face — choisissez la face où elle est posée")
+            raise KernelError(OFF_FACE)
         self.mark = Part.makeCompound(marks)
         self.center = self.mark.BoundBox.Center
         self.radius = max(

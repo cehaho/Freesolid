@@ -212,7 +212,7 @@ class InsertFollowMixin:
 
     def _inserted_unchanged(self, host, spec):
         """Le fichier donne-t-il les corps déjà posés ?"""
-        read = self._read_part_bodies(self._inserted_path(spec))
+        read = self._inserted_bodies(spec, self._inserted_path(spec))
         born = self._body_pattern_copies(host)
         keys, doomed = self._inserted_keys(born, read)
         if doomed or any(key not in born for key in keys):
@@ -241,6 +241,20 @@ class InsertFollowMixin:
             raise KernelError(str(exc)) from None
 
     # ---------- corps ----------
+
+    def _inserted_bodies(self, spec, path):
+        """Les corps du fichier que prend une pièce insérée : tous, ou le
+        seul que nomme ``only``."""
+        from engine.kernel import KernelError
+        read = self._read_part_bodies(path)
+        only = spec.get("only")
+        if not only:
+            return read
+        read = [one for one in read if one["name"] == only]
+        if not read:
+            raise KernelError(
+                "le corps suivi n'est plus dans {}".format(path))
+        return read
 
     @staticmethod
     def _inserted_matrix(spec, sign=1):
@@ -291,7 +305,7 @@ class InsertFollowMixin:
         ``renamed`` : un autre fichier, ses noms ne veulent rien dire."""
         path = self._inserted_path(spec)
         stamp = self._file_stamp(path)
-        read = self._read_part_bodies(path)
+        read = self._inserted_bodies(spec, path)
         born = self._body_pattern_copies(host)
         keys, doomed = self._inserted_keys(born, read)
         self._confirm_dropped_copies(host, [born[k] for k in doomed])

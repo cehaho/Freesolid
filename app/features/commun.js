@@ -11,10 +11,12 @@ export const NO_SKETCH_AVAILABLE =
   "aucune esquisse disponible — les esquisses existantes sont déjà utilisées par des fonctions, dessinez-en une nouvelle";
 
 /** Esquisses libres (non consommées) dans l'ordre du corps — comme
- *  `_latest_sketch` côté moteur. */
+ *  `_latest_sketch` côté moteur. `taken` : une répétition de corps la suit,
+ *  sans la ranger sous elle. */
 export function availableSketches(tree) {
   return (tree?.features ?? []).filter(
-    (f) => f.type_key === "sketch" && !f.rolled_back && !f.suppressed);
+    (f) => f.type_key === "sketch" && !f.rolled_back && !f.suppressed
+      && !f.taken);
 }
 
 function latestAvailableSketch(tree) {
@@ -155,6 +157,27 @@ export function edgeParams(pick) {
   return { edge, ...(pick.name ? { edge_body: pick.name } : {}) };
 }
 
+/** La face d'une fonction rééditée, dans sa zone ; null sans. Celle d'un
+ *  autre corps se dit avec lui (`face_body`, `face_label`). */
+export function facePick(state) {
+  if (!(state?.face >= 0)) return null;
+  return state.face_body
+    ? { kind: "otherface", face: state.face, name: state.face_body,
+        label: state.face_label ?? state.face_body }
+    : { kind: "face", face: state.face };
+}
+
+/** La zone → paramètres du moteur ; null si elle est vide. */
+export function faceParams(pick) {
+  if (!Number.isInteger(pick?.face)) return null;
+  return { face: pick.face,
+           ...(pick.kind === "otherface" ? { face_body: pick.name } : {}) };
+}
+
+/** Le même numéro sur un autre corps est une autre face. */
+export const sameFace = (a, b) => (a?.face ?? null) === (b?.face ?? null)
+  && (a?.face_body ?? null) === (b?.face_body ?? null);
+
 const datumAxisOf = (state) => (isDatumAxis(state?.axis) ? state.axis : null);
 
 /** Le même numéro sur un autre corps est une autre arête. */
@@ -162,10 +185,13 @@ export const sameEdge = (a, b) => (a?.edge ?? null) === (b?.edge ?? null)
   && (a?.edge_body ?? null) === (b?.edge_body ?? null)
   && datumAxisOf(a) === datumAxisOf(b);
 
-/** Les réglages, le corps de l'arête sous son nom dans `tree` (la pièce
- *  au rang de la fonction). */
+/** Les réglages, le corps de l'arête ou de la face sous son nom dans
+ *  `tree` (la pièce au rang de la fonction). */
 export function edgeAtRank(state, tree) {
-  const body = state?.edge_body
-    && (tree?.bodies ?? []).find((item) => item.name === state.edge_body);
-  return body ? { ...state, edge_label: body.label } : state;
+  const named = (name) => name
+    && (tree?.bodies ?? []).find((item) => item.name === name)?.label;
+  const edge = named(state?.edge_body);
+  const face = named(state?.face_body);
+  return edge || face ? { ...state, ...(edge ? { edge_label: edge } : {}),
+                          ...(face ? { face_label: face } : {}) } : state;
 }

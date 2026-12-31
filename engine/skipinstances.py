@@ -123,6 +123,8 @@ class SkipInstancesMixin:
         try:
             if "FreeSolidBodyPattern" in pattern.PropertiesList:
                 return self._body_instance_points(pattern)
+            if "FreeSolidBodyOp" in pattern.PropertiesList:
+                return self._repeat_points(pattern)
             if getattr(pattern, "FreeSolidSpatspec", ""):
                 return self._driven_instance_points(pattern)
             if (pattern.TypeId == "PartDesign::Mirrored"

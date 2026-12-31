@@ -147,6 +147,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { id: "btn-move-bodies", tab: "features" },
     { id: "btn-scale-bodies", tab: "features" },
     { id: "btn-split-bodies", tab: "features" },
+    { id: "btn-save-bodies", tab: "features" },
     { id: "btn-surf-extrude", tab: "surfaces" },
     { id: "btn-surf-revolve", tab: "surfaces" },
     { id: "btn-surf-loft", tab: "surfaces" },
