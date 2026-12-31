@@ -223,7 +223,9 @@ export function installAssembly(ctx) {
         if (held) {
           held.to(along(d, axis));
           showMoves(held.moved());
-        } else showMoves(freeMove(comp, TRIAD[axis].dir.map((c) => c * d)));
+          return; // retenue, elle ne va pas forcément où va la flèche
+        }
+        showMoves(freeMove(comp, TRIAD[axis].dir.map((c) => c * d)));
         say(t("{c} : {d} mm le long de {a}", { c: comp.label,
           d: Math.round(d * 10) / 10, a: "XYZ"[axis] }));
       },
