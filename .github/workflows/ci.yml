@@ -114,9 +114,9 @@ jobs:
   smoke:
     name: Smoke navigateur (FreeCAD + Chromium)
     runs-on: ubuntu-latest
-    # Le smoke tourne en ~6 min ; l'installation de Chromium varie de
+    # Le smoke tourne en 12 à 15 min ; l'installation de Chromium varie de
     # 25 s à 10 min selon le runner (2026-11-18).
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
