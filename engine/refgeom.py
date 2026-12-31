@@ -2,9 +2,13 @@
 
 Comme le plan de référence, ils vivent dans le corps et suivent ce qui
 les porte : un axe d'origine, une arête droite ou circulaire ; un sommet,
-le centre d'un cercle ou des coordonnées ; un repère sur un sommet ou à
-des coordonnées. Les imports FreeCAD restent dans les méthodes.
+le centre d'un cercle ou d'une face, ou des coordonnées ; un repère sur un
+sommet ou à des coordonnées. Les axes à deux appuis (deux points, deux
+plans…) sont dans ``refaxes.py``. Les imports FreeCAD restent dans les
+méthodes.
 """
+
+from engine.refaxes import AXIS_DEFINITIONS, RefAxisMixin
 
 _AXIS_ROLES = {"X": "X_Axis", "Y": "Y_Axis", "Z": "Z_Axis"}
 _AXIS_OF_ROLE = {role: axis for axis, role in _AXIS_ROLES.items()}
@@ -21,8 +25,8 @@ REFERENCE_TYPES = frozenset({
 #: mots de sa création, dans leur ordre de priorité.
 REFERENCE_KEYS = {
     "PartDesign::Plane": ("face", "base", "offset", "angle"),
-    "PartDesign::Line": ("edge", "axis"),
-    "PartDesign::Point": ("vertex", "edge", "point"),
+    "PartDesign::Line": ("edge",) + AXIS_DEFINITIONS + ("axis",),
+    "PartDesign::Point": ("vertex", "edge", "face", "point"),
     "PartDesign::CoordinateSystem": ("vertex", "point"),
 }
 
@@ -32,13 +36,14 @@ _REFERENCE_KIND = {
 }
 
 
-class RefGeomMixin:
+class RefGeomMixin(RefAxisMixin):
     """Ops : add_datum_axis, add_datum_point, add_datum_cs ; la réédition
     de toute la géométrie de référence (plan compris)."""
 
-    def _new_datum(self, type_id, name, label, support, mode, at=None):
-        """Crée l'objet, l'attache (ou le pose à ``at``), le retire si la
-        reconstruction échoue."""
+    def _new_datum(self, type_id, name, label, support, mode, at=None,
+                   wall=None):
+        """Crée l'objet, l'attache (le pose à ``at``, ou sur l'axe de la
+        face ``wall``), le retire si la reconstruction échoue."""
         from engine.kernel import KernelError, _explain
         App = self._app()
         body = self._require_body()
@@ -48,6 +53,9 @@ class RefGeomMixin:
             if support:
                 obj.AttachmentSupport = support
                 obj.MapMode = mode
+            elif wall is not None:
+                obj.MapMode = "Deactivated"
+                self._set_axis_wall(obj, wall)
             else:
                 obj.MapMode = "Deactivated"
                 obj.Placement = App.Placement(
@@ -88,10 +96,33 @@ class RefGeomMixin:
         index = self._nearest_vertex(tip.Shape, at)
         return [(tip, "Vertex{}".format(index + 1))]
 
-    def add_datum_axis(self, axis=None, edge=None):
+    def _face_center_support(self, face, tip=None):
+        """L'appui d'un point au centre d'une face du solide."""
+        tip = tip or self._solid_tip("un élément de référence sur une face "
+                                     "demande un solide")
+        self._plane_element(tip, "face", face)
+        return [(tip, "Face{}".format(face + 1))]
+
+    def add_datum_axis(self, axis=None, edge=None, points=None, planes=None,
+                       cylinder=None, normal=None):
         """Axe de référence : sur un axe d'origine (``axis`` X, Y ou Z), le
-        long d'une arête droite, ou sur l'axe d'une arête circulaire."""
+        long d'une arête droite, ou sur l'axe d'une arête circulaire ; par
+        deux points, à l'intersection de deux plans, sur l'axe d'une face
+        cylindrique, ou perpendiculaire à un plan par un point (``normal`` :
+        ``[plan, point]``) — voir ``refaxes.py``."""
         from engine.kernel import KernelError
+        given = {"points": points, "planes": planes, "cylinder": cylinder,
+                 "normal": normal}
+        chosen = next((key for key in AXIS_DEFINITIONS
+                       if given[key] is not None), None)
+        if edge is None and chosen is not None:
+            support, mode, wall = self._axis_definition(
+                chosen, given[chosen], self._require_body(),
+                lambda: self._solid_tip("un élément de référence sur la "
+                                        "pièce demande un solide"))
+            return self._new_datum("PartDesign::Line", "DatumLine",
+                                   "Axe de référence", support, mode,
+                                   wall=wall)
         if edge is not None:
             support, shape = self._edge_support(edge)
             mode = "TwoPointLine" if shape == "straight" else "AxisOfCurvature"
@@ -105,10 +136,10 @@ class RefGeomMixin:
         return self._new_datum("PartDesign::Line", "DatumLine",
                                "Axe de référence", support, mode)
 
-    def add_datum_point(self, point=None, vertex=None, edge=None):
+    def add_datum_point(self, point=None, vertex=None, edge=None, face=None):
         """Point de référence : sur le sommet le plus proche de ``vertex``
-        (coordonnées cliquées), au centre d'une arête circulaire, ou aux
-        coordonnées ``point``."""
+        (coordonnées cliquées), au centre d'une arête circulaire ou d'une
+        face, ou aux coordonnées ``point``."""
         from engine.kernel import KernelError
         if vertex is not None:
             return self._new_datum("PartDesign::Point", "DatumPoint",
@@ -121,6 +152,11 @@ class RefGeomMixin:
             return self._new_datum("PartDesign::Point", "DatumPoint",
                                    "Point de référence", support,
                                    "CenterOfCurvature")
+        if face is not None:
+            return self._new_datum("PartDesign::Point", "DatumPoint",
+                                   "Point de référence",
+                                   self._face_center_support(face),
+                                   "CenterOfMass")
         if point is None or len(point) != 3:
             raise KernelError("donnez un sommet, un cercle ou trois "
                               "coordonnées")
@@ -201,9 +237,10 @@ class RefGeomMixin:
     def _reference_spec(self, obj):
         """Ce qui porte une référence, dans les mots de sa création (et de
         ``set_params``) : ``{"kind": "plane", "base": "XY" | "face": id,
-        "offset", "angle"}``, ``{"kind": "axis", "axis": "Z" | "edge": id}``,
-        ``{"kind": "point" | "cs", "vertex": [x, y, z] | "edge": id |
-        "point": [x, y, z]}``. Les faces et arêtes sont celles de la pièce
+        "offset", "angle"}``, ``{"kind": "axis", "axis": "Z" | "edge": id |
+        "points" | "planes" | "cylinder" | "normal"}``, ``{"kind": "point" |
+        "cs", "vertex": [x, y, z] | "edge": id | "face": id | "point":
+        [x, y, z]}``. Les faces et arêtes sont celles de la pièce
         à son rang, None si elles n'y sont plus. None pour une référence
         posée autrement (un fichier d'ailleurs)."""
         kind = _REFERENCE_KIND.get(obj.TypeId)
@@ -213,6 +250,10 @@ class RefGeomMixin:
             return self._plane_spec(obj, self._plane_mode(obj))
         mode = str(getattr(obj, "MapMode", ""))
         spec = {"kind": kind}
+        if kind == "axis":
+            defined = self._axis_spec(obj)
+            if defined is not None:
+                return {**spec, **defined}
         if kind == "plane":
             offset = obj.AttachmentOffset
             spec["offset"] = round(float(offset.Base.z), 9)
@@ -236,7 +277,7 @@ class RefGeomMixin:
         role = str(getattr(target, "Role", ""))
         expected = {"plane": ("FlatFace",),
                     "axis": ("TwoPointLine", "AxisOfCurvature"),
-                    "point": ("Vertex", "CenterOfCurvature"),
+                    "point": ("Vertex", "CenterOfCurvature", "CenterOfMass"),
                     "cs": ("Translate",)}[kind]
         if mode not in expected:
             return None
@@ -290,8 +331,20 @@ class RefGeomMixin:
         chosen = next((key for key in allowed
                        if key in values and key not in ("offset", "angle")),
                       None)
-        support, mode, at = None, None, None
-        if chosen == "face":
+        support, mode, at, wall = None, None, None, None
+        if chosen in AXIS_DEFINITIONS:
+            support, mode, wall = self._axis_definition(
+                chosen, values[chosen], body,
+                lambda: self._reference_base(
+                    obj, "un élément de référence sur la pièce demande un "
+                         "solide"), obj)
+        elif chosen == "face" and obj.TypeId == "PartDesign::Point":
+            support = self._face_center_support(
+                values["face"], self._reference_base(
+                    obj, "un élément de référence sur une face demande un "
+                         "solide"))
+            mode = "CenterOfMass"
+        elif chosen == "face":
             base = self._reference_base(obj, "pas de solide pour porter ce "
                                              "plan")
             face = values["face"]
@@ -346,6 +399,11 @@ class RefGeomMixin:
                     raise KernelError("valeur invalide pour {} : {}".format(
                         key, values[key]))
                 numbers[key] = number
+        if chosen is not None and obj.TypeId == "PartDesign::Line":
+            # L'ancien mode ne se calcule pas sur les nouveaux appuis.
+            obj.MapMode = "Deactivated"
+            obj.AttachmentSupport = []
+            self._set_axis_wall(obj, wall)
         if support is not None:
             try:
                 obj.AttachmentSupport = support

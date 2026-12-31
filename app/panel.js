@@ -288,6 +288,17 @@ export function zoneTakes(row, kind, pick, values) {
     && (!pick || !row.allows || row.allows(pick) !== false);
 }
 
+/** Zones remplies l'une après l'autre (`inTurn`), de genres différents (un
+ *  plan, puis un point) : celle que le prochain clic remplit — l'active si
+ *  elle est vide, sinon la première vide, sinon l'active. Null sans. */
+export function turnZone(zones, values, focus) {
+  const turn = zones.filter((row) => row.inTurn);
+  const active = turn.find((row) => row.key === focus);
+  const empty = (row) => !selectionFilled(values[row.key]);
+  if (active && empty(active)) return active;
+  return turn.find(empty) ?? active ?? turn[0] ?? null;
+}
+
 /** Texte d'une zone remplie de bords (arêtes de surface, de courbe, du
  *  solide) ou d'esquisses entières. */
 export function boundaryText(items, tr = (s, v) => s.replace(/\{(\w+)\}/g,
@@ -561,14 +572,16 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   }
 
   /** Une zone tout juste apparue (une liste changée, une case cochée)
-   *  devient la zone active : c'est elle qu'on veut remplir. Rien à
-   *  l'ouverture du panneau. */
+   *  devient la zone active : c'est elle qu'on veut remplir (la première
+   *  de celles qui se remplissent dans l'ordre). Rien à l'ouverture du
+   *  panneau. */
   function followNewZones() {
-    const keys = shownZones().filter((row) => !row.optional)
-      .map((row) => row.key);
+    const rows = shownZones().filter((row) => !row.optional);
+    const keys = rows.map((row) => row.key);
     if (active.shownKeys) {
-      const fresh = keys.filter((key) => !active.shownKeys.includes(key));
-      if (fresh.length) active.focus = fresh[fresh.length - 1];
+      const fresh = rows.filter((row) => !active.shownKeys.includes(row.key));
+      const next = fresh.find((row) => row.inTurn) ?? fresh.at(-1);
+      if (next) active.focus = next.key;
     }
     active.shownKeys = keys;
   }
@@ -882,7 +895,9 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
             : t("{e} arête(s), {f} face(s)",
               { e: value.edges.length, f: faces.length });
       } else if (value.kind === "sketch" || value.kind === "surface"
-                 || value.kind === "body" || value.kind === "datum") {
+                 || value.kind === "body" || value.kind === "datum"
+                 || value.kind === "origin" || value.kind === "refaxis"
+                 || value.kind === "refpoint") {
         box.textContent = value.label;
       } else if (value.kind === "asmface") {
         box.textContent = `${value.componentLabel} · `
@@ -1228,6 +1243,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
      *  zone active n'attend pas autre chose (une face, un corps). */
     wantsVertex: () => {
       if (!active || !selectionRows("vertex").length) return false;
+      const turn = turnZone(shownZones(), active.values, active.focus);
+      if (turn) return turn.accepts.includes("vertex");
       const focused = shownZones().find((row) => row.key === active.focus);
       return !focused || (focused.accepts ?? ["face"]).includes("vertex");
     },

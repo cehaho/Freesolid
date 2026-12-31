@@ -3,6 +3,7 @@
 
 import { t } from "../i18n.js";
 import { plainNumber } from "../num.js";
+import { axisOfPick, isDatumAxis, pickOfAxis } from "../refpicks.js";
 
 /** Message moteur quand aucune esquisse libre n'est disponible (d'un
  *  seul tenant : c'est aussi la clé de traduction). */
@@ -130,10 +131,14 @@ export function zoneNames(value) {
 
 // ---------- arête droite qui donne une direction ou un axe ----------
 // Celle du corps actif se dit par son numéro ; celle d'un autre corps,
-// par son numéro et ce corps (`edge_body`, `edge_label`).
+// par son numéro et ce corps (`edge_body`, `edge_label`). La même zone
+// prend un axe de référence (`axis` : « datum:… », `axis_label`).
 
-/** L'arête d'une fonction rééditée, dans sa zone ; null sans arête. */
+/** L'arête ou l'axe de référence d'une fonction rééditée, dans sa zone ;
+ *  null sans. */
 export function edgePick(state) {
+  const axis = pickOfAxis(state?.axis, state?.axis_label);
+  if (axis) return axis;
   if (!Number.isInteger(state?.edge)) return null;
   return state.edge_body
     ? { kind: "otheredge", edges: [state.edge], name: state.edge_body,
@@ -143,14 +148,19 @@ export function edgePick(state) {
 
 /** La zone → paramètres du moteur ; null si elle est vide. */
 export function edgeParams(pick) {
+  const axis = axisOfPick(pick);
+  if (axis) return { axis };
   const edge = pick?.edges?.[0];
   if (!Number.isInteger(edge)) return null;
   return { edge, ...(pick.name ? { edge_body: pick.name } : {}) };
 }
 
+const datumAxisOf = (state) => (isDatumAxis(state?.axis) ? state.axis : null);
+
 /** Le même numéro sur un autre corps est une autre arête. */
-export const sameEdge = (a, b) => a?.edge === b?.edge
-  && (a?.edge_body ?? null) === (b?.edge_body ?? null);
+export const sameEdge = (a, b) => (a?.edge ?? null) === (b?.edge ?? null)
+  && (a?.edge_body ?? null) === (b?.edge_body ?? null)
+  && datumAxisOf(a) === datumAxisOf(b);
 
 /** Les réglages, le corps de l'arête sous son nom dans `tree` (la pièce
  *  au rang de la fonction). */

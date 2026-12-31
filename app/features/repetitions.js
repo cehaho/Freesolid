@@ -2,6 +2,7 @@
 
 import { num } from "../num.js";
 import { occurrenceItem } from "../occurrences.js";
+import { axisOfPick, isDatumAxis, pickOfAxis } from "../refpicks.js";
 import {
   bodyZoneRow, bodyZoneValue, edgeParams, edgePick, sameEdge, zoneNames,
 } from "./commun.js";
@@ -13,11 +14,13 @@ import { withSketchProfile } from "./volumes.js";
 // (add_body_pattern).
 // Fonctions à répéter : clic dans l'arbre (plusieurs, un second clic
 // retire) ; vide = la dernière fonction. Direction : un axe d'origine ou
-// une arête droite cliquée dans la zone graphique — pour un réseau
-// circulaire, une arête circulaire aussi (son axe), comme dans les
-// modeleurs courants.
+// une arête droite ou un axe de référence cliqué dans la zone graphique —
+// pour un réseau circulaire, une arête circulaire aussi (son axe), comme
+// dans les modeleurs courants.
 // Corps à répéter, corps concernés : des zones, remplies par un clic dans
 // la vue ou sur une ligne du dossier.
+
+const EDGE_OR_AXIS = "Arête ou axe de référence";
 
 const repeatsBodies = (v) => v.target === "bodies";
 
@@ -166,26 +169,69 @@ export function patternFeaturesParams(v) {
 }
 
 /** `otherBody(v)` : l'arête peut être celle d'un autre corps. Répéter des
- *  corps le permet ; une répétition de fonctions reste dans le sien. */
+ *  corps le permet ; une répétition de fonctions reste dans le sien.
+ *  `pick` : l'axe de référence choisi avant la commande. */
 export function patternDirectionRows(defaultAxis, { circular = false,
-  otherBody = repeatsBodies } = {}) {
+  otherBody = repeatsBodies, pick = null } = {}) {
   return [
-    { type: "select", key: "dirKind", value: "axis",
-      options: [["axis", "Axe d'origine"], ["edge", "Arête"]] },
+    { type: "select", key: "dirKind", value: pick ? "edge" : "axis",
+      options: [["axis", "Axe d'origine"], ["edge", EDGE_OR_AXIS]] },
     { type: "select", key: "axis", value: defaultAxis,
       options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]],
       showIf: (v) => v.dirKind !== "edge" },
     // Comme dans les modeleurs courants, cliquer une arête donne la
     // direction, même quand la liste est sur un axe d'origine.
-    { type: "selection", key: "edge", accepts: ["edges", "otheredge"],
+    { type: "selection", key: "edge",
+      accepts: ["edges", "otheredge", "refaxis"],
       takes: (kind, v) => kind !== "otheredge" || otherBody(v),
-      hint: circular ? "Cliquez une arête droite ou circulaire"
-        : "Cliquez une arête droite",
+      ...(pick ? { value: pick } : {}),
+      hint: circular
+        ? "Cliquez une arête droite ou circulaire, ou un axe de référence"
+        : "Cliquez une arête droite ou un axe de référence",
       reveal: { key: "dirKind", value: "edge" },
       showIf: (v) => v.dirKind === "edge" },
     { type: "check", key: "reversed", label: "Inverser la direction",
       value: false },
   ];
+}
+
+const newDirectionRows = (ctx, axis, options = {}) => patternDirectionRows(
+  axis, { ...options, pick: ctx?.selection?.(["refaxis"]) ?? null });
+
+/** Direction 2 d'un réseau linéaire : un axe d'origine, une arête droite
+ *  ou un axe de référence. `pattern` : ce qu'elle est à la réédition. */
+function secondAxisRows(pattern = null) {
+  const pick = secondPick(pattern);
+  const lost = lostSecond(pattern);
+  return [
+    { type: "select", key: "axis2",
+      value: pick || lost ? "edge" : pattern?.axis2 ?? "Y",
+      options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"],
+                ["edge", EDGE_OR_AXIS]],
+      showIf: (v) => v.dir2 },
+    { type: "selection", key: "edge2", accepts: ["edges", "refaxis"],
+      ...(pick ? { value: pick } : {}),
+      hint: "Cliquez une arête droite ou un axe de référence",
+      showIf: (v) => v.dir2 && v.axis2 === "edge" },
+  ];
+}
+
+/** L'arête ou l'axe de référence de la direction 2, dans sa zone. */
+const secondPick = (pattern) => pickOfAxis(pattern?.axis2,
+  pattern?.axis2_label) ?? (Number.isInteger(pattern?.edge2)
+  ? { kind: "edges", edges: [pattern.edge2] } : null);
+
+/** Une direction 2 dont l'arête n'est plus sur la pièce. */
+const lostSecond = (pattern) => !!pattern?.dir2 && !pattern.axis2
+  && !Number.isInteger(pattern.edge2);
+
+/** La direction 2 du panneau → `axis2` ou `edge2` ; null à cliquer. */
+function secondAxisParams(v) {
+  if (v.axis2 !== "edge") return { axis2: v.axis2 || "Y" };
+  const axis2 = axisOfPick(v.edge2);
+  if (axis2) return { axis2 };
+  const edge2 = v.edge2?.edges?.[0];
+  return Number.isInteger(edge2) ? { edge2 } : null;
 }
 
 /** Plan d'une symétrie : un plan d'origine, ou — comme dans les
@@ -249,8 +295,9 @@ const mergesTooMany = (v) => repeatsBodies(v) && !!v.merge
 export function linearSecondDirection(v) {
   const length2 = num(v.length2);
   const count2 = parseInt(v.count2, 10);
-  if (!(length2 > 0) || !(count2 >= 2)) return null;
-  return { axis2: v.axis2 || "Y", length2, count2, reversed2: !!v.reversed2 };
+  const axis = secondAxisParams(v);
+  if (!(length2 > 0) || !(count2 >= 2) || !axis) return null;
+  return { ...axis, length2, count2, reversed2: !!v.reversed2 };
 }
 
 /** Ce que compte la distance d'un réseau linéaire : le pas entre deux
@@ -417,7 +464,7 @@ export const REPETITIONS = [
       {
         label: "Direction 1",
         rows: [
-          ...patternDirectionRows("X"),
+          ...newDirectionRows(ctx, "X"),
           patternModeRow("spacing"),
           { type: "number", key: "length", label: "Distance",
             value: 20, unit: "mm", min: 0.01 },
@@ -430,9 +477,7 @@ export const REPETITIONS = [
         rows: [
           { type: "check", key: "dir2", label: "Deuxième direction",
             value: false },
-          { type: "select", key: "axis2", value: "Y",
-            options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]],
-            showIf: (v) => v.dir2 },
+          ...secondAxisRows(),
           { type: "check", key: "reversed2", label: "Inverser la direction",
             value: false, showIf: (v) => v.dir2 },
           { type: "number", key: "length2", label: "Distance",
@@ -511,7 +556,7 @@ export const REPETITIONS = [
       {
         label: "Axe",
         rows: [
-          ...patternDirectionRows("Z", { circular: true }),
+          ...newDirectionRows(ctx, "Z", { circular: true }),
           { type: "number", key: "angle", label: "Angle total", value: 360,
             unit: "°", min: 0.01 },
           { type: "number", key: "count", label: "Nombre d'occurrences",
@@ -626,23 +671,22 @@ export const BODY_PATTERN_TYPES = {
 const lostDirection = (pattern) => !pattern?.axis
   && !Number.isInteger(pattern?.edge);
 
-/** Rangées de la direction d'une répétition rééditée : axe d'origine ou
- *  arête (remplie de la sienne), et son sens. */
+/** Rangées de la direction d'une répétition rééditée : axe d'origine,
+ *  arête ou axe de référence (la zone est remplie du sien), et son sens. */
 function directionEditRows(pattern, { circular = false,
                                       bodies = false } = {}) {
-  const rows = patternDirectionRows(pattern?.axis ?? "X",
+  const pick = edgePick(pattern);
+  const rows = patternDirectionRows(
+    (isDatumAxis(pattern?.axis) ? null : pattern?.axis)
+      ?? (circular ? "Z" : "X"),
     { circular, otherBody: () => bodies });
-  const edge = pattern?.edge;
   return rows.map((row) => {
     if (row.key === "dirKind") {
       // Une arête qui n'est plus sur la pièce : « Arête », zone vide.
       return { ...row,
-               value: Number.isInteger(edge) || lostDirection(pattern)
-                 ? "edge" : "axis" };
+               value: pick || lostDirection(pattern) ? "edge" : "axis" };
     }
-    if (row.key === "edge" && Number.isInteger(edge)) {
-      return { ...row, value: edgePick(pattern) };
-    }
+    if (row.key === "edge" && pick) return { ...row, value: pick };
     if (row.key === "reversed") return { ...row, value: !!pattern?.reversed };
     return row;
   });
@@ -678,9 +722,7 @@ export function patternEditGroups(pattern, typeKey, dims = [],
     groups.push({ label: "Direction 2", rows: [
       { type: "check", key: "dir2", label: "Deuxième direction",
         value: two },
-      { type: "select", key: "axis2", value: pattern?.axis2 ?? "Y",
-        options: [["X", "Axe X"], ["Y", "Axe Y"], ["Z", "Axe Z"]],
-        showIf: (v) => v.dir2 },
+      ...secondAxisRows(pattern),
       { type: "check", key: "reversed2", label: "Inverser la direction",
         value: !!pattern?.reversed2, showIf: (v) => v.dir2 },
       { type: "number", key: "length2", label: "Distance",
@@ -743,13 +785,17 @@ export function patternEditValues(v, pattern, typeKey) {
   const length2 = num(v.length2);
   const count2 = parseInt(v.count2, 10);
   if (!(length2 > 0) || !(count2 >= 2)) return null;
+  const axis = secondAxisParams(v);
+  // Son arête n'est plus sur la pièce : la zone vide la garde.
+  if (!axis && !(two && lostSecond(pattern))) return null;
   if (!two) {
-    return { ...values, dir2: true, axis2: v.axis2 || "Y",
+    return { ...values, dir2: true, ...axis,
              reversed2: !!v.reversed2, length2, count2 };
   }
-  // Une deuxième direction posée sur une arête la garde tant que l'axe
-  // de la liste ne change pas.
-  if ((v.axis2 || "Y") !== (pattern.axis2 ?? "Y")) values.axis2 = v.axis2 || "Y";
+  if (axis && ((axis.axis2 ?? null) !== (pattern.axis2 ?? null)
+      || (axis.edge2 ?? null) !== (pattern.edge2 ?? null))) {
+    Object.assign(values, axis);
+  }
   if (!!v.reversed2 !== !!pattern.reversed2) values.reversed2 = !!v.reversed2;
   if (Math.abs(length2 - pattern.length2) > 1e-9) values.length2 = length2;
   if (count2 !== pattern.count2) values.count2 = count2;
