@@ -18,6 +18,26 @@ _RANK_PROP = "FreeSolidRank"
 _RANK_ATTR = 8 | 16 | 4
 
 
+def _on_fold(face, node, folds):
+    """Le nœud ``(u, v)`` est-il sur un pli de la surface ? ``folds`` : ses
+    nœuds répétés, en u puis en v. Un nœud répété n'est un pli que si la
+    normale y saute d'un côté à l'autre."""
+    span = face.ParameterRange
+    for axis, knots in enumerate(folds):
+        step = 1e-5 * (span[2 * axis + 1] - span[2 * axis])
+        if not any(abs(node[axis] - knot) <= step for knot in knots):
+            continue
+        sides = []
+        for shift in (-2 * step, 2 * step):
+            at = list(node)
+            at[axis] += shift
+            sides.append(face.normalAt(*at))
+        one, other = sides
+        if one.dot(other) < 0.99999 * one.Length * other.Length:
+            return True
+    return False
+
+
 class TreeMixin:
     # -- arbre et tessellation --------------------------------------------
 
@@ -1696,23 +1716,35 @@ class TreeMixin:
     def _mesh_uv(face):
         """``position arrondie -> (u, v)`` des nœuds que le maillage de la
         face garde ; vide s'il n'en a pas. Projeter un sommet sur une
-        surface spline prend 2 ms : des secondes par face. Vide aussi pour
-        une surface à plis : sur un pli, le côté dont on prend la normale
-        reste celui de la projection."""
+        surface spline prend 2 ms : des secondes par face, plus d'une minute
+        pour un ressort. Manquent les nœuds posés sur un pli : là, le côté
+        dont on prend la normale reste celui de la projection. Un nœud
+        répété sans pli (un tube le long d'une hélice) n'en est pas un."""
         try:
             surface = face.Surface
-            if (max(surface.getUMultiplicities()[1:-1], default=0)
-                    >= surface.UDegree
-                    or max(surface.getVMultiplicities()[1:-1], default=0)
-                    >= surface.VDegree):
-                return {}
+            folds = [
+                [knot for knot, times in list(zip(knots, repeats))[1:-1]
+                 if times >= degree]
+                for knots, repeats, degree in (
+                    (surface.getUKnots(), surface.getUMultiplicities(),
+                     surface.UDegree),
+                    (surface.getVKnots(), surface.getVMultiplicities(),
+                     surface.VDegree))]
+            if (folds[0] and surface.UDegree == 1
+                    or folds[1] and surface.VDegree == 1):
+                return {}  # facettes : un pli à chaque nœud
             nodes = face.getUVNodes()
         except Exception:
             return {}
         out = {}
-        for u, v in nodes:
-            p = face.valueAt(u, v)
-            out[round(p.x, 5), round(p.y, 5), round(p.z, 5)] = u, v
+        for node in nodes:
+            try:
+                if _on_fold(face, node, folds):
+                    continue
+                p = face.valueAt(*node)
+            except Exception:  # noqa: BLE001 — ce sommet se projettera
+                continue
+            out[round(p.x, 5), round(p.y, 5), round(p.z, 5)] = tuple(node)
         return out
 
     @staticmethod

@@ -16,6 +16,9 @@ SIDE_PROPS = ("SideType", "Midplane", "Type", "Type2", "Angle2")
 #: ``Type`` d'une révolution qui s'arrête sur une face.
 TO_FACE = "UpToFace"
 
+#: Refus : le profil est déjà dans le plan de la face d'arrivée.
+FACE_AT_START = "profil dans le plan de la face d'arrivée"
+
 
 def _has_side_type(obj):
     return hasattr(obj, "SideType")

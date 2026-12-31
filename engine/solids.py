@@ -981,7 +981,7 @@ class SolidsMixin:
                                              start_face).items():
             setattr(obj, name, value)
         if props.get("Offset"):
-            obj.Offset = props["Offset"] * self._offset_factor(obj)
+            self._set_face_offset(obj, props["Offset"])
         cond = params.get("cond")
         if cond not in ARRIVALS:
             return []
@@ -1000,33 +1000,73 @@ class SolidsMixin:
             raise
         return [helper]
 
-    def _offset_factor(self, obj):
-        """Facteur ±1 entre le décalage client et ``Offset`` de ``obj``
-        (``engine.extrude.offset_factor``) : d'après la normale de la face
-        d'arrivée et le côté de l'esquisse où elle se trouve."""
-        from engine.extrude import offset_factor
-        kind = self._EXTRUDE_KINDS.get(getattr(obj, "TypeId", ""))
+    #: Décalage demandé avant la face d'arrivée (négatif : au-delà).
+    _FACE_OFFSET = "FreeSolidFaceOffset"
+
+    def _set_face_offset(self, obj, wanted):
+        """Pose le décalage client de la face d'arrivée : gardé tel quel,
+        et ``Offset`` au signe le plus courant ; ``_refresh_face_offsets``
+        le cale ensuite sur le résultat."""
+        if self._FACE_OFFSET not in obj.PropertiesList:
+            obj.addProperty("App::PropertyFloat", self._FACE_OFFSET,
+                            "FreeSolid", "Décalage avant la face", 4)
+        setattr(obj, self._FACE_OFFSET, float(wanted))
+        obj.Offset = -float(wanted)
+
+    def _refresh_face_offsets(self):
+        """FreeCAD pousse la face d'arrivée au-delà quand le centre du
+        profil tombe dessus, en deçà quand il tombe à côté : le signe de
+        ``Offset`` se cale sur le résultat. Vrai si l'un a changé."""
+        moved = False
+        for obj in self._require_doc().Objects:
+            wanted = getattr(obj, self._FACE_OFFSET, 0.0)
+            if (not wanted or str(getattr(obj, "Type", "")) != "UpToFace"
+                    or abs(abs(float(obj.Offset)) - abs(wanted)) > 1e-9):
+                continue
+            beyond = self._stops_beyond(obj)
+            if beyond is not None and beyond != (wanted < 0):
+                obj.Offset = -float(obj.Offset)
+                moved = True
+        return moved
+
+    def _client_offset(self, obj):
+        """Le décalage de ``obj`` dans les mots du panneau : positif avant
+        la face, négatif au-delà."""
+        size = abs(float(obj.Offset))
+        beyond = self._stops_beyond(obj)
+        if beyond is None:
+            beyond = float(obj.Offset) > 0
+        return -size if beyond else size
+
+    def _stops_beyond(self, obj):
+        """Vrai si ``obj`` dépasse sa face d'arrivée, faux s'il s'arrête
+        avant, None si rien ne le dit."""
+        if "Invalid" in (getattr(obj, "State", None) or ()) \
+                or not float(obj.Offset):
+            return None
         try:
             base, subs = obj.UpToFace
             face = base.Shape.getElement(subs[0])
-            u0, u1, v0, v1 = face.ParameterRange
-            normal = face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
-            profile = obj.Profile[0].Shape
-            plane = profile.findPlane()
-            axis = plane.Axis
-            # Vu de l'endroit d'où part la fonction, pas de l'esquisse.
-            center = profile.BoundBox.Center
+            if face.Surface.TypeId != "Part::GeomPlane":
+                # Une face courbe ne s'atteint que dessus.
+                return float(obj.Offset) > 0
+            normal = face.normalAt(0, 0)
+            origin = face.CenterOfMass
+            center = obj.Profile[0].Shape.BoundBox.Center
             sketch = self._profile_sketch(obj)
             if sketch is not None:
+                # Vu de l'endroit d'où part la fonction, pas de l'esquisse.
                 center = center + self._start_shift(
                     obj, center, sketch.Placement.Rotation.multVec(
                         self._app().Vector(0, 0, 1)))
-            toward = face.CenterOfMass - center
-            if toward.dot(axis) < 0:
-                axis = axis * -1
-            return offset_factor(kind, normal.dot(axis))
-        except Exception:  # noqa: BLE001
-            return 1.0
+            if (center - origin).dot(normal) > 0:
+                normal = normal * -1
+            reach = max(
+                (obj.Placement.multVec(v.Point) - origin).dot(normal)
+                for v in obj.AddSubShape.Vertexes)
+        except Exception:  # noqa: BLE001 — rien de mesurable
+            return None
+        return None if abs(reach) < 1e-7 else reach > 0
 
     #: Conditions d'une extrusion que ``set_params`` réédite : propriété
     #: (``Type`` et ``Type2`` reçoivent la condition de la création) ->
@@ -1064,7 +1104,7 @@ class SolidsMixin:
             state.update(self._arrival_state(obj))
             state.update(self._start_state(obj))
             if state["offset"]:
-                state["offset"] *= self._offset_factor(obj)
+                state["offset"] = self._client_offset(obj)
             state["face"] = self._arrival_face(obj)
             # Premier volume de son corps : aucun « jusqu'à » ne l'arrête.
             state["alone"] = getattr(obj, "BaseFeature", None) is None
@@ -1180,11 +1220,6 @@ class SolidsMixin:
                 "deuxième direction : FreeCAD {} requis".format("1.1"))
         else:
             props["Midplane"] = side == "Symmetric"
-        # Le décalage se pose une fois la face d'arrivée en place : son
-        # signe FreeCAD en dépend (``_offset_factor``).
-        offset = props.pop("Offset", None)
-        if offset is not None:
-            props["Offset"] = offset
         for prop, value in props.items():
             previous.append((prop, exprs_before.get(prop),
                              getattr(obj, prop, None)))
@@ -1192,8 +1227,12 @@ class SolidsMixin:
                 obj.setExpression(prop, None)
             except Exception:  # noqa: BLE001
                 pass
-            if prop == "Offset" and value:
-                value = value * self._offset_factor(obj)
+            if prop == "Offset" and (value or getattr(
+                    obj, self._FACE_OFFSET, 0.0)):
+                previous.append((self._FACE_OFFSET, None,
+                                 getattr(obj, self._FACE_OFFSET, 0.0)))
+                self._set_face_offset(obj, value)
+                continue
             try:
                 setattr(obj, prop, value)
             except Exception as exc:  # noqa: BLE001
@@ -1536,6 +1575,7 @@ class SolidsMixin:
                 self._sweep_size_prop(pipe, "Diameter", diameter)
             if twist:
                 self._sweep_size_prop(pipe, "Twist", twist)
+                pipe.Refine = False   # voir ``_refresh_sweeps``
             # Les liants partent avec le balayage, celui de la courbe 3D
             # compris : un corps neuf n'en garde rien.
             self._own_thin_helpers(
@@ -2322,14 +2362,33 @@ class SolidsMixin:
         """Après reconstruction : chaque révolution arrêtée par une face
         l'est sur tout son profil. Sinon FreeCAD tourne au-delà, ou vide la
         pièce, sans rien dire : notée en erreur (``_frozen_failures``)."""
-        from engine.revolvesides import stops_at_face
+        from engine.revolvesides import FACE_AT_START, stops_at_face
         for obj in self._require_doc().Objects:
             if (obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove")
                     and stops_at_face(obj)
                     and not getattr(obj, "Suppressed", False)
-                    and "Invalid" not in (obj.State or ())
-                    and not self._reaches_face(obj)):
-                self._frozen_failures[obj.Name] = "face d'arrivée manquée"
+                    and "Invalid" not in (obj.State or ())):
+                if self._starts_on_face(obj):
+                    self._frozen_failures[obj.Name] = FACE_AT_START
+                elif not self._reaches_face(obj):
+                    self._frozen_failures[obj.Name] = "face d'arrivée manquée"
+
+    def _starts_on_face(self, obj):
+        """Le profil de ``obj`` est-il déjà dans le plan de sa face
+        d'arrivée ? FreeCAD y tourne de trois quarts de tour ou plus, au
+        lieu d'un demi, sans rien dire."""
+        try:
+            target, _subs = obj.UpToFace
+            if not getattr(target, "FreeSolidArrival", ""):
+                return False
+            normal = target.Placement.Rotation.multVec(
+                self._app().Vector(0, 0, 1))
+            profile = self._as_object(obj.Profile).Shape
+            return all(abs((p - target.Placement.Base).dot(normal)) < 1e-6
+                       for edge in profile.Edges
+                       for p in edge.discretize(7))
+        except Exception:  # noqa: BLE001 — rien de sûr : FreeCAD tranche
+            return False
 
     def _reaches_face(self, obj):
         """Tout le profil de ``obj`` rencontre-t-il, en tournant, sa face
