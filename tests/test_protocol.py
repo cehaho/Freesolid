@@ -541,6 +541,7 @@ def test_ops_snapshot_keys():
             "add_loft",
             "add_mirror",
             "add_move_bodies",
+            "add_move_face",
             "add_pad",
             "add_part",
             "add_pocket",

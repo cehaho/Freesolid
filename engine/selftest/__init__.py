@@ -3,7 +3,7 @@
 ``Kernel`` en hérite. Les étapes sont rangées par domaine dans ce paquet
 (``document``, ``fonctions``, ``esquisse``, ``surfaces``, ``noeuds``,
 ``assemblage``, ``mise_en_plan``, ``plans``, ``repetitions``,
-``courbes``...) : une fonction par étape, appelée avec le noyau, ``mark``, ``report`` et ``etat``.
+``courbes``, ``faces``...) : une fonction par étape, appelée avec le noyau, ``mark``, ``report`` et ``etat``.
 
 La table ``_etapes()`` fixe l'ordre d'exécution, et il compte : une
 étape reprend souvent la pièce, l'arbre ou une aide qu'une précédente a
@@ -64,6 +64,7 @@ def _etapes():
         esquisse,
         essai,
         extrusion,
+        faces,
         fonctions,
         mise_en_plan,
         noeuds,
@@ -379,6 +380,9 @@ def _etapes():
         essai.p352_repetition_d_une_torsion,
         essai.p353_decalage_de_la_face,
         essai.p354_symetries_de_corps_numerotees,
+        faces.p370_deplacer_une_face,
+        faces.p371_deplacer_une_face_importee,
+        faces.p372_deplacer_une_face_dans_l_historique,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

@@ -1,6 +1,8 @@
-"""Habillage : congé, chanfrein, coque, dépouille, chanfrein de sommet.
+"""Habillage : congé, chanfrein, coque, dépouille, chanfrein de sommet,
+déplacement de face.
 
-Méthodes : solids.py, multifillet.py, multishell.py, vertexchamfer.py.
+Méthodes : solids.py, multifillet.py, multishell.py, vertexchamfer.py,
+moveface.py (géométrie dans facemove.py).
 """
 
 from engine.ops._base import Op, Req
@@ -101,6 +103,13 @@ OPS = (
        replay=_rejouer_depouille),
     Op("add_vertex_chamfer", Req(("distances", list), optional={
         "point": list, "vertex": int}), undo=True, preview=True,
+       no_replay="forme figée (FrozenShape), pas get_params"),
+    # Mode offset : distance ; translate : dx, dy, dz ; rotate : angle, et
+    # axis (X|Y|Z) ou edge ; tangent : avec les faces raccordées sans angle.
+    Op("add_move_face", Req(("faces", list), optional={
+        "mode": str, "distance": float, "dx": float, "dy": float,
+        "dz": float, "axis": str, "edge": int, "angle": float,
+        "tangent": bool}), undo=True, preview=True,
        no_replay="forme figée (FrozenShape), pas get_params"),
     Op("edit_vertex_chamfer", Req(("feature", str), ("distances", list)),
        undo=True),

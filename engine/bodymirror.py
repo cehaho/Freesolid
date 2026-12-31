@@ -303,8 +303,10 @@ class BodyMirrorMixin:
         return result
 
     def _merged_mirror_failed(self, obj):
-        """Vrai si la symétrie fusionnée ``obj`` ne se recalcule plus."""
-        return (bool(getattr(obj, "FreeSolidMirspec", ""))
+        """Vrai si la symétrie fusionnée ou le déplacement de face ``obj``
+        ne se recalcule plus."""
+        return (bool(getattr(obj, "FreeSolidMirspec", "")
+                     or getattr(obj, "FreeSolidMovespec", ""))
                 and self._frozen_failed(obj))
 
     def _merged_mirror_stamps(self, frozen, base):

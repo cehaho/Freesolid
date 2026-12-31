@@ -41,6 +41,8 @@ export function featureEditor(item) {
   // Supprimer ou remplacer une face du solide : ses faces, sa surface.
   if (item.delete_face) return "delete_face";
   if (item.replace_face) return "replace_face";
+  // Déplacer une face : ses faces, son mouvement.
+  if (item.move_face) return "move_face";
   // Combiner : son opération et son corps outil.
   if (item.combine) return "combine";
   if (item.type_key === "chamfer" && item.chamfer) return "chamfer";

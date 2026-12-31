@@ -414,6 +414,7 @@ class SolidsMixin:
                     "FreeSolidRibspec", "FreeSolidSpatspec", "FreeSolidMirspec",
                     "FreeSolidMultifillet", "FreeSolidMultishell",
                     "FreeSolidDeletefaces", "FreeSolidReplacedby",
+                    "FreeSolidMovespec",
                     "FreeSolidScopeOf", "FreeSolidGraphJson",
                     "FreeSolidRepeatJson", self._THIN_HELPER))):
             return None

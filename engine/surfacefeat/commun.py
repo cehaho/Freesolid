@@ -431,6 +431,10 @@ class SurfaceCommonMixin:
             return None
         return binder
 
+    #: Les objets d'un déplacement de face que ``_commit_frozen`` est en train de
+    #: ranger.
+    _frozen_pending = ()
+
     def _refresh_frozen_shapes(self):
         """Recalcule les formes figées qui dépendent d'une fonction du
         corps (supprimer, remplacer une face) ; vrai si l'une a changé."""
@@ -439,6 +443,7 @@ class SurfaceCommonMixin:
         failures = self.__dict__.setdefault("_frozen_failures", {})
         for obj in doc.Objects:
             if not (getattr(obj, "FreeSolidMirspec", "")
+                    or getattr(obj, "FreeSolidMovespec", "")
                     or AXIS_WALL in obj.PropertiesList):
                 failures.pop(obj.Name, None)  # la dernière passe décide
             if self._is_rib_feature(obj):
@@ -567,12 +572,15 @@ class SurfaceCommonMixin:
                     obj.Shape = result
                     changed = True
                 continue
+            if obj in self._frozen_pending:
+                continue
             base_name = (getattr(obj, "FreeSolidDefeatbase", "")
                          or getattr(obj, "FreeSolidReplacebase", "")
                          or getattr(obj, "FreeSolidVchamferbase", "")
                          or getattr(obj, "FreeSolidRibbase", "")
                          or getattr(obj, "FreeSolidSpatbase", "")
-                         or getattr(obj, "FreeSolidMirbase", ""))
+                         or getattr(obj, "FreeSolidMirbase", "")
+                         or getattr(obj, "FreeSolidMovebase", ""))
             if not base_name:
                 continue
             base = doc.getObject(base_name)
@@ -587,6 +595,10 @@ class SurfaceCommonMixin:
                 stamps = {"vchamfer": obj.FreeSolidVchamfer}
             elif getattr(obj, "FreeSolidRibbase", ""):
                 stamps = {"rib": obj.FreeSolidRib}
+            elif getattr(obj, "FreeSolidMovebase", ""):
+                stamps = {"move": (self._followed_move(obj, base)
+                                   if base is not None
+                                   else obj.FreeSolidMove)}
             elif getattr(obj, "FreeSolidMirbase", ""):
                 stamps = (self._merged_mirror_stamps(obj, base)
                           if base is not None else {})
@@ -599,12 +611,16 @@ class SurfaceCommonMixin:
                           "replacesurface": obj.FreeSolidReplacesurface}
             if base is None or not getattr(base, "Shape", None):
                 continue
-            # Une symétrie fusionnée en échec se dit sur sa ligne.
+            # Une symétrie fusionnée ou un déplacement de face en échec se
+            # dit sur sa ligne.
             line = ((self._frozen_owner(obj) or obj)
-                    if getattr(obj, "FreeSolidMirbase", "") else obj)
+                    if getattr(obj, "FreeSolidMirbase", "")
+                    or getattr(obj, "FreeSolidMovebase", "") else obj)
             failures.pop(line.Name, None)
             try:
-                result = self._frozen_result(stamps, base.Shape)
+                result = (self._move_step(obj, base.Shape, stamps["move"])
+                          if "move" in stamps
+                          else self._frozen_result(stamps, base.Shape))
             except Exception as exc:  # noqa: BLE001
                 self._frozen_fail(line, exc)
                 continue

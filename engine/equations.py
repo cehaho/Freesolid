@@ -90,6 +90,9 @@ class EquationsMixin:
         if getattr(obj, "FreeSolidMirspec", ""):
             # Une symétrie de corps fusionnée : son plan.
             return self._set_merged_mirror_params(obj, dict(values))
+        if getattr(obj, "FreeSolidMovespec", ""):
+            # Déplacer la face : ses faces, son mouvement.
+            return self._set_move_face_params(obj, dict(values))
         if getattr(obj, "FreeSolidRibspec", ""):
             # Une nervure : épaisseur, direction, côté.
             return self._set_rib_params(obj, dict(values))
