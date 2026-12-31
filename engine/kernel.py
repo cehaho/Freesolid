@@ -47,6 +47,7 @@ from engine.selftest import SelftestMixin
 from engine.text import TextMixin
 from engine.assembly import AssemblyMixin
 from engine.componentpattern import ComponentPatternMixin
+from engine.jointdrive import JointDriveMixin
 from engine.mates import MatesMixin
 from engine.opencomponent import OpenComponentMixin
 from engine.savebodies import SaveBodiesMixin
@@ -355,7 +356,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):

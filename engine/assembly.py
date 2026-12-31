@@ -771,18 +771,10 @@ class AssemblyMixin:
         link.Placement = App.Placement(
             App.Vector(float(x), float(y), float(z)),
             App.Rotation(float(yaw), float(pitch), float(roll)))
-        doc.recompute()
         # Avec des contraintes posées, le solveur reprend la main — le
         # déplacement manuel devient une suggestion, comme dans les
         # modeleurs courants.
-        group = next((o for o in doc.Objects
-                      if o.TypeId == "Assembly::JointGroup"), None)
-        if group is not None and any(hasattr(o, "JointType")
-                                     for o in group.Group):
-            self._solve_after_move(state)
-            doc.recompute()
-        elif self._follow_component_patterns():
-            doc.recompute()
+        self._settle_move(state)
         return self.assembly_tree()
 
     def assembly_tree(self):
@@ -807,7 +799,8 @@ class AssemblyMixin:
             elif hasattr(obj, "JointType"):
                 joints.append({"name": obj.Name, "label": obj.Label,
                                "type": str(obj.JointType),
-                               "mate": self._mate_of(obj)})
+                               "mate": self._mate_of(obj),
+                               "drive": self._joint_drive(obj)})
         components = []
         for obj in self._components(doc):
             placement = obj.Placement

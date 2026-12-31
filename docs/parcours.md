@@ -403,5 +403,9 @@ perçage puis le long d'une arête, original déplacé, copie supprimée.
 | 125 | Panneau Contrainte : toute la pièce s'allume, les flèches de déplacement couvrent les faces, les faces se comptent depuis 0. | **Corrigé**. |
 | 126 | Répéter un composant : pas X, Y, Z seulement, copies indépendantes. | **Corrigé** : le long d'une arête ou d'une face, ou autour d'un axe ; les copies suivent l'original, une pièce se contraint à une copie, la répétition se modifie (selftest p512). |
 
-Restent : glisser une pièce ignore ses contraintes jusqu'au lâcher ; pas
-d'aperçu avant de valider une répétition ; un seul composant à la fois.
+| 127 | Glisser une pièce ignore ses contraintes jusqu'au lâcher. | **Corrigé** : la fenêtre calcule où vont la pièce et celles qui lui sont liées, mécanismes fermés compris ; au lâcher, le moteur contrôle et enregistre, en une annulation (selftest p513). |
+| 128 | Limites d'angle et de longueur sans effet : un pivot limité à 30° tourne à 80°. | **Corrigé** : la pièce s'arrête à la butée, au glisser comme au panneau Déplacer ; posée hors butée, elle y entre (selftest p513). |
+
+Restent : engrenages, crémaillère, vis, courroie, et les distances autres
+qu'entre plans et cylindres, ne suivent qu'au lâcher ; pas d'aperçu avant
+de valider une répétition ; un seul composant à la fois.

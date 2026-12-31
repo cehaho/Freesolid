@@ -1,6 +1,7 @@
 """Assemblage : composants, contraintes, solveur, interférences.
 
-Méthodes : assembly.py, mates.py, componentpattern.py, opencomponent.py.
+Méthodes : assembly.py, mates.py, jointdrive.py, componentpattern.py,
+opencomponent.py.
 """
 
 from engine.ops._base import Op, Req
@@ -19,6 +20,9 @@ OPS = (
                                        # .FCStd — App::Link vers son corps
     Op("move_component", Req(("component", str)), undo=True),
                                        # optional: x, y, z, yaw, pitch, roll
+    Op("move_components", Req(("moves", list)), undo=True),
+                                       # fin d'un glisser : [{component,
+                                       # position, rotation (quaternion)}]
     Op("set_component_grounded", Req(("component", str),
                                      optional={"grounded": bool}), undo=True),
     Op("array_component", Req(("component", str), ("count", int),

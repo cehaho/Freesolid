@@ -54,6 +54,7 @@ export const STEP_LABELS = {
   sketch_finish: "Fermer l'esquisse",
   insert_component: "Insérer un composant",
   move_component: "Déplacer un composant",
+  move_components: "Déplacer un composant",
   add_joint: "Contrainte d'assemblage",
   edit_joint: "Contrainte modifiée",
   // Ces ops tombaient sur le repli générique : même texte, désormais
