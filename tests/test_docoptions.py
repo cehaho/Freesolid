@@ -44,8 +44,7 @@ def test_merge_refuses_unknown_keys_and_bad_values(values):
 
 
 def test_mesh_settings_follow_the_quality():
-    # Normale : l'angle du noyau, le maillage gardé en cache dans la pièce.
-    assert docoptions.mesh_settings({}) == (0.1, None, 0.05)
+    assert docoptions.mesh_settings({}) == (0.1, 0.35, 0.05)
     assert docoptions.mesh_settings({"quality": "coarse"}) == (0.5, 0.5, 0.25)
     face, angle, edge = docoptions.mesh_settings('{"quality": "finest"}')
     assert edge == face / 2
@@ -53,6 +52,6 @@ def test_mesh_settings_follow_the_quality():
     order = ["coarse", "normal", "fine", "finest"]
     assert list(docoptions.QUALITY) == order
     faces = [docoptions.QUALITY[q][0] for q in order]
-    angles = [docoptions.QUALITY[q][1] or 0.1 for q in order]
+    angles = [docoptions.QUALITY[q][1] for q in order]
     assert faces == sorted(faces, reverse=True) and len(set(faces)) == 4
     assert angles == sorted(angles, reverse=True) and len(set(angles)) == 4

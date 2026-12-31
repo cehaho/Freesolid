@@ -381,6 +381,7 @@ def _etapes():
         essai.p352_repetition_d_une_torsion,
         essai.p353_decalage_de_la_face,
         essai.p354_symetries_de_corps_numerotees,
+        essai.p355_affichage_d_une_plaque_percee,
         faces.p370_deplacer_une_face,
         faces.p371_deplacer_une_face_importee,
         faces.p372_deplacer_une_face_dans_l_historique,

@@ -1684,6 +1684,32 @@ class TreeMixin:
                                AngularDeflection=float(angle), Relative=False)
         return copy
 
+    def _mesh_store(self):
+        """Les facettes gardées d'un affichage à l'autre."""
+        from engine.meshcache import MeshCache
+        return self.__dict__.setdefault("_mesh_cache", MeshCache())
+
+    def _body_faces(self, shape, deviation, angle):
+        """``_face_mesh`` de toutes les faces d'un corps, dans l'ordre —
+        gardé tant que la forme ne change pas."""
+        return self._mesh_store().get(
+            shape, ("body", deviation, angle),
+            lambda: [self._face_mesh(face, i, deviation) for i, face
+                     in enumerate(self._meshed(shape, deviation, angle).Faces)])
+
+    def _surface_faces(self, shape, deviation, angle):
+        """Pareil pour une surface, sans normales."""
+        def build():
+            faces = []
+            for i, face in enumerate(
+                    self._meshed(shape, deviation, angle).Faces):
+                vertices, triangles = face.tessellate(float(deviation))
+                faces.append((i, [(v.x, v.y, v.z) for v in vertices],
+                              triangles))
+            return faces
+        return self._mesh_store().get(
+            shape, ("surface", deviation, angle), build)
+
     def _face_mesh(self, face, face_id, deviation):
         """Tessellation d'une face + normales exactes ``normalAt(u, v)``.
 
@@ -1779,6 +1805,7 @@ class TreeMixin:
         if deviation is None:
             deviation, angle, edge_deviation = self._display_mesh()
         self._report_progress("Maillage")
+        self._mesh_store().next_pass()
         shape = getattr(body, "Shape", None)
         if self._is_hidden(body):
             shape = None  # masqué : ni dessiné, ni visé
@@ -1792,10 +1819,10 @@ class TreeMixin:
             self._solid_display(body) if shape is not None
             else (set(), set(), {}))
         if shape is not None and shape.Faces:
-            for i, face in enumerate(self._meshed(shape, deviation, angle).Faces):
+            for i, (packed, spline) in enumerate(
+                    self._body_faces(shape, deviation, angle)):
                 if i in hidden_faces:
                     continue  # solide masqué : les autres gardent leurs ids
-                packed, spline = self._face_mesh(face, i, deviation)
                 faces.append(packed)
                 splines.append(spline)
         mesh = protocol.pack_mesh(faces)
@@ -1843,9 +1870,8 @@ class TreeMixin:
             hidden_faces, hidden_edges, solid_tints = \
                 self._solid_display(obj)
             other_faces = [
-                self._face_mesh(face, i, deviation)[0]
-                for i, face in enumerate(
-                    self._meshed(obj.Shape, deviation, angle).Faces)
+                packed for i, (packed, _) in enumerate(
+                    self._body_faces(obj.Shape, deviation, angle))
                 if i not in hidden_faces]
             if not other_faces:
                 continue
@@ -1905,12 +1931,8 @@ class TreeMixin:
             # bord à prolonger, trajectoire — choisis dans la vue.
             edges = protocol.pack_edges(self._object_edge_lines(shape))
             if shape.Faces:
-                surface_faces = []
-                for i, face in enumerate(self._meshed(shape, deviation, angle).Faces):
-                    vertices, triangles = face.tessellate(float(deviation))
-                    surface_faces.append(
-                        (i, [(v.x, v.y, v.z) for v in vertices], triangles))
-                packed = protocol.pack_mesh(surface_faces)
+                packed = protocol.pack_mesh(
+                    self._surface_faces(shape, deviation, angle))
                 if packed["positions"]:
                     surfaces_out.append({
                         "name": obj.Name,
