@@ -2641,7 +2641,7 @@ export function installTree(ctx) {
     // que le sens ou la condition change.
     const depth = ctx.editDepthHandle?.(feature);
     const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
-      "start", "start_offset", "start_face"]
+      "start", "start_offset", "start_face", "axis"]
       .some((key) => key in values);
     const build = (v) => (extrudeMergeProblem(v, feature, tree) ? null
       : withBodyChoices(extrudeEditValues(v, feature), v, feature, tree));

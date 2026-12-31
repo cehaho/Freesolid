@@ -407,6 +407,9 @@ class BodyFuseMixin:
                 raise KernelError(
                     "{} : conditions de fin que la réédition ne sait pas "
                     "changer".format(feature.Label))
+            if str(state["axis"] or "").startswith("edge:"):
+                raise KernelError("nouveau corps : l'extrusion suit une "
+                                  "arête de la pièce — choisissez un axe")
             try:
                 check_new_body(state["cond"], state["cond2"],
                                state["start"])
