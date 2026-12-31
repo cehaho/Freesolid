@@ -891,6 +891,7 @@ class TreeMixin:
             return handled
         self._refuse_used_axis(obj)
         self._release_repeated(obj)
+        self._release_tool_body(obj)
         leftovers = self._scope_before_delete(obj)
         label = obj.Label
         if obj.TypeId == "PartDesign::Body":

@@ -752,7 +752,7 @@ def p49_remplacer_face_solide(self, mark, report, etat):
     labels = [f["label"] for f in tree["features"]]
     mixed_ok = (abs(body.Shape.Volume - 1600 * 10) < 1
                 and abs(body.Shape.BoundBox.ZMax - 13) < 1e-6
-                and labels[-1] == "Remplacer la face"
+                and labels[-1] == "Remplacer la face1"
                 and "Remplacer la face — ajout" not in labels)
     # Une seule ligne : la supprimer retire aussi l'ajout caché.
     tree = self.delete_feature(tree["features"][-1]["name"])

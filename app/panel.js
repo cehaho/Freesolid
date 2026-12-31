@@ -30,7 +30,8 @@
 //         label?,
 //         clears? — clé d'une zone que ce choix vide (un plan d'origine
 //         choisi remplace la face) ; zone remplie, la liste n'affiche
-//         aucun choix }
+//         aucun choix ;
+//         resets? — clé d'une zone que tout changement de la liste vide }
 //       { type: "check",  key, label, value }
 //       { type: "selection", key, label?, hint?, value?, accepts?, multiple?,
 //         allows?(pick) — faux : la zone n'absorbe pas ce choix ;
@@ -957,6 +958,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       select.addEventListener("change", () => {
         values[row.key] = select.value;
         if (row.clears) values[row.clears] = null;
+        if (row.resets) values[row.resets] = null;
         render(); // showIf rows may appear/disappear
         changed();
       });

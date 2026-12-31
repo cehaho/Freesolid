@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { findFeatureInTree, sketchesPickable } from "../../app/picking.js";
+import { edgesPickable, findFeatureInTree, sketchesPickable } from "../../app/picking.js";
 
 describe("findFeatureInTree", () => {
   const tree = {
@@ -44,5 +44,28 @@ describe("sketchesPickable", () => {
 
   it("le filtre de sélection les écarte toujours", () => {
     assert.equal(sketchesPickable(null, { sketches: false }), false);
+  });
+});
+
+describe("edgesPickable", () => {
+  const panel = (applicable, takes) => ({ applicable,
+    accepts: (kind) => takes.includes(kind) });
+
+  it("sans commande ouverte, les arêtes se visent", () => {
+    assert.equal(edgesPickable(null), true);
+    assert.equal(edgesPickable(panel(false, ["face"])), true);
+    assert.equal(edgesPickable(null, { edges: false }), false);
+  });
+
+  it("une commande qui prend une face mais pas d'arête les traverse", () => {
+    assert.equal(edgesPickable(panel(true, ["face"])), false);
+    assert.equal(edgesPickable(panel(true, ["point"])), false);
+  });
+
+  it("une arête, un bord ou un sommet attendu : elles se visent", () => {
+    for (const kind of ["edges", "boundary", "vertex"]) {
+      assert.equal(edgesPickable(panel(true, ["face", kind])), true);
+    }
+    assert.equal(edgesPickable(panel(true, ["feature"])), true);
   });
 });

@@ -508,7 +508,10 @@ export function fillPatternGroups(state = null, pick = null) {
     });
   return [
     { label: "Trame", rows: [
+      // Une autre trame a d'autres rangs : les sauts d'avant tomberaient
+      // sur d'autres copies.
       { type: "select", key: "layout", value: state?.layout ?? "hex",
+        resets: "skipped",
         options: [["hex", "En quinconce"], ["square", "En carré"],
                   ["rings", "En cercles"]] },
       { type: "number", key: "spacing", label: "Pas entre les centres",

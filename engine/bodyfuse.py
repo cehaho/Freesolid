@@ -122,6 +122,46 @@ class BodyFuseMixin:
                     return host
         return None
 
+    def _release_tool_body(self, obj):
+        """Avant de supprimer ``obj`` : s'il porte seul le solide d'un corps
+        outil, ce corps sort de la fonction qui le tient. Un « Combiner »
+        continue avec ses autres corps ; il refuse s'il n'a que lui."""
+        from engine.kernel import KernelError
+        tool = (obj if obj.TypeId == "PartDesign::Body"
+                else obj.getParentGeoFeatureGroup())
+        if (getattr(tool, "TypeId", "") != "PartDesign::Body"
+                or self._is_internal_tool(tool)):
+            return
+        gone = [obj] + self._thin_helpers(obj)
+        if tool is not obj and (
+                not obj.isDerivedFrom("PartDesign::Feature")
+                or any(o.isDerivedFrom("PartDesign::Feature")
+                       and not o.isDerivedFrom("PartDesign::SubShapeBinder")
+                       for o in tool.Group if o not in gone)):
+            return
+        for host in self._history_bodies():
+            for step in list(host.Group):
+                if (step.TypeId != "PartDesign::Boolean"
+                        or tool not in self._boolean_tools(step)):
+                    continue
+                owner = self._thin_owner(step)
+                if owner.TypeId in self._FUSING_TYPES:
+                    self._set_fused_bodies(owner, [
+                        o.Name for o in self._fused_bodies_of(owner)
+                        if o is not tool])
+                    return
+                keep = [o for o in self._combine_bodies(owner)
+                        if o is not tool]
+                if not keep:
+                    raise KernelError(
+                        "« {} » est le corps outil de « {} » — supprimez "
+                        "d'abord cette fonction".format(
+                            obj.Label, owner.Label))
+                kind = {v: k for k, v in self._COMBINE_TYPES.items()}[
+                    str(owner.Type)]
+                self._apply_combine(owner, kind, keep)
+                return
+
     def _fuse_result(self, body, feature, fused):
         """Le combiner caché de ``feature`` ; ``fused`` None : les corps
         qu'elle touche, comme « Fusionner » le veut (``_touched_bodies``)

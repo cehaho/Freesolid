@@ -324,3 +324,27 @@ anse à un vase coqué.
 
 Reste : un ressort dont le diamètre égale exactement le pas est accepté,
 alors que ses spires se touchent. Non essayé : Windows.
+
+## 17. Axes, extrusion orientée, remplissage, combiner, faces
+
+Petites pièces dont l'esquisse est posée par script, chaque commande
+ensuite à la souris, volumes contrôlés : axes et points de référence
+(face ronde, deux points, deux plans, normale), réseau circulaire et
+révolution autour d'eux, extrusion le long d'un axe, enlèvement qui garde
+l'intérieur, remplissage, occurrences à sauter (remplissage, esquisse,
+courbe), combiner trois corps, déplacer et remplacer une face. Création,
+réédition, cote changée en amont ; une pièce enregistrée et rouverte
+(révolution autour d'un axe, faces déplacées).
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 104 | Face remplacée par une surface plus haute : la surface redescendue sous la face, ou la pièce qui la dépasse, la face ne suit plus, sans message. | **Corrigé** : la matière s'ajoute ou s'ôte selon le côté (selftest p395). |
+| 105 | Supprimer l'extrusion d'un corps outil de Combiner : refusé par « Tool shape is null », et la ligne change de place dans l'arbre. | **Corrigé** : Combiner continue avec ses autres corps ; s'il n'en a pas d'autre, le refus le dit (selftest p361). |
+| 106 | Commande qui attend une face : un clic près d'un bord vise l'arête et ne fait rien. | **Corrigé** : ces commandes traversent les arêtes. |
+| 107 | Remplissage à occurrences sautées, trame changée : les sauts tombent sur d'autres copies, ou restent dans la liste sans effet. | **Corrigé** : changer de trame vide la liste. |
+| 108 | Deux « Déplacer la face » : la seconde s'appelle « Déplacer la face001 ». De même pour remplacer, supprimer une face, les répétitions par esquisse, table, courbe, remplissage, et Combiner. | **Corrigé** : numérotés comme les autres. |
+
+Une intersection sans matière commune vide la pièce sans message : la
+ligne reste rééditable. Une pièce importée n'a été essayée que par script
+(faces déplacées, remplacée, remplie) : volumes justes. Non essayé :
+Windows.
