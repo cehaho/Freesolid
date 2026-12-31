@@ -642,6 +642,8 @@
  "le modeleur n'arrive pas à calculer cette forme — essayez une autre valeur": "the modeler cannot compute this shape — try another value",
  "la face disparaîtrait à cette position — réduisez le déplacement": "the face would vanish at this position — reduce the move",
  "toutes les faces sont choisies — prenez « Déplacer/Copier des corps »": "all faces are selected — use “Move/Copy Bodies”",
+ "remplacer cette face emporterait d'autres parties de la pièce — choisissez une surface plus proche de la face": "replacing this face would take away other parts of the part — choose a surface closer to the face",
+ "le modeleur ne sait pas remplacer cette face par cette surface": "the modeler cannot replace this face with this surface",
  "la surface ne remplace pas cette face — elle doit couvrir toute la face": "the surface does not replace this face — it must cover the whole face",
  "le modeleur n'a pas pu ranger cette forme dans l'historique": "the modeler could not place this shape in the history",
  "pas, hauteur et rayon doivent être positifs": "pitch, height and radius must be positive",
