@@ -194,6 +194,8 @@ def _kernel(*objects):
     kernel._recompute = lambda: None
     kernel._invalid_dressup_message = lambda obj: None
     kernel._drop_unused_axis_tools = lambda: None
+    kernel._check_coils_after = lambda obj: None
+    kernel._check_pattern_dressing = lambda obj: None
     kernel.get_tree = lambda: {"features": []}
     return kernel
 
