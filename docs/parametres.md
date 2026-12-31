@@ -42,7 +42,7 @@ Onglet **Propriétés du document** (ops `document_options`,
 |---|---|---|
 | Unités | décimales des longueurs (0 à 6) et des angles (0 à 4), dans les cotes et les lectures ; les unités restent le millimètre, le gramme et la seconde | `length_decimals`, `angle_decimals` |
 | Grille | pas de grille fixe en esquisse (0,01 à 1 000 mm), celui de l'accrochage à la grille et des longueurs rondes avec Maj ; sans lui, le pas suit le zoom | `grid_fixed`, `grid_step` |
-| Qualité d'image | finesse des facettes affichées : grossière, normale, fine, très fine (écart de corde 0,5 / 0,1 / 0,05 / 0,02 mm et angle entre facettes 0,5 / 0,1 / 0,07 / 0,05 rad ; les arêtes, la moitié de l'écart) | `quality` |
+| Qualité d'image | finesse des facettes affichées : grossière, normale, fine, très fine (écart de corde 0,5 / 0,1 / 0,05 / 0,02 mm et angle entre facettes 0,5 / 0,35 / 0,07 / 0,05 rad ; les arêtes, la moitié de l'écart) | `quality` |
 
 L'arbre (`get_tree`, `assembly_tree`) renvoie ces propriétés dans
 `options` ; `tessellate`, `tessellate_edges` et `tessellate_assembly`

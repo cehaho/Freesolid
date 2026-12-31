@@ -149,3 +149,44 @@ def p354_symetries_de_corps_numerotees(self, mark, report, etat):
     base = self._t("Symétrie de corps")
     report["p354_numeros"] = (labels[-2:] == [base + "1", base + "2"]
                               and _near(_volume(self), 4000))
+
+
+def p355_affichage_d_une_plaque_percee(self, mark, report, etat):
+    mark("p355: affichage d'une plaque percée")
+    self.new_part("Plaque percée")
+    self.add_pad(5, sketch=_polygon(self, "XY", _box(0, 0, 60, 60)))
+    hole = self.sketch_start(plane="XY")["sketch"]
+    self.sketch_add_circle(hole, 6, 6, 2.5)
+    self.sketch_finish(hole)
+    self.add_pocket(5, sketch=hole, reversed=True)
+    self.add_linear_pattern(12, 5, spacing=True, length2=12, count2=5,
+                            axis2="Y")
+    calls = []
+    meshed = self._meshed
+
+    def counted(*args):
+        calls.append(args)
+        return meshed(*args)
+    self._meshed = counted
+    try:
+        first = self.tessellate()
+        self.set_hidden([self._require_body().Name])
+        hidden = self.tessellate()
+        self.set_hidden([self._require_body().Name], hidden=False)
+        again = self.tessellate()
+        kept = len(calls) == 1
+        self.add_pocket(2, sketch=_polygon(self, "XY", _box(10, 10, 14, 14)),
+                        reversed=True)
+        changed = self.tessellate()
+    finally:
+        del self._meshed
+    # Un trou : 36 côtés, deux triangles chacun — 126 côtés auparavant.
+    sides = [g["count"] // 6 for g in first["groups"] if g["count"] > 6]
+    report["p355_cotes_des_trous"] = (
+        len(first["groups"]) == 31 and sorted(sides)[:25] == [36] * 25)
+    report["p355_facettes_gardees"] = (
+        kept and not hidden["groups"]
+        and again["positions"] == first["positions"]
+        and again["indices"] == first["indices"])
+    report["p355_piece_changee"] = (
+        len(calls) == 2 and changed["positions"] != first["positions"])
