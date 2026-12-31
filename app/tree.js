@@ -3,6 +3,7 @@
 
 import { t } from "./i18n.js";
 import { iconSrc } from "./icons.js";
+import { withEquations } from "./equations.js";
 import { num } from "./num.js";
 import { pendingHint } from "./panel.js";
 import { arcAngles } from "./geom2d.js";
@@ -171,6 +172,27 @@ export const PARAM_LABELS = {
   cutDiameter: ["Ø lamage/fraisage", "mm"],
   cutDepth: ["Profondeur du lamage", "mm"],
   threadDepth: ["Profondeur du filetage", "mm"],
+  // Les réglages sans propriété FreeCAD (engine/driven.py).
+  offset: ["Décalage", "mm"],
+  start_offset: ["Décalage du départ", "mm"],
+  taper: ["Dépouille", "°"],
+  taper2: ["Dépouille (direction 2)", "°"],
+  length2: ["Profondeur (direction 2)", "mm"],
+  at: ["Position sur la courbe", "%"],
+  x: ["X", "mm"],
+  y: ["Y", "mm"],
+  z: ["Z", "mm"],
+  dx: ["Déplacement X", "mm"],
+  dy: ["Déplacement Y", "mm"],
+  dz: ["Déplacement Z", "mm"],
+  copies: ["Copies", ""],
+  factor: ["Facteur", ""],
+  fx: ["Facteur X", ""],
+  fy: ["Facteur Y", ""],
+  fz: ["Facteur Z", ""],
+  spacing: ["Pas", "mm"],
+  margin: ["Marge au bord", "mm"],
+  turn: ["Rotation du texte", "°"],
 };
 
 /** Une clé que deux genres partagent sous deux noms : la longueur d'une
@@ -192,9 +214,32 @@ export function paramLabels(typeKey) {
   return { ...PARAM_LABELS, ...(PARAM_LABELS_BY_KIND[typeKey] ?? {}) };
 }
 
+const AXES = ["X", "Y", "Z"];
+
+/** Un réglage nommé par son chemin (engine/driven.py) : la distance 1 d'un
+ *  chanfrein de sommet, le rayon de l'arête 3 d'un congé… ; null sinon. */
+function pathLabel(key) {
+  const [table, item, leaf] = String(key).split(".");
+  if (leaf === undefined && item === undefined) return null;
+  const n = Number(item);
+  if (table === "distances") return [t("Distance {n}", { n: n + 1 }), "mm"];
+  if (table === "point") return [AXES[n] ?? item, "mm"];
+  if (table === "offsets") {
+    return [`P${n + 1} · ${AXES[leaf] ?? leaf}`, "mm"];
+  }
+  if (table === "pushes") return [`P${n + 1} · ${t("Hauteur")}`, "mm"];
+  if (table !== "radii" && table !== "thicknesses") return null;
+  const id = { n: item.slice(1) };
+  const element = item[0] === "f" ? t("Face {n}", id) : t("Arête {n}", id);
+  const what = table === "thicknesses" ? "Épaisseur"
+    : leaf === "radius2" ? "Rayon de fin" : "Rayon";
+  return [`${t(what)} · ${element}`, "mm"];
+}
+
 /** [libellé, unité] d'une cote ; la clé elle-même si aucune table ne la nomme. */
 export function paramLabel(typeKey, key) {
-  return PARAM_LABELS_BY_KIND[typeKey]?.[key] ?? PARAM_LABELS[key] ?? [key, "mm"];
+  return PARAM_LABELS_BY_KIND[typeKey]?.[key] ?? PARAM_LABELS[key]
+    ?? pathLabel(key) ?? [key, "mm"];
 }
 
 /** Branche l'arbre. Les fonctions renvoyées sont celles que le reste
@@ -2452,7 +2497,6 @@ export function installTree(ctx) {
   // Surface radiée : une distance pilotée par une équation garde le
   // panneau des cotes, qui la montre.
   // Hélice 3D : le panneau de la création, ses cotes, son axe et son sens.
-  // Une cote pilotée par une équation garde le panneau des cotes.
   async function editHelixCurve(surface) {
     let info;
     try {
@@ -2461,17 +2505,13 @@ export function installTree(ctx) {
       say(error.message, true);
       return;
     }
-    if (info.params.some((p) => p.expr)) {
-      editParams({ name: surface.name, label: surface.label,
-                   type_key: surface.type_key });
-      return;
-    }
     const current = { ...surface.surface };
     for (const p of info.params) current[p.key] = p.value;
     return editAtRank(surface, {
       icon: "nodes_helix",
       note: "Une courbe : trajectoire d'une surface balayée ou d'un "
         + "balayage (ressort, filet). Conicité ≠ 0 : spirale conique.",
+      params: info.params,
       groups: [{ label: "Paramètres", rows: helixCurveRows(current) }],
       values: (v) => helixCurveEditValues(v, current),
       problem: () => "Hélice : pas, hauteur et rayon positifs",
@@ -2573,11 +2613,25 @@ export function installTree(ctx) {
       ? await call("rank_view", { feature: feature.name }).catch(() => null)
       : null;
     if (atRank) await refresh(Promise.resolve(atRank));
-    const build = (v) => (revolvedLeaveProblem(v, feature, tree) ? null
-      : withBodyChoices(revolutionEditValues(v, spec, feature.params,
-        feature.thin), v, feature, tree));
+    const groups = [...revolutionGroups(sketch, {
+      angle: chamferFieldValue(feature.params, "angle", spec.angle),
+      axis: spec.axis,
+      axisLabel: spec.axis_label,
+      reversed: spec.reversed,
+      midplane: spec.midplane,
+      angle2: spec.angle2,
+      cond: spec.cond,
+      face: spec.face,
+      thin: thinEditInitial(feature),
+      toFace,
+      edit: true,
+    }), ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)];
+    const { build, plain } = withEquations(feature.params, groups,
+      (v) => (revolvedLeaveProblem(v, feature, tree) ? null
+        : withBodyChoices(revolutionEditValues(v, spec, feature.params,
+          feature.thin), v, feature, tree)));
     const problem = (v) => revolvedLeaveProblem(v, feature, tree)
-      ?? revolutionProblem(v);
+      ?? revolutionProblem(plain(v));
     let applied = false;
     const preview = (v, how) => {
       const values = build(v);
@@ -2589,19 +2643,7 @@ export function installTree(ctx) {
     panel.open({
       icon: TREE_ICONS[feature.type_key] ?? "revolve",
       title: feature.label,
-      groups: [...revolutionGroups(sketch, {
-        angle: chamferFieldValue(feature.params, "angle", spec.angle),
-        axis: spec.axis,
-        axisLabel: spec.axis_label,
-        reversed: spec.reversed,
-        midplane: spec.midplane,
-        angle2: spec.angle2,
-        cond: spec.cond,
-        face: spec.face,
-        thin: thinEditInitial(feature),
-        toFace,
-        edit: true,
-      }), ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)],
+      groups,
       hint: (v) => (build(v) ? null : problem(v)),
       onChange: preview,
       // L'œil de l'en-tête, comme à la création.
@@ -2650,8 +2692,6 @@ export function installTree(ctx) {
     const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
       "start", "start_offset", "start_face", "axis"]
       .some((key) => key in values);
-    const build = (v) => (extrudeMergeProblem(v, feature, tree) ? null
-      : withBodyChoices(extrudeEditValues(v, feature), v, feature, tree));
     let applied = false;
     const preview = (v, how) => {
       const values = build(v);
@@ -2669,15 +2709,18 @@ export function installTree(ctx) {
         text: t("Profil : {p}", { p: sketch?.label ?? "—" }) }] },
       ...extrudeGroups(kind, initial, abilities),
       ...contourGroups(feature), ...bodyChoiceGroups(feature, tree)];
+    const { build, plain } = withEquations(feature.params, groups,
+      (v) => (extrudeMergeProblem(v, feature, tree) ? null
+        : withBodyChoices(extrudeEditValues(v, feature), v, feature, tree)));
     panel.open({
       icon: TREE_ICONS[feature.type_key] ?? "body",
       title: feature.label,
       groups,
       hint: (v) => (build(v) ? null
-        : pendingHint(extrudeEditProblem(v, feature, tree), groups, v)),
+        : pendingHint(extrudeEditProblem(plain(v), feature, tree), groups, v)),
       onChange: (v, how) => {
         const values = preview(v, how);
-        depth?.update(values && sameWay(values) ? v : {});
+        depth?.update(values && sameWay(values) ? plain(v) : {});
       },
       onPreview: (on, v) => (on ? preview(v) : schedulePreview(null)),
       onClose: () => {
@@ -2690,7 +2733,7 @@ export function installTree(ctx) {
       onApply: (v) => {
         const values = build(v);
         if (values === null) {
-          say(extrudeEditProblem(v, feature, tree), true);
+          say(extrudeEditProblem(plain(v), feature, tree), true);
           return;
         }
         applied = applyEdit(feature, v, values);
@@ -2973,9 +3016,10 @@ export function installTree(ctx) {
    *  rend `{}` (inchangée), les valeurs `set_params` du re-choix, ou null
    *  (vide) ; `select` donne à la vue ce que la zone contient.
    *  `onValues(v)` : appelé à chaque saisie (la bulle de rayon d'un
-   *  congé, la flèche d'un perçage) ; `onClosed()` : à la fermeture. */
+   *  congé, la flèche d'un perçage) ; `onClosed()` : à la fermeture.
+   *  `params` : ses cotes, quand `feature` ne les porte pas. */
   async function editAtRank(feature, { icon, title, note, zone, groups,
-    values, problem, preview = true, onValues, onClosed }) {
+    values, problem, params, preview = true, onValues, onClosed }) {
     const atRank = zone
       ? await call("rank_view", { feature: feature.name }).catch(() => null)
       : null;
@@ -2983,20 +3027,25 @@ export function installTree(ctx) {
     const read = (part) => (typeof part === "function" ? part() : part);
     const pick = atRank ? read(zone) : null;
     const ownGroups = read(groups);
-    const build = (v) => {
+    const numbers = (v) => {
       const own = values(v);
       if (own === null || !pick) return own;
       const chosen = pick.changed(v);
       return chosen === null ? null : { ...own, ...chosen };
     };
+    const zoneRows = pick ? pick.rows ?? [pick.row] : [];
+    // Les équations de la fonction, à leur place dans le panneau.
+    const { build, plain } = withEquations(params ?? feature.params,
+      [...ownGroups, { rows: zoneRows }], numbers);
     const missing = (v) => (pick && pick.changed(v) === null
-      ? (typeof pick.missing === "function" ? pick.missing(v) : pick.missing)
-      : problem(v));
+      ? (typeof pick.missing === "function" ? pick.missing(plain(v))
+        : pick.missing)
+      : problem(plain(v)));
     let applied = false;
     // La zone vient d'abord, ou après les autres groupes (`after`) ; elle
     // peut ne se montrer que selon eux (`showIf`).
     const zoneGroups = pick ? [{ label: pick.label,
-      rows: pick.rows ?? [pick.row],
+      rows: zoneRows,
       ...(pick.showIf ? { showIf: pick.showIf } : {}) }] : [];
     panel.open({
       icon,

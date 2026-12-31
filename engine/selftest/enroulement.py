@@ -194,3 +194,45 @@ def p412_enroulement_repete(self, mark, report, etat):
     report["p412_desactiver"] = (
         _near(off, math.pi * (400 - 9) * 70, 0.01)
         and _near(_volume(self) - off, 4 * one, 0.01))
+
+
+def p413_enroulement_pilote(self, mark, report, etat):
+    mark("p413: équations et configurations d'un enroulement")
+    run, edit = _tools(self)
+    _cylinder(self, "Enroulement piloté")
+    start = _volume(self)
+    _, area = _label(self, hole=False)
+    run("set_variable", name="Relief", value=2)
+    run("add_wrap", face=_side(self, 20), depth=1)
+    name = self._require_body().Tip.Name
+    out = edit(name, depth="Variables.Relief / 2 + 1")
+    report["p413_equation"] = out["ok"] and _near(
+        _volume(self) - start, _between(area, 20, 20, 22), 0.01)
+    run("set_variable", name="Relief", value=4)
+    report["p413_suit_la_variable"] = _near(
+        _volume(self) - start, _between(area, 20, 20, 23), 0.01)
+    # En creux, une autre fonction prend la place : l'équation la suit.
+    edit(name, emboss=False)
+    run("set_variable", name="Relief", value=2)
+    report["p413_suit_en_creux"] = _near(
+        start - _volume(self), _between(area, 20, 18, 20), 0.01)
+    run("add_wrap", face=_side(self, 20), text="A", angle=180)
+    name = self._require_body().Tip.Name
+    out = edit(name, size="Variables.Relief * 4", offset="5 mm - 2 mm")
+    state = self._wrap_state(self._require_body().Tip)
+    report["p413_texte"] = (out["ok"] and state["size"] == 8
+                            and _near(state["offset"], 3))
+    shown = {p["key"]: p.get("expr")
+             for p in self.get_params(name)["params"]}
+    report["p413_relevees"] = shown.get("size") == "Variables.Relief * 4"
+    # Chaque configuration retient ses cotes.
+    edit(name, size=8, offset=3)
+    self.add_configuration("A")
+    self.add_configuration("B")
+    edit(name, size=12)
+    big = _volume(self)
+    self.activate_configuration("A")
+    small = _volume(self)
+    self.activate_configuration("B")
+    report["p413_configurations"] = big > small + 1 and _near(
+        _volume(self), big, 0.01)

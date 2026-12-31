@@ -1146,7 +1146,7 @@ class TreeMixin:
         dep_subs = visible_dep_subs(self._object_dep_subs(obj), known_names)
         if dep_subs:
             item["dep_subs"] = dep_subs
-        driven = self._expression_map(obj)
+        driven = {**self._expression_map(obj), **self._setting_table(obj)}
         if driven:
             item["driven"] = driven
         params = self.get_params(obj.Name).get("params") or []
@@ -1316,6 +1316,8 @@ class TreeMixin:
         le payload expose vraiment, et non à l'ensemble de noms qui a
         servi à la filtrer. Le selftest la passe sur la pièce vitrine.
         """
+        if self._driving:
+            return {}  # une équation se pose : l'arbre se lira à la fin
         import json
         from engine.kernel import label_for_type
         from engine.vocab import type_key_for

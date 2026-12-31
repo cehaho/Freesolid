@@ -51,6 +51,7 @@ from engine.partbodies import PartBodiesMixin
 from engine.surfacefeat import SurfaceMixin
 from engine.graphfeat import GraphMixin
 from engine.files import FilesMixin
+from engine.driven import DrivenMixin
 from engine.equations import EquationsMixin
 from engine.sketch import SketchMixin
 from engine.sketchdraw import SketchDrawMixin
@@ -350,7 +351,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -532,11 +533,51 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         self._sync_bar_booleans()
         doc.recompute()
         self._repair_all_picks()
+        for _ in range(4):
+            self._follow_features(doc)
+            if not self._drive():
+                break
+        if not self._assembly:
+            self._report_progress("Reconstruction de l'arbre")
+            self._plugins.run_after_recompute(self)
+            doc.recompute()
+            self._check_face_stops()
+            self._check_lost_matter()
+        for name, text in self._driven_failures.items():
+            self._frozen_failures.setdefault(name, text)
+        broken = [o for o in doc.Objects
+                  if ("Invalid" in (o.State or ()) or self._frozen_failed(o))
+                  and not self._is_internal_tool(o)
+                  and not self._emptied_by_suppression(o)
+                  and not self._plugins.run_tolerates_invalid(self, o)]
+        if broken and (moving_bar or waiting):
+            rolled = self._rolled_names()
+            waiting = rolled if moving_bar else waiting & rolled
+            for body in self._history_bodies():
+                # FreeCAD saute un corps dont une fonction est en erreur,
+                # même sous sa pointe : il montrerait sa matière d'avant.
+                if any(o.Name in waiting and o in broken for o in body.Group):
+                    body.recompute()
+            broken = [o for o in broken if o.Name not in waiting]
+        if self._driving:
+            # Une équation se pose en cours de route : les autres fonctions
+            # n'ont peut-être pas encore pris la leur, la reconstruction
+            # qui l'a demandée les jugera à la fin.
+            settled = not broken
+            broken = [o for o in broken if o.Name == self._driving]
+            if not broken and not settled:
+                return
+        if broken:
+            raise KernelError(" ; ".join(
+                self._broken_message(obj) for obj in broken))
+        self._note_picks()
+
+    def _follow_features(self, doc):
+        """Les formes figées (suppression de face), les copies d'un réseau
+        de corps, les outils des corps concernés suivent les fonctions
+        d'avant, une passe par niveau d'imbrication."""
         self._frozen_failures = {}
         turned = set()
-        # Formes figées (suppression de face), copies d'un réseau de
-        # corps, outils des corps concernés : ils suivent les fonctions
-        # d'avant, une passe par niveau d'imbrication.
         for _ in range(8):
             changed = self._refresh_loft_sense(turned)
             changed = self._refresh_edge_axes() or changed
@@ -558,30 +599,6 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                 break
             doc.recompute()
             self._repair_all_picks()
-        if not self._assembly:
-            self._report_progress("Reconstruction de l'arbre")
-            self._plugins.run_after_recompute(self)
-            doc.recompute()
-            self._check_face_stops()
-            self._check_lost_matter()
-        broken = [o for o in doc.Objects
-                  if ("Invalid" in (o.State or ()) or self._frozen_failed(o))
-                  and not self._is_internal_tool(o)
-                  and not self._emptied_by_suppression(o)
-                  and not self._plugins.run_tolerates_invalid(self, o)]
-        if broken and (moving_bar or waiting):
-            rolled = self._rolled_names()
-            waiting = rolled if moving_bar else waiting & rolled
-            for body in self._history_bodies():
-                # FreeCAD saute un corps dont une fonction est en erreur,
-                # même sous sa pointe : il montrerait sa matière d'avant.
-                if any(o.Name in waiting and o in broken for o in body.Group):
-                    body.recompute()
-            broken = [o for o in broken if o.Name not in waiting]
-        if broken:
-            raise KernelError(" ; ".join(
-                self._broken_message(obj) for obj in broken))
-        self._note_picks()
 
     def _broken_below_bar(self):
         """Fonctions en erreur sous la barre de retour, avant de
@@ -608,6 +625,9 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         Phrase utile selon la fonction quand on la connaît, texte brut
         entre parenthèses. Sinon le texte brut, ou « en erreur ».
         """
+        refused = self._driven_failures.get(obj.Name)
+        if refused:
+            return self._fillet_message(obj, refused)
         frozen = getattr(self, "_frozen_failures", {}).get(obj.Name)
         if frozen is not None and (self._is_multi_fillet(obj)
                                    or self._is_multi_shell(obj)):

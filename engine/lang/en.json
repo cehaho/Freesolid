@@ -414,6 +414,8 @@
  "{} {} inexistant": "{} {} does not exist",
  "{} — la fonction graphe n'a pas été modifiée": "{} — the graph feature was not modified",
  "{} — la gravure n'a pas été modifiée": "{} — the engraving was not modified",
+ "équation « {} » : elle ne donne pas un nombre": "equation “{}”: it does not give a number",
+ "équation « {} » : {}": "equation “{}”: {}",
  "{} — la pièce n'a pas été modifiée": "{} — the part was not modified",
  "{} — la répétition n'a pas été modifiée": "{} — the pattern was not modified",
  "« {} » est sous la barre de retour — avancez la barre ou choisissez un plan au-dessus d'elle": "\"{}\" is below the rollback bar — move the bar forward or pick a plane above it",

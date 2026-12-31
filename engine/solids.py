@@ -1959,7 +1959,7 @@ class SolidsMixin:
                 made += self._set_sweep_twist_pick(obj, picks, spec, values,
                                                    made)
             if values:
-                self.set_params(obj.Name, values)
+                self._set_params(obj.Name, values)
             else:
                 self._recompute()
             if loft:

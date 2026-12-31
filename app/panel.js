@@ -83,6 +83,7 @@
 // invalidateSelections() : vide les rows `selection` (ids périmés au rebuild).
 
 import { t } from "./i18n.js";
+import { isEquation } from "./equations.js";
 import { iconSrc } from "./icons.js";
 
 /** Que fait Entrée dans le panneau ? Une valeur tout juste tapée dans un
@@ -925,11 +926,17 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       if (row.unit) rowEl.append(el("span", "punit", row.unit));
     } else if (row.type === "number") {
       const input = document.createElement("input");
-      input.type = "number";
+      input.type = row.equation ? "text" : "number";
       input.value = values[row.key];
-      input.step = row.step ?? "any";
       input.dataset.key = row.key;
-      if (row.min !== undefined) input.min = row.min;
+      if (row.equation) {
+        // À la réédition, un nombre ou une équation (equations.js).
+        input.title = t("Un nombre, ou une équation : 2*Variables.Largeur");
+        input.classList.add("equation");
+      } else {
+        input.step = row.step ?? "any";
+        if (row.min !== undefined) input.min = row.min;
+      }
       input.addEventListener(row.lazy ? "change" : "input", () => {
         values[row.key] = input.value;
         changed();
@@ -1103,12 +1110,16 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         input.type = "text";
         input.inputMode = "decimal";
         input.className = "ppoint-coord";
-        input.value = String(Math.round(coord * 1000) / 1000);
+        input.value = typeof coord === "string" ? coord
+          : String(Math.round(coord * 1000) / 1000);
         input.title = row.titles ? row.titles[axis - head] ?? ""
           : axis < 3 ? ["X", "Y", "Z"][axis] : t(row.extra?.label ?? "");
         input.addEventListener("change", () => {
-          const parsed = Number(input.value.replace(",", "."));
-          if (!Number.isFinite(parsed)) {
+          const formula = row.equation && isEquation(input.value)
+            && (row.typed || axis >= 3);
+          const parsed = formula ? input.value.trim()
+            : Number(input.value.replace(",", "."));
+          if (!formula && !Number.isFinite(parsed)) {
             input.value = String(point[axis]);
             return;
           }
