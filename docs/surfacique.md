@@ -57,7 +57,7 @@ Une commande est **faite** quand les six points tiennent :
 | Couper le solide avec une surface | ✅ | `add_surface_cut` | `p47_coupe_*` |
 | Congé de surface | ✅ | `surface_fillet` | `p48_conge_surface` |
 | Supprimer des faces (surface ou solide, trou refermé) | ✅ | `surface_delete_faces`, `add_delete_face` | `p48_supprimer_faces`, `p49_supprimer_face_solide` |
-| Remplacer une face du solide | ✅ | `add_replace_face` | `p49_remplacer_*` |
+| Remplacer une face du solide | ✅ | `add_replace_face` | `p49_remplacer_*`, `p394_*` |
 | Ligne de séparation (scinder des faces) | ✅ | `surface_split` | `p48_ligne_separation` |
 
 ## Courbes

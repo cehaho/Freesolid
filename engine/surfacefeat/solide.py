@@ -172,28 +172,13 @@ class SurfaceSolidMixin:
 
     @staticmethod
     def _replaced(base_shape, face_index, surface_shape):
-        """Le solide dont la face part jusqu'à la surface : la face est
-        prolongée en prisme le long de sa normale, puis la surface coupe ce
-        qui la dépasse."""
+        """Le solide dont la face, elle seule, va jusqu'à la surface."""
+        from engine.facereplace import replace_face
         from engine.kernel import KernelError
-        face = base_shape.Faces[face_index]
-        u0, u1, v0, v1 = face.ParameterRange
-        normal = face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
-        reach = max(1000.0, 4 * (base_shape.BoundBox.DiagonalLength
-                                 + surface_shape.BoundBox.DiagonalLength))
         try:
-            grown = base_shape.fuse(face.extrude(normal * reach))
-            half = surface_shape.extrude(normal * reach)
-            result = grown.cut(half).removeSplitter()
-        except Exception:  # noqa: BLE001
-            result = None
-        if (result is None or result.isNull() or not result.Solids
-                or not result.isValid()):
-            raise KernelError("la surface ne remplace pas cette face — elle "
-                              "doit couvrir toute la face")
-        if len(result.Solids) > 1:
-            result = max(result.Solids, key=lambda solid: solid.Volume)
-        return result
+            return replace_face(base_shape, face_index, surface_shape)
+        except ValueError as exc:
+            raise KernelError(str(exc)) from exc
 
     def _commit_frozen(self, tip, result, stamps, label, feature_stamps,
                        plan=None):
