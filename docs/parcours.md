@@ -322,8 +322,7 @@ anse à un vase coqué.
 | 102 | Extrusion « jusqu'à la face » : le décalage va avant ou après la face selon la place du profil. | **Corrigé** : avant la face, après avec « Inverser le décalage » (selftest p353). |
 | 103 | Corps symétrisés tous nommés « Symétrie de corps », puis « …001 ». | **Corrigé** : numérotés (selftest p354). |
 
-Reste : un ressort dont le diamètre égale exactement le pas est accepté,
-alors que ses spires se touchent. Non essayé : Windows.
+Non essayé : Windows.
 
 ## 17. Axes, extrusion orientée, remplissage, combiner, faces
 
@@ -348,3 +347,16 @@ Une intersection sans matière commune vide la pièce sans message : la
 ligne reste rééditable. Une pièce importée n'a été essayée que par script
 (faces déplacées, remplacée, remplie) : volumes justes. Non essayé :
 Windows.
+
+## 18. Restes des essais précédents
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 109 | Ressort dont le diamètre atteint le pas : accepté, alors que ses spires se touchent ; la pièce est abîmée sans message. | **Corrigé** : refusé, à la création, à la réédition et quand le pas de l'hélice change (selftest p356). Seulement pour un profil rond qui ajoute de la matière : un filet dont les flancs se touchent reste permis. |
+| 110 | Congé ou chanfrein répété seul : copie invisible, ou entaille au milieu d'une arête. | **Corrigé** : refusé quand une copie ne trouve pas la même arête ; le message dit de choisir aussi la fonction habillée. D'un coin au coin semblable, il se répète (selftest p357). |
+| 111 | Assemblage : toutes les pièces sont remaillées à chaque affichage. | **Corrigé** : une pièce se maille une fois pour toutes ses instances, un déplacement ne refait rien (selftest p358). |
+
+Restent : la répétition d'une torsion est lente (4 rainures sur 180° : 8 à
+12 s ; 8 rainures : 48 s), le temps passe dans le booléen du modeleur ; la
+direction d'une répétition de fonctions se prend sur le corps actif
+seulement.

@@ -580,10 +580,10 @@ class MultiFilletMixin:
             radius = float(obj.Radius)
         plan = self._fillet_plan(base.Shape, radius, edges, faces, radii)
         same = common_radius(plan)
-        if same is not None:
+        if same is not None and not self._kept_apart:
             picks = {key: values[key] for key in ("edges", "face", "faces")
                      if key in values}
-            return self.set_params(obj.Name, {**picks, "radius": same})
+            return self._set_params(obj.Name, {**picks, "radius": same})
         return self._replace_fillet(obj, base, plan,
                                     self._number_or(radius))
 
@@ -598,7 +598,7 @@ class MultiFilletMixin:
         from engine.tree import _RANK_PROP
         body = obj.getParentGeoFeatureGroup()
         active, tip = self._body, body.Tip
-        label = obj.Label
+        label, name = obj.Label, obj.Name
         self._persist_ranks()
         rank = getattr(obj, _RANK_PROP)
         self._body = body
@@ -615,6 +615,9 @@ class MultiFilletMixin:
                                  "FreeSolid", "Rang dans l'arbre de création")
             setattr(made, _RANK_PROP, rank)
         owner.Label = label
+        self._driven_heir = owner.Name
+        self._rename_settings(name, owner.Name, {
+            "Radius": "radius", "Value": "thickness"})
         self._recompute()
         return self.get_tree()
 
@@ -832,6 +835,7 @@ class MultiFilletMixin:
                                 or self._fillet_lost(fillet))
         if not (moved or missing):
             return False
+        noted = (self._fillet_picks or {}).get(owner.Name)
         back, found, still = self._sort_edges(missing, base.Shape)
         plan, kept, lost = {}, [], []
         if moved:
@@ -865,6 +869,9 @@ class MultiFilletMixin:
             kept, found = [], []
         if not plan:
             self._unseat(owner, fillet)
+        if moved:
+            self._follow_elements(owner, "radii", "e", noted, lambda picks: (
+                self._sort_edges(picks, base.Shape)[0]), plan)
         # Désactivé, il le reste : il dira ce qu'il a perdu une fois rendu.
         self._set_missing(owner, lost + still, not plan and not disabled)
         self._fillet_picks[owner.Name] = (
@@ -872,6 +879,34 @@ class MultiFilletMixin:
             [(e + 1, r) for e, r in plan.items()])
         owner.touch()
         return True
+
+    def _follow_elements(self, owner, own, letter, noted, match, plan):
+        """Les arêtes (faces) retenues ont changé de numéro : équations et
+        configurations suivent. ``noted`` : ce qui était retenu avant ;
+        ``match`` : ``{numéro sur la pièce: valeur}`` de ce qu'on lui donne
+        à retrouver ; ``plan`` : ce qui reste."""
+        if noted is None:
+            return
+        numbers = list(noted[3].items() if isinstance(noted[3], dict)
+                       else ((n - 1, r) for n, r in noted[3]))
+        if len(numbers) != len(noted[2]):
+            return
+        old = [number for number, _ in numbers]
+        if set(old) == set(plan):
+            return
+        # Chaque élément porte son ancien numéro en guise de valeur.
+        found = match([(shape, float(number)) for (shape, _), number
+                       in zip(noted[2], old)])
+        paths = {}
+        leaf = "radius" if own == "radii" else "thickness"
+        for number in old:
+            to = next((new for new, was in sorted(found.items())
+                       if int(was) == number and new in plan), None)
+            for end in ("", "2") if own == "radii" else ("",):
+                key = "{}.{}{{}}.{}{}".format(own, letter, leaf, end)
+                paths[key.format(number)] = (None if to is None
+                                             else key.format(to))
+        self._rename_settings(owner.Name, owner.Name, paths)
 
     def _fillet_failed(self, obj):
         """Un congé à plusieurs rayons qui ne se recalcule plus : son

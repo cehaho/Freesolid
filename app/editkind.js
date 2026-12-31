@@ -45,6 +45,8 @@ export function featureEditor(item) {
   if (item.move_face) return "move_face";
   // Congé plein : ses trois faces.
   if (item.full_round) return "full_round";
+  // Enroulement : sa face, son dessin, ses cotes.
+  if (item.wrap) return "wrap";
   // Combiner : son opération et son corps outil.
   if (item.combine) return "combine";
   if (item.type_key === "chamfer" && item.chamfer) return "chamfer";

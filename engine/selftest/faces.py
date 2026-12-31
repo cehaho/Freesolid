@@ -216,8 +216,8 @@ def p372_deplacer_une_face_dans_l_historique(self, mark, report, etat):
 _ROUND_OFF = (4 - math.pi) / 2
 
 
-def p410_conge_plein(self, mark, report, etat):
-    mark("p410: congé plein sur une nervure ; aperçu, suivi, réédition")
+def p420_conge_plein(self, mark, report, etat):
+    mark("p420: congé plein sur une nervure ; aperçu, suivi, réédition")
     run, edit = _tools()(self)
     self.new_part("Congé plein")
     self.add_rect_sketch(50, 6)
@@ -228,7 +228,7 @@ def p410_conge_plein(self, mark, report, etat):
     one, top, two = _at(self, (0, -3, 5), (0, 0, 20), (0, 3, 5))
     picks = {"side1": [one], "center": [top], "side2": [two]}
     shown = self.preview("add_full_round", picks)
-    report["p410_apercu"] = (bool(shown.get("positions"))
+    report["p420_apercu"] = (bool(shown.get("positions"))
                              and _near(_volume(self), 6000))
     out = run("add_full_round", **picks)
     row = out["result"]["features"][-1]
@@ -236,25 +236,25 @@ def p410_conge_plein(self, mark, report, etat):
     rounds = [f for f in body.Shape.Faces
               if type(f.Surface).__name__ == "Cylinder"]
     # Une seule face ronde : les deux coins se rejoignent sans trait.
-    report["p410_nervure"] = (
+    report["p420_nervure"] = (
         _near(_volume(self), 6000 - 50 * 9 * _ROUND_OFF)
         and row["label"].startswith("Congé plein")
         and row["full_round"] == picks and "move_face" not in row
         and len(rounds) == 1 and _near(rounds[0].Surface.Radius, 3))
     edit(pad, length=30)
-    report["p410_suit_la_piece"] = _near(
+    report["p420_suit_la_piece"] = _near(
         _volume(self), 9000 - 50 * 9 * _ROUND_OFF)
     edit(pad, length=20)
     # Réédition : un bout à la place du dessus, entre les mêmes flancs.
     end = next(i for i, face in enumerate(self._require_doc().getObject(
         pad).Shape.Faces) if _near(face.CenterOfMass.x, 25))
     out = edit(name, center=[end])
-    report["p410_reediter"] = out["ok"] and _near(
+    report["p420_reediter"] = out["ok"] and _near(
         _volume(self), 6000 - 20 * 9 * _ROUND_OFF)
     before = _volume(self)
     refused = [edit(name, center=[one]), edit(name, center=[99]),
                edit(name, side1=[]), edit(name, radius=3)]
-    report["p410_refus"] = (not any(r["ok"] for r in refused)
+    report["p420_refus"] = (not any(r["ok"] for r in refused)
                             and _near(_volume(self), before))
     handle, path = tempfile.mkstemp(suffix=".FCStd")
     os.close(handle)
@@ -262,14 +262,14 @@ def p410_conge_plein(self, mark, report, etat):
         self.save_part(path)
         self.open_part(path)
         edit(pad, length=40)
-        report["p410_rouvert"] = _near(
+        report["p420_rouvert"] = _near(
             _volume(self), 12000 - 40 * 9 * _ROUND_OFF)
     finally:
         os.remove(path)
 
 
-def p411_conge_plein_formes(self, mark, report, etat):
-    mark("p411: congé plein : mur, rainure, paroi coudée, anneau, dépouille")
+def p421_conge_plein_formes(self, mark, report, etat):
+    mark("p421: congé plein : mur, rainure, paroi coudée, anneau, dépouille")
     import FreeCAD as App
     import Part
     vector = App.Vector
@@ -294,17 +294,17 @@ def p411_conge_plein_formes(self, mark, report, etat):
                        Part.makeBox(10, 40, 40, vector(50, -17, -5)),
                        Part.makeBox(10, 6, 20, vector(60, 0, 0))])
     out, gain, _ = rounded(wall.removeSplitter(), *sides)
-    report["p411_contre_un_mur"] = out["ok"] and _near(gain, -cut)
+    report["p421_contre_un_mur"] = out["ok"] and _near(gain, -cut)
     # Contre un bossage rond : la nervure le suit.
     boss = blade.fuse(Part.makeCylinder(15, 30, vector(60, 3, 0)))
     out, gain, _ = rounded(boss.removeSplitter(), (20, 0, 5), (20, 3, 20),
                            (20, 6, 5))
-    report["p411_contre_un_bossage"] = out["ok"] and -cut < gain < -cut * 0.9
+    report["p421_contre_un_bossage"] = out["ok"] and -cut < gain < -cut * 0.9
     # Le fond d'une rainure, ouverte d'un côté : de la matière s'ajoute.
     groove = Part.makeBox(50, 30, 20).cut(
         Part.makeBox(40, 6, 12, vector(0, 12, 8)))
     out, gain, _ = rounded(groove, (20, 12, 15), (20, 15, 8), (20, 18, 15))
-    report["p411_rainure"] = out["ok"] and _near(gain, cut * 0.8)
+    report["p421_rainure"] = out["ok"] and _near(gain, cut * 0.8)
     # Une paroi coudée, un clic par flanc : cylindres et tore.
     ring = Part.makeCylinder(20, 15).cut(Part.makeCylinder(15, 15))
     bent = Part.makeBox(5, 30, 15, vector(15, -30, 0)).fuse([
@@ -312,10 +312,10 @@ def p411_conge_plein_formes(self, mark, report, etat):
         Part.makeBox(30, 5, 15, vector(-30, 15, 0))]).removeSplitter()
     out, gain, kinds = rounded(bent, (20, -15, 5), (17.5, -15, 15),
                                (15, -15, 5))
-    report["p411_paroi_coudee"] = (out["ok"] and "Toroid" in kinds and _near(
+    report["p421_paroi_coudee"] = (out["ok"] and "Toroid" in kinds and _near(
         gain, -(60 + math.pi / 2 * 17.5) * 6.25 * _ROUND_OFF))
     out, gain, _ = rounded(ring, (20, 0, 5), (17.5, 0, 15), (15, 0, 5))
-    report["p411_anneau"] = out["ok"] and _near(
+    report["p421_anneau"] = out["ok"] and _near(
         gain, -2 * math.pi * 17.5 * 6.25 * _ROUND_OFF)
 
     def block(points, way):
@@ -331,22 +331,22 @@ def p411_conge_plein_formes(self, mark, report, etat):
     corner = math.pi / 2 + math.atan(0.1)
     radius = 2 * math.tan(corner / 2)
     gone = 100 * (2 * radius - radius ** 2 * (math.pi - corner) / 2)
-    report["p411_depouille"] = (out["ok"] and kinds == {"Cylinder"}
+    report["p421_depouille"] = (out["ok"] and kinds == {"Cylinder"}
                                 and _near(gain, -gone))
     wedge = block([(0, -2, 0), (50, -5, 0), (50, 5, 0), (0, 2, 0)],
                   vector(0, 0, 20))
     out, gain, kinds = rounded(wedge, (25, -3.5, 5), (25, 0, 20),
                                (25, 3.5, 5))
-    report["p411_flancs_en_coin"] = out["ok"] and kinds == {"Cone"}
+    report["p421_flancs_en_coin"] = out["ok"] and kinds == {"Cone"}
     # Trop court, ou bordé d'un congé : refusé, la pièce reste.
     low = Part.makeBox(50, 20, 8)
     short, gain, _ = rounded(low, (25, 0, 4), (25, 10, 8), (25, 20, 4))
-    report["p411_refus"] = (not short["ok"] and "trop court" in short["error"]
+    report["p421_refus"] = (not short["ok"] and "trop court" in short["error"]
                             and _near(gain, 0))
 
 
-def p412_conge_plein_dans_l_historique(self, mark, report, etat):
-    mark("p412: congé plein : fonction glissée avant, suppression, réglages")
+def p422_conge_plein_dans_l_historique(self, mark, report, etat):
+    mark("p422: congé plein : fonction glissée avant, suppression, réglages")
     run, edit = _tools()(self)
     self.new_part("Congé plein et historique")
     self.add_rect_sketch(50, 6)
@@ -364,13 +364,13 @@ def p412_conge_plein_dans_l_historique(self, mark, report, etat):
         points=[[0, -3, 8]])
     run("tip_to_end")
     left = 6000 - 50 * 9 * _ROUND_OFF - math.pi * 4 * 6
-    report["p412_percage_avant"] = _near(_volume(self), left)
+    report["p422_percage_avant"] = _near(_volume(self), left)
     # Trop basse pour l'arrondi : la fonction le dit, puis se refait.
     lower = edit(pad, length=2.5)
-    report["p412_trop_basse"] = not lower["ok"] or any(
+    report["p422_trop_basse"] = not lower["ok"] or any(
         row["name"] == name and row.get("error")
         for row in lower["result"]["features"])
     edit(pad, length=20)
-    report["p412_revient"] = _near(_volume(self), left)
+    report["p422_revient"] = _near(_volume(self), left)
     run("delete_feature", feature=name)
-    report["p412_supprimer"] = _near(_volume(self), 6000 - math.pi * 24)
+    report["p422_supprimer"] = _near(_volume(self), 6000 - math.pi * 24)

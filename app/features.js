@@ -14,6 +14,7 @@ import { REPETITIONS } from "./features/repetitions.js";
 import { COMBINER } from "./features/combiner.js";
 import { CORPS } from "./features/corps.js";
 import { FACES } from "./features/faces.js";
+import { ENROULEMENT } from "./features/enroulement.js";
 import { SURFACES } from "./features/surfaces.js";
 import { NOEUDS } from "./features/noeuds.js";
 
@@ -164,6 +165,10 @@ export {
   moveFaceZone,
 } from "./features/faces.js";
 export {
+  WRAP_FACE_MISSING, wrapEditValues, wrapFaceRow, wrapGroups, wrapParams,
+  wrapProblem,
+} from "./features/enroulement.js";
+export {
   boundaryParam,
   cutOptionValues,
   deleteFacesBuild,
@@ -209,6 +214,7 @@ export const FEATURES = [
   ...VOLUMES,
   ...HABILLAGE,
   ...FACES,
+  ...ENROULEMENT,
   ...REPETITIONS,
   ...COMBINER,
   ...CORPS,

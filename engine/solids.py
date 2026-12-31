@@ -1959,7 +1959,7 @@ class SolidsMixin:
                 made += self._set_sweep_twist_pick(obj, picks, spec, values,
                                                    made)
             if values:
-                self.set_params(obj.Name, values)
+                self._set_params(obj.Name, values)
             else:
                 self._recompute()
             if loft:
@@ -2714,10 +2714,9 @@ class SolidsMixin:
             angle2=angle2, cond=cond, face=face, thin=thin)
 
     def _last_solid_feature(self):
-        """The feature a pattern/mirror duplicates: the latest add/sub one.
-
-        Dress-ups and other transforms don't qualify — PartDesign patterns
-        transform additive/subtractive features.
+        """The feature a pattern/mirror duplicates: the latest one that
+        adds or removes matter. A dress-up counts: alone, it only repeats
+        where the part is alike (``engine/dresscopies.py``).
         """
         from engine.kernel import KernelError
         body = self._require_body()
@@ -2797,6 +2796,7 @@ class SolidsMixin:
         body.Tip = feature
         try:
             self._recompute()
+            self._check_pattern_dressing(feature)
             self._mark_scope_instances(feature)
             self._cut_others(body, feature, scope)
         except KernelError:

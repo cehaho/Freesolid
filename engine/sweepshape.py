@@ -371,6 +371,7 @@ class SweepShapeMixin:
             return
         shape = obj.AddSubShape
         if not shape.isNull() and shape.isValid() and shape.Volume > 0:
+            self._check_coils(obj)
             return
         if circle is not None:
             raise KernelError(
@@ -378,3 +379,38 @@ class SweepShapeMixin:
                 "trajectoire")
         raise KernelError("balayage : le modeleur rate cette torsion — "
                           "réduisez l'angle ou adoucissez la trajectoire")
+
+    def _check_coils(self, obj):
+        """Refuse un tube ajouté qui se touche : des spires au diamètre de
+        leur pas. Un enlèvement le peut, il ne laisse pas de paroi."""
+        from engine.kernel import KernelError
+        from engine.tubetouch import step_for, touches
+        if (obj.TypeId != "PartDesign::AdditivePipe"
+                or self._sweep_round(obj) is None):
+            return
+        import Part
+        path = self._as_object(obj.Spine)
+        diameter = float(obj.Diameter)
+        for chain in Part.sortEdges(path.Shape.Edges):
+            wire = Part.Wire(chain)
+            step = step_for(wire.Length, diameter)
+            points = []
+            for edge in wire.OrderedEdges:
+                row = [tuple(p) for p in edge.discretize(
+                    Number=max(5, math.ceil(edge.Length / step) + 1))]
+                if edge.Orientation == "Reversed":
+                    row.reverse()
+                points += row[1:] if points else row
+            if touches(points, diameter):
+                raise KernelError(
+                    "balayage : le tube se touche lui-même — réduisez le "
+                    "diamètre ou écartez les spires")
+
+    def _check_coils_after(self, edited):
+        """``edited`` vient de changer : les tubes ronds qui suivent cette
+        trajectoire, ou ce balayage."""
+        for obj in self._require_doc().Objects:
+            if (obj.TypeId == "PartDesign::AdditivePipe"
+                    and not getattr(obj, "Suppressed", False)
+                    and (obj is edited or edited in obj.OutListRecursive)):
+                self._check_coils(obj)

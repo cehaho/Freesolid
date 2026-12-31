@@ -449,9 +449,10 @@ class SurfaceCommonMixin:
                     or getattr(obj, "FreeSolidMovespec", "")
                     or AXIS_WALL in obj.PropertiesList):
                 failures.pop(obj.Name, None)  # la dernière passe décide
-            if self._is_rib_feature(obj):
+            if self._is_rib_feature(obj) or self._is_wrap(obj):
                 try:
-                    changed = self._refresh_rib(obj) or changed
+                    changed = (self._refresh_wrap(obj) if self._is_wrap(obj)
+                               else self._refresh_rib(obj)) or changed
                 except Exception as exc:  # noqa: BLE001
                     self._frozen_fail(obj, exc)
                 continue
