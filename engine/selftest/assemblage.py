@@ -1109,3 +1109,149 @@ def p512_repetition_suit(self, mark, report, etat):
 def _rayon(point):
     """Distance à l'axe Z."""
     return (point.x ** 2 + point.y ** 2) ** 0.5
+
+
+def p513_glisser_contraint(self, mark, report, etat):
+    mark("p513: glisser une pièce — butées, mécanisme fermé, refus")
+    import math
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    App = self._app()
+
+    def op(nom, **params):
+        return dispatch(self, nom, params)
+
+    def barre(nom, longueur):
+        """Une barre de 4 mm, percée à ses deux bouts."""
+        self.new_part(nom)
+        for trous in (False, True):
+            sketch = self.sketch_start(plane="XY")["sketch"]
+            if trous:
+                self.sketch_add_circle(sketch, 0, 0, 2)
+                self.sketch_add_circle(sketch, longueur, 0, 2)
+            else:
+                self.sketch_add_rectangle(sketch, -5, -5, longueur + 5, 5)
+            self.sketch_finish(sketch)
+            if trous:
+                self.add_pocket(through=True, sketch=sketch, midplane=True)
+            else:
+                self.add_pad(4, sketch=sketch)
+        chemin = os.path.join(dossier, nom + ".FCStd")
+        self.save_part(chemin)
+        return chemin
+
+    longue, courte = barre("longue", 60), barre("courte", 20)
+
+    def face(composant, teste):
+        faces = self._doc.getObject(composant).LinkedObject.Shape.Faces
+        return next("Face{}".format(i + 1) for i, f in enumerate(faces)
+                    if teste(f))
+
+    def trou(composant, x):
+        return face(composant, lambda f: (
+            f.Surface.TypeId == "Part::GeomCylinder"
+            and abs(f.Surface.Center.x - x) < 1e-3))
+
+    def plat(composant, axe, sens):
+        return face(composant, lambda f: (
+            f.Surface.TypeId == "Part::GeomPlane"
+            and getattr(f.normalAt(0, 0), axe) * sens > 0.9))
+
+    def monte(*chemins):
+        self.new_assembly()
+        for chemin in chemins:
+            tree = self.insert_component(chemin)
+        return [c["name"] for c in tree["components"]]
+
+    def lie(a, b, type_, sub1, sub2, **valeurs):
+        return op("add_joint", component1=a, component2=b, type=type_,
+                  sub1=sub1, sub2=sub2, **valeurs)
+
+    def place(nom):
+        return self._doc.getObject(nom).Placement
+
+    # Butées : le panneau Déplacer s'y arrête, une pose hors butée y entre.
+    a, b = monte(longue, longue)
+    pivot = lie(a, b, "pivot", trou(a, 60), trou(b, 0),
+                angle_min=20, angle_max=30)
+    origine = place(b).Base
+    joint = self._doc.getObject(pivot["result"]["joints"][-1]["name"])
+
+    def angle():
+        x1, x2 = (f.Rotation.multVec(App.Vector(1, 0, 0))
+                  for f in self._joint_frames(joint))
+        return math.degrees(x1.getAngle(x2))
+
+    entre = abs(angle() - 20) < 1e-3
+    op("move_component", component=b, x=origine.x, y=origine.y, z=origine.z,
+       yaw=80)
+    report["p513_butee_angle"] = entre and abs(angle() - 30) < 1e-3
+    a, b = monte(longue, longue)
+    lie(a, b, "glissiere", trou(a, 60), trou(b, 0),
+        length_min=0, length_max=15)
+    base = place(b).Base
+    op("move_component", component=b, x=base.x, y=base.y, z=base.z + 40)
+    haut = place(b).Base.z - base.z
+    op("move_component", component=b, x=base.x, y=base.y, z=base.z - 40)
+    report["p513_butee_longueur"] = (
+        abs(haut - 15) < 1e-3 and abs(place(b).Base.z - base.z) < 1e-3)
+
+    # Un glisser rendu par la fenêtre : un seul pas d'annulation.
+    avant = place(b).copy()
+    refus = op("move_components", moves=[{
+        "component": b, "position": list(base + App.Vector(0, 0, 7)),
+        "rotation": list(place(b).Rotation.Q)}])
+    montee = abs(place(b).Base.z - base.z - 7) < 1e-6
+    report["p513_lacher"] = refus["ok"] and montee and op("undo")["ok"] and (
+        place(b).isSame(avant, 1e-6))
+    report["p513_refus"] = not any(op("move_components", moves=[m])["ok"]
+                                   for m in (
+        {"component": a, "position": [1, 0, 0], "rotation": [0, 0, 0, 1]},
+        {"component": b, "position": [1, 0], "rotation": [0, 0, 0, 1]},
+        {"component": b, "position": [1, 0, 0], "rotation": [0, 0, 0, 0]},
+        {"component": "Rien", "position": [1, 0, 0],
+         "rotation": [0, 0, 0, 1]}, {"component": b}))
+
+    # Bielle-manivelle : ce que la fenêtre calcule, le moteur le garde.
+    bati, man, bielle, coul = monte(longue, courte, longue, longue)
+    poses = [lie(*args)["ok"] for args in (
+        (bati, man, "pivot", trou(bati, 0), trou(man, 0)),
+        (man, bielle, "pivot", trou(man, 20), trou(bielle, 0)),
+        (bielle, coul, "concentrique", trou(bielle, 60), trou(coul, 0)),
+        (bati, coul, "coincidente", plat(bati, "y", 1), plat(coul, "y", 1)),
+        (bati, coul, "parallele", plat(bati, "z", 1), plat(coul, "z", 1)))]
+    tree = self.assembly_tree()
+    genres = [j["drive"]["kind"] for j in tree["joints"] if "drive" in j]
+    report["p513_reperes"] = all(poses) and genres == [
+        "revolute", "revolute", "cylindrical", "planes", "parallel"]
+    depart = {n: place(n).copy() for n in (man, bielle, coul)}
+    pivots = [App.Vector(*tree["joints"][i]["drive"]["ends"][0]["origin"])
+              for i in range(1, 4)]
+    cote = (pivots[1] - pivots[0]).Length, (pivots[2] - pivots[1]).Length
+    tient = True
+    axe = App.Vector(0, 0, 1)
+    sens = 1 if pivots[2].x > pivots[0].x else -1
+    for degres in range(0, 360, 30):
+        a = math.radians(degres)
+        coude = pivots[0] + App.Vector(math.cos(a), math.sin(a), 0) * cote[0]
+        x = sens * math.sqrt(cote[1] ** 2 - (coude.y - pivots[0].y) ** 2)
+        bout = App.Vector(coude.x + x, pivots[0].y, coude.z)
+        poses = {}
+        for nom, vieux, neuf, bras in (
+                (man, pivots[0], pivots[0], (pivots[1] - pivots[0],
+                                             coude - pivots[0])),
+                (bielle, pivots[1], coude, (pivots[2] - pivots[1],
+                                            bout - coude)),
+                (coul, pivots[2], bout, (axe, axe))):
+            plats = [App.Vector(v.x, v.y, 0) if v is not axe else v
+                     for v in bras]
+            tour = App.Placement(App.Vector(), App.Rotation(*plats), vieux)
+            glisse = App.Vector(neuf.x - vieux.x, neuf.y - vieux.y, 0)
+            poses[nom] = App.Placement(glisse, App.Rotation()).multiply(
+                tour).multiply(depart[nom])
+        rendu = op("move_components", moves=[
+            {"component": n, "position": list(p.Base),
+             "rotation": list(p.Rotation.Q)} for n, p in poses.items()])
+        tient = tient and rendu["ok"] and not self._unmet_mates() and all(
+            place(n).isSame(p, 1e-4) for n, p in poses.items())
+    report["p513_bielle_manivelle"] = tient

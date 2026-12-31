@@ -625,6 +625,7 @@ def test_ops_snapshot_keys():
             "material_library",
             "measure",
             "move_component",
+            "move_components",
             "new_assembly",
             "new_from_template",
             "new_part",

@@ -2,6 +2,7 @@
 // `assemblyState` et `asmGroup` restent dans main.js (le survol et le
 // menu les lisent) et sont mis à jour via ctx.
 
+import { copyMoves, startDrag } from "./assemblydrag.js";
 import { elementPick, installAssemblyPattern } from "./assemblypattern.js";
 import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
@@ -211,19 +212,31 @@ export function installAssembly(ctx) {
     }
     const box = new THREE.Box3().setFromObject(mesh);
     const size = Math.max(box.getSize(new THREE.Vector3()).length() * 0.35, 12);
+    const origin = box.getCenter(new THREE.Vector3()).toArray();
+    const along = (d, axis) => origin.map((c, i) => c + TRIAD[axis].dir[i] * d);
+    let held; // ses contraintes, lues au premier mouvement
     ctx.handles.show({
-      origin: box.getCenter(new THREE.Vector3()).toArray(), axes: TRIAD, size,
+      origin, axes: TRIAD, size,
       owner: "assembly",
       onDrag: (d, axis) => {
-        mesh.position.set(...TRIAD[axis].dir.map((c) => c * d));
+        if (held === undefined) held = heldDrag(comp, origin);
+        if (held) {
+          held.to(along(d, axis));
+          showMoves(held.moved());
+        } else showMoves(freeMove(comp, TRIAD[axis].dir.map((c) => c * d)));
         say(t("{c} : {d} mm le long de {a}", { c: comp.label,
           d: Math.round(d * 10) / 10, a: "XYZ"[axis] }));
       },
       onEnd: (d, axis) => {
         const step = Math.round(d * 10) / 10;
         if (!step) {
-          mesh.position.set(0, 0, 0);
+          restMeshes();
           showTriad(name);
+          return;
+        }
+        if (held) {
+          held.to(along(step, axis));
+          dropHeld(comp, held);
           return;
         }
         const [x, y, z] = comp.position.map(
@@ -233,6 +246,78 @@ export function installAssembly(ctx) {
           { component: comp.name, x, y, z, yaw, pitch, roll }));
       },
     });
+  }
+
+  // ---------- glisser avec les contraintes ----------
+  // La fenêtre calcule où vont les pièces liées (`assemblydrag.js`) ; au
+  // lâcher, le moteur résout, contrôle et enregistre.
+
+  /** Le glisser contraint d'un composant saisi en `point`, ou null s'il
+   *  est libre. Éclatée, la vue ne montre pas les vraies places. */
+  function heldDrag(comp, point) {
+    if (explodeFactor || explodeTarget) return null;
+    const { components, joints } = ctx.assemblyState;
+    return startDrag(components, joints, comp.name, point);
+  }
+
+  /** Un déplacement sans tourner, au format de `showMoves`. */
+  const freeMove = (comp, shift) => [
+    { component: comp.name, shift, spin: [0, 0, 0, 1] }];
+
+  /** Montre les pièces là où elles vont, copies comprises. */
+  function showMoves(moves) {
+    const { components, patterns } = ctx.assemblyState;
+    for (const { component, shift, spin } of [
+      ...moves, ...copyMoves(components, patterns, moves)]) {
+      const mesh = ctx.asmGroup?.children.find(
+        (m) => m.userData.component === component);
+      mesh?.position.set(...shift);
+      mesh?.quaternion.set(...spin);
+    }
+  }
+
+  /** Chaque maillage là où le moteur l'a donné. */
+  function restMeshes() {
+    for (const mesh of ctx.asmGroup?.children ?? []) {
+      mesh.position.set(0, 0, 0);
+      mesh.quaternion.identity();
+    }
+    applyExplode();
+  }
+
+  /** Fin d'un glisser contraint. */
+  function dropHeld(comp, held) {
+    if (!held.hasMoved()) {
+      restMeshes();
+      showTriad(selectedComponent);
+      say(t("{c} : ses contraintes l'empêchent de bouger ainsi",
+        { c: comp.label }), true);
+      return;
+    }
+    refreshAssembly(call("move_components", {
+      moves: held.moved().map(({ component, position, rotation }) => (
+        { component, position, rotation })),
+    }));
+  }
+
+  /** Un calcul par image au plus : la souris va plus vite que l'écran. */
+  function perFrame(run) {
+    let frame = null;
+    const now = () => {
+      frame = null;
+      run();
+    };
+    return {
+      ask() {
+        frame ??= requestAnimationFrame(now);
+      },
+      /** Le dernier mouvement compte, même lâché avant l'image. */
+      flush() {
+        if (frame === null) return;
+        cancelAnimationFrame(frame);
+        now();
+      },
+    };
   }
 
   async function refreshAssembly(treePromise) {
@@ -250,6 +335,8 @@ export function installAssembly(ctx) {
       ok = !ctx.lastClearedSelections;
     } catch (error) {
       if (gen !== ctx.viewGen) return;
+      restMeshes(); // refusé : la pièce glissée revient
+      showTriad(selectedComponent);
       sayUntilAck(error.message);
     } finally {
       stopProgressWatch();
@@ -401,7 +488,7 @@ export function installAssembly(ctx) {
       ],
       note: t("Avec des contraintes posées, le solveur repositionne le "
             + "composant après le déplacement. Astuce : glissez un composant "
-            + "libre directement dans la vue."),
+            + "directement dans la vue, ses contraintes tiennent."),
       onApply: (v) => refreshAssembly(call("move_component", {
         component: comp.name,
         x: num(v.x) ?? 0, y: num(v.y) ?? 0,
@@ -448,10 +535,10 @@ export function installAssembly(ctx) {
 
   // ---------- déplacer un composant à la souris ----------
   // Bouton gauche glissé sur un composant libre : il suit le curseur dans le
-  // plan de l'écran ; au lâcher, sa position part au moteur (qui résout les
-  // contraintes posées, comme un glisser de modeleur).
+  // plan de l'écran, retenu par ses contraintes, les pièces liées avec lui ;
+  // au lâcher, les positions partent au moteur.
 
-  let asmDrag = null; // { comp, mesh, plane, from, start }
+  let asmDrag = null; // { comp, held, plane, from, at, start }
 
   renderer.domElement.addEventListener("pointerdown", (event) => {
     if (!ctx.assemblyState || !ctx.asmGroup || event.button !== 0 || panel.active) return;
@@ -464,7 +551,7 @@ export function installAssembly(ctx) {
     if (!comp || comp.grounded) return;
     const normal = camera.getWorldDirection(new THREE.Vector3());
     asmDrag = {
-      comp, mesh: hit.object,
+      comp, held: undefined, at: null, frame: perFrame(followDrag),
       plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point),
       from: hit.point.clone(),
       start: { x: event.clientX, y: event.clientY },
@@ -481,14 +568,35 @@ export function installAssembly(ctx) {
     raycaster.setFromCamera(pointer, camera);
     const at = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(asmDrag.plane, at)) return;
-    asmDrag.mesh.position.copy(at.sub(asmDrag.from));
+    asmDrag.at = at;
+    asmDrag.sight = raycaster.ray.direction.toArray();
+    asmDrag.frame.ask();
   });
+
+  function followDrag() {
+    const drag = asmDrag;
+    if (!drag?.at || !ctx.assemblyState) return;
+    if (drag.held === undefined) {
+      drag.held = heldDrag(drag.comp, drag.from.toArray());
+    }
+    if (drag.held) {
+      drag.held.to(drag.at.toArray(), drag.sight);
+      showMoves(drag.held.moved());
+    } else {
+      showMoves(freeMove(drag.comp, drag.at.clone().sub(drag.from).toArray()));
+    }
+  }
 
   renderer.domElement.addEventListener("pointerup", () => {
     const drag = asmDrag;
+    drag?.frame.flush();
     asmDrag = null;
-    if (!drag?.moved) return;
-    const d = drag.mesh.position;
+    if (!drag?.moved || !drag.at) return;
+    if (drag.held) {
+      dropHeld(drag.comp, drag.held);
+      return;
+    }
+    const d = drag.at.clone().sub(drag.from);
     const [x, y, z] = drag.comp.position;
     const [yaw, pitch, roll] = drag.comp.rotation;
     refreshAssembly(call("move_component", {
@@ -549,7 +657,7 @@ export function installAssembly(ctx) {
       (c) => c.name === at.component);
     if (!comp || comp.grounded) return;
     const box = new THREE.Box3().setFromObject(at.hit.object);
-    asmTurn = { comp, mesh: at.hit.object,
+    asmTurn = { comp, held: undefined, frame: perFrame(followTurn),
                 center: box.getCenter(new THREE.Vector3()),
                 start: { x: event.clientX, y: event.clientY },
                 turn: new THREE.Quaternion(), moved: false };
@@ -565,15 +673,33 @@ export function installAssembly(ctx) {
       .setFromAxisAngle(right, dy * 0.01)
       .multiply(new THREE.Quaternion().setFromAxisAngle(
         new THREE.Vector3(0, 0, 1), dx * 0.01));
-    const c = asmTurn.center;
-    asmTurn.mesh.quaternion.copy(asmTurn.turn);
-    asmTurn.mesh.position.copy(c.clone().sub(c.clone().applyQuaternion(asmTurn.turn)));
+    asmTurn.frame.ask();
   });
+
+  function followTurn() {
+    if (!asmTurn || !ctx.assemblyState) return;
+    const { comp, center: c, turn } = asmTurn;
+    if (asmTurn.held === undefined) {
+      asmTurn.held = heldDrag(comp, c.toArray());
+    }
+    if (asmTurn.held) {
+      asmTurn.held.turn(turn.toArray());
+      showMoves(asmTurn.held.moved());
+      return;
+    }
+    showMoves([{ component: comp.name, spin: turn.toArray(),
+      shift: c.clone().sub(c.clone().applyQuaternion(turn)).toArray() }]);
+  }
   window.addEventListener("pointerup", (event) => {
     if (!asmTurn || event.button !== 2) return;
     const turn = asmTurn;
+    turn.frame.flush();
     asmTurn = null;
     if (!turn.moved) return;
+    if (turn.held) {
+      dropHeld(turn.comp, turn.held);
+      return;
+    }
     const [yaw, pitch, roll] = turn.comp.rotation;
     const deg = Math.PI / 180;
     // Rotation du moteur : lacet (Z), tangage (Y), roulis (X).

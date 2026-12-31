@@ -62,13 +62,16 @@ class MatesMixin:
         return native in _ALIGNED or (
             native == "Distance" and self._outward_normals(joint) is not None)
 
-    def _mate_unmet(self, joint):
-        """Vrai si une contrainte vérifiable n'est pas respectée."""
+    def _mate_unmet(self, joint, limits=True):
+        """Vrai si une contrainte vérifiable n'est pas respectée, butées
+        comprises avec ``limits``."""
         if getattr(joint, "Suppressed", False):
             return False
         frames = self._joint_frames(joint)
         if frames is None:
             return False
+        if limits and self._beyond_limits(joint, frames):
+            return True
         native = str(joint.JointType)
         z1, z2 = self._z_axes(frames)
         gap = frames[1].Base - frames[0].Base
@@ -209,6 +212,8 @@ class MatesMixin:
                 self._orient(joint, sense, nudge)
             try:
                 self._solve_assembly()
+                if self._enter_limits(joint):
+                    self._solve_assembly()
             except KernelError as exc:
                 problem = exc
                 continue
@@ -255,7 +260,7 @@ class MatesMixin:
 
     def _solve_after_move(self, state):
         """Résout après un déplacement à la main ; une position d'où le
-        solveur ne revient pas est corrigée, sinon rendue."""
+        solveur ne revient pas est corrigée, sinon refusée."""
         from engine.kernel import KernelError
         before, unmet, senses = state
         doc = self._require_assembly()
@@ -270,9 +275,16 @@ class MatesMixin:
             if attempt == 2:
                 break
             for name in sorted(lost):
-                if senses.get(name) is not None:
-                    self._orient(doc.getObject(name), senses[name])
+                joint = doc.getObject(name)
+                if self._beyond_limits(joint):
+                    self._enter_limits(joint)
+                elif senses.get(name) is not None:
+                    self._orient(joint, senses[name])
+        stopped = any(self._beyond_limits(doc.getObject(n)) for n in lost)
         self._put_back(before)
+        raise KernelError(
+            "déplacement refusé : une butée arrête la pièce" if stopped
+            else "déplacement refusé : une contrainte l'empêche")
 
     # -- suppression ------------------------------------------------------
 
