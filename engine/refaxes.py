@@ -324,7 +324,8 @@ class RefAxisMixin:
     def _datum_axis_state(self, target):
         """``("datum:Axe1", libellé)`` quand ``target`` porte un axe de
         référence, None sinon."""
-        source = getattr(target, "AxisDatum", None) or target
+        source = (getattr(target, "AxisDatum", None)
+                  or getattr(target, "PullBase", None) or target)
         if (getattr(source, "TypeId", "") != "PartDesign::Line"
                 or getattr(source, "FreeSolidAxisTool", False)
                 or self._is_thin_helper(source)):

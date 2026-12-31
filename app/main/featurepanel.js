@@ -8,6 +8,7 @@ import {
   holePositions, resolveProfileSketch, NO_SKETCH_AVAILABLE,
 } from "../features.js";
 import { edgeParams } from "../features/commun.js";
+import { alongAxis } from "../features/volumes.js";
 import { referencePick } from "../refpicks.js";
 import { combineFinished } from "../combine.js";
 import { latestGraphOrRepeat } from "../graph.js";
@@ -248,6 +249,8 @@ export function installFeaturePanel(ctx) {
     const initial = resolveProfileSketch(featureCtx)?.name;
     const frames = new Map(); // esquisse → cadre (centre, normale)
     const starts = new Map(); // face de départ → son centre
+    const ways = new Map(); // arête ou axe suivi → sa direction
+    const dot = (a, b) => a.reduce((sum, c, i) => sum + c * b[i], 0);
     const sketchOf = (v) => (surface ? v.profile?.name : null) ?? initial;
     const arrow = depthArrow((v) => {
       const frame = frames.get(sketchOf(v));
@@ -258,7 +261,9 @@ export function installFeaturePanel(ctx) {
       }
       const half = cond === "milieu";
       const sign = (pocket ? -1 : 1) * (v.reversed && !half ? -1 : 1);
-      const dir = frame.normal.map((c) => c * sign);
+      const way = pullWay(v, frame);
+      if (!way) return null;
+      const dir = way.map((c) => c * sign);
       const start = startShift(v, frame, dir);
       if (start === null) return null;
       const reach = start + (half ? length / 2 : length);
@@ -271,8 +276,29 @@ export function installFeaturePanel(ctx) {
       if (v.start === "distance") return num(v.startOffset);
       if (v.start !== "face") return 0;
       const center = starts.get(v.startFace?.face);
-      return center ? center.reduce(
-        (sum, c, i) => sum + (c - frame.center[i]) * dir[i], 0) : null;
+      return center ? center.reduce((sum, c, i) => sum
+        + (c - frame.center[i]) * frame.normal[i], 0)
+        / dot(dir, frame.normal) : null;
+    }
+    /** Le sens de l'extrusion : la normale de l'esquisse, ou l'arête ou
+     *  l'axe choisi, tourné de son côté ; null tant qu'il manque. */
+    function pullWay(v, frame) {
+      const axis = surface ? null : alongAxis(v);
+      if (axis === null) return frame.normal;
+      const way = ways.get(axis);
+      const rise = way ? dot(way, frame.normal) : 0;
+      return Math.abs(rise) < 0.01 ? null
+        : way.map((c) => (rise < 0 ? -c : c));
+    }
+    function loadWay(v) {
+      const axis = surface ? null : alongAxis(v);
+      if (!axis || ways.has(axis)) return;
+      ways.set(axis, null);
+      call("pattern_frame", axis.startsWith("edge:")
+        ? { edge: Number(axis.slice(5)) } : { axis }).then((result) => {
+        ways.set(axis, result.dir);
+        arrow.ready();
+      }).catch(() => {});
     }
     function loadStart(v) {
       const face = v.start === "face" ? v.startFace?.face : null;
@@ -297,6 +323,7 @@ export function installFeaturePanel(ctx) {
       update: (v) => {
         load(sketchOf(v));
         loadStart(v);
+        loadWay(v);
         arrow.update(v);
       },
     };

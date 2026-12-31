@@ -1821,5 +1821,12 @@
  "Pas entre les centres": "Center-to-center spacing",
  "Marge au bord": "Margin to the edge",
  "Direction de la trame": "Layout direction",
- "L'original garde sa place dans la trame. Seules les copies qui tiennent en entier sur la face sont faites.": "The original keeps its place in the layout. Only copies that fit entirely on the face are made."
+ "L'original garde sa place dans la trame. Seules les copies qui tiennent en entier sur la face sont faites.": "The original keeps its place in the layout. Only copies that fit entirely on the face are made.",
+ "Suivre": "Follow",
+ "Cliquez un axe de référence": "Click a reference axis",
+ "Garder l'intérieur du profil": "Keep the inside of the profile",
+ "Direction : cliquez une arête droite ou un axe": "Direction: click a straight edge or an axis",
+ "Nouveau corps : suivez un axe, pas une arête de la pièce": "New body: follow an axis, not an edge of the part",
+ "Le long d'une arête : fusionnez avec le corps actif": "Along an edge: merge with the active body",
+ "Seul le corps actif est creusé, sauf « Corps choisis ».": "Only the active body is cut, unless “Selected bodies”."
 }

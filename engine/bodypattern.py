@@ -251,7 +251,7 @@ class BodyPatternMixin:
                                Occurrences2=int(count2))
         doc = self._require_doc()
         host = doc.addObject("App::DocumentObjectGroup", "BodyPattern")
-        host.Label = self._t(BODY_PATTERN_LABELS[kind])
+        host.Label = self._numbered(self._t(BODY_PATTERN_LABELS[kind]))
         self._mark_body_pattern_tool(host)
         host.addProperty("App::PropertyString", "FreeSolidBodyPattern",
                          "FreeSolid", "Réseau de corps (JSON)")
