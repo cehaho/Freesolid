@@ -917,7 +917,10 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         box.textContent = value.label;
       } else if (value.kind === "asmface") {
         box.textContent = `${value.componentLabel} · `
-          + t("Face {n}", { n: value.face });
+          + t("Face {n}", { n: value.face + 1 });
+      } else if (value.kind === "asmedge") {
+        box.textContent = `${value.componentLabel} · `
+          + t("Arête {n}", { n: value.edge + 1 });
       } else {
         box.textContent = t("Face {n}", { n: value.face });
       }

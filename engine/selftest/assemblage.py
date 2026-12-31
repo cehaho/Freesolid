@@ -805,3 +805,307 @@ def p241_corps_vise_fondu(self, mark, report, etat):
     report["p241_contrainte_retrouvee"] = (
         ends.get(bas) == face(bas, 1, 10)
         and abs(self._doc.getObject(haut).Placement.Base.z - 10) < 1e-6)
+
+
+def _plan(self, composant, sens):
+    """La face plane d'un composant dont la normale a ce sens selon l'axe
+    de la pièce (socle : Z, arbre : Y)."""
+    link = self._doc.getObject(composant)
+    axe = "y" if link.Label.startswith("arbre") else "z"
+    return next("Face{}".format(i + 1)
+                for i, face in enumerate(link.LinkedObject.Shape.Faces)
+                if face.Surface.TypeId == "Part::GeomPlane"
+                and getattr(face.normalAt(0, 0), axe) * sens > 0.99)
+
+
+def _faces_en_vue(self, *bouts):
+    """Normale et centre, dans l'assemblage, des faces ``(composant,
+    face)``."""
+    import Part
+    faces = [Part.getShape(self._doc.getObject(c)).getElement(f)
+             for c, f in bouts]
+    return [(f.normalAt(0, 0), f.CenterOfMass) for f in faces]
+
+
+def p510_contrainte_respectee(self, mark, report, etat):
+    mark("p510: une contrainte posée est respectée, ou refusée")
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    _pieces_a_assembler(self, dossier)
+
+    def ecart(bouts):
+        """(faces parallèles, sens des normales, écart)."""
+        (n1, c1), (n2, c2) = _faces_en_vue(self, *bouts)
+        return (n1.cross(n2).Length < 1e-4, round(n1.dot(n2)),
+                abs((c2 - c1).dot(n1)))
+
+    # L'arbre juste inséré est couché, à 90° du dessus du socle.
+    tenues = []
+    for genre, valeur in (("coincidente", 0), ("distance", 5),
+                          ("distance", -5), ("parallele", None)):
+        for haut in (1, -1):
+            for bout in (1, -1):
+                vus = []
+                for inverse in (False, True):
+                    socle, arbre = _socle_et_arbre(self, dossier)
+                    bouts = [(socle, _plan(self, socle, haut)),
+                             (arbre, _plan(self, arbre, bout))]
+                    if inverse:
+                        bouts.reverse()
+                    self.add_joint(
+                        bouts[0][0], bouts[1][0], type=genre,
+                        sub1=bouts[0][1], sub2=bouts[1][1], distance=valeur)
+                    parallele, sens, vide = ecart(bouts)
+                    # Face à face, comme on assemble deux pièces.
+                    tenues.append(parallele and sens == -1 and (
+                        valeur is None or abs(vide - abs(valeur)) < 1e-4))
+                    vus.append(self._doc.getObject(arbre).Placement)
+                tenues.append(vus[0].isSame(vus[1], 1e-5))
+    report["p510_faces_a_90_degres"] = all(tenues)
+
+    # L'arbre déjà centré : « Opposé » marche dans les deux ordres, et le
+    # signe de la distance choisit le côté.
+    places = {}
+    for inverse in (False, True):
+        for flip in (False, True):
+            for valeur in (5, -5):
+                socle, arbre = _socle_et_arbre(self, dossier)
+                self.add_joint(
+                    socle, arbre, type="concentrique",
+                    sub1=_cylindre(self, socle), sub2=_cylindre(self, arbre))
+                bouts = [(socle, _plan(self, socle, 1)),
+                         (arbre, _plan(self, arbre, 1))]
+                sens = ecart(bouts)[1]
+                if inverse:
+                    bouts.reverse()
+                self.add_joint(
+                    bouts[0][0], bouts[1][0], type="distance", flip=flip,
+                    sub1=bouts[0][1], sub2=bouts[1][1], distance=valeur)
+                fait = ecart(bouts)
+                places[inverse, flip, valeur] = (
+                    fait[0] and fait[1] == (-sens if flip else sens)
+                    and abs(fait[2] - 5) < 1e-4,
+                    self._doc.getObject(arbre).Placement)
+    report["p510_oppose_et_cote"] = (
+        all(tenue for tenue, _place in places.values())
+        and all(places[False, f, v][1].isSame(places[True, f, v][1], 1e-5)
+                for f in (False, True) for v in (5, -5))
+        and not places[False, False, 5][1].isSame(
+            places[False, False, -5][1], 1e-3))
+
+    # Centré et tenu en hauteur, il ne reste qu'à le tourner sur son axe :
+    # une face à 90° d'une autre, l'axe étant tenu.
+    self.new_part("Clé")
+    self.add_rect_sketch(8, 8)
+    self.add_pad(30)
+    self.save_part(os.path.join(dossier, "cle.FCStd"))
+
+    def cote(composant, axe):
+        faces = self._doc.getObject(composant).LinkedObject.Shape.Faces
+        return next("Face{}".format(i + 1) for i, face in enumerate(faces)
+                    if getattr(face.normalAt(0, 0), axe) > 0.99)
+
+    def deux_cles():
+        self.new_assembly()
+        self.insert_component(os.path.join(dossier, "cle.FCStd"))
+        tree = self.insert_component(os.path.join(dossier, "cle.FCStd"))
+        return [c["name"] for c in tree["components"]]
+    a, b = deux_cles()
+    self.add_joint(a, b, "coincidente", sub1=cote(a, "z"), sub2=cote(b, "z"))
+    self.add_joint(a, b, "parallele", sub1=cote(a, "x"), sub2=cote(b, "y"))
+    report["p510_deja_tenue"] = (
+        ecart([(a, cote(a, "x")), (b, cote(b, "y"))])[0]
+        and ecart([(a, cote(a, "z")), (b, cote(b, "z"))])[0]
+        and not self._unmet_mates())
+
+    # Impossible avec les autres : refusée, rien ne bouge.
+    avant = self.assembly_tree()
+    reponse = dispatch(self, "add_joint", {
+        "component1": a, "component2": b, "type": "parallele",
+        "sub1": cote(a, "z"), "sub2": cote(b, "x")})
+    apres = self.assembly_tree()
+    report["p510_contradiction_refusee"] = (
+        not reponse["ok"] and len(apres["joints"]) == len(avant["joints"])
+        and all(abs(x - y) < 1e-6 for x, y in zip(
+            avant["components"][1]["position"]
+            + avant["components"][1]["rotation"],
+            apres["components"][1]["position"]
+            + apres["components"][1]["rotation"])))
+
+    # Tournée à la main d'un quart de tour : la contrainte tient toujours.
+    a, b = deux_cles()
+    self.add_joint(a, b, "coincidente", sub1=cote(a, "z"), sub2=cote(b, "z"))
+    self.move_component(b, x=40, pitch=90)
+    report["p510_tournee_a_la_main"] = not self._unmet_mates()
+
+
+def p511_composant_supprime(self, mark, report, etat):
+    mark("p511: supprimer un composant ôte ses contraintes")
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    _pieces_a_assembler(self, dossier)
+    socle, arbre = _socle_et_arbre(self, dossier)
+    self.insert_component(os.path.join(dossier, "arbre.FCStd"))
+    dispatch(self, "add_joint", {
+        "component1": socle, "component2": arbre, "type": "concentrique",
+        "sub1": _cylindre(self, socle), "sub2": _cylindre(self, arbre)})
+    tree = dispatch(self, "delete_feature", {"feature": arbre})["result"]
+    seule = [j["type"] for j in tree["joints"]] == ["Fixé"]
+    revenue = dispatch(self, "undo", {})["result"]
+    report["p511_ses_contraintes_partent"] = (
+        seule and len(revenue["joints"]) == 2
+        and self.joint_params(next(
+            j["name"] for j in revenue["joints"]
+            if j.get("mate")))["component2"] is not None)
+    tree = dispatch(self, "delete_feature", {"feature": socle})["result"]
+    report["p511_sa_fixation_part"] = tree["joints"] == []
+
+
+def p512_repetition_suit(self, mark, report, etat):
+    mark("p512: composant répété — arête, axe, copies qui suivent")
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    _pieces_a_assembler(self, dossier)
+    self.new_part("Plot")
+    self.add_rect_sketch(4, 4)
+    self.add_pad(6)
+    self.save_part(os.path.join(dossier, "plot.FCStd"))
+    App = self._app()
+
+    def op(nom, **params):
+        return dispatch(self, nom, params)
+
+    def base(nom):
+        return self._doc.getObject(nom).Placement.Base
+
+    def proches(points, attendus):
+        return len(points) == len(attendus) and all(
+            (p - App.Vector(*q)).Length < 1e-5
+            for p, q in zip(points, attendus))
+
+    def arete(composant, axe):
+        """Une arête droite du composant selon X, Y ou Z."""
+        aretes = self._doc.getObject(composant).LinkedObject.Shape.Edges
+        return next("Edge{}".format(i + 1) for i, e in enumerate(aretes)
+                    if e.Curve.TypeId.startswith("Part::GeomLine")
+                    and abs(getattr(e.tangentAt(e.FirstParameter),
+                                    axe)) > 0.99)
+
+    def monte():
+        self.new_assembly()
+        for nom in ("socle", "plot"):
+            tree = self.insert_component(
+                os.path.join(dossier, nom + ".FCStd"))
+        noms = [c["name"] for c in tree["components"]]
+        self.move_component(noms[1], x=15, y=0, z=20)
+        return noms
+
+    # Autour du perçage du socle.
+    socle, plot = monte()
+    tree = op("array_component", component=plot, count=4, kind="circular",
+              axis_component=socle, axis_sub=_cylindre(self, socle))["result"]
+    motif = tree["patterns"][0]
+    copies = motif["copies"]
+    tour = [(0, 15, 20), (-15, 0, 20), (0, -15, 20)]
+    # Le sens dépend de l'axe de la face : les deux sont justes.
+    autre = [tour[2], tour[1], tour[0]]
+    ici = [base(c) for c in copies]
+    report["p512_circulaire"] = (
+        (proches(ici, tour) or proches(ici, autre))
+        and len(tree["components"]) == 5 and len(tree["joints"]) == 1
+        and [c["pattern"] for c in tree["components"]]
+        == [None, None] + [motif["name"]] * 3)
+
+    # L'original bouge, libre ou contraint : les copies suivent.
+    op("move_component", component=plot, x=10, y=0, z=20)
+    libre = all(abs(base(c).Length - App.Vector(10, 0, 20).Length) < 1e-5
+                for c in copies)
+    op("move_component", component=plot, x=10, y=0, z=33)
+    dessus, dessous = _plan(self, socle, 1), _plan(self, plot, -1)
+    pose = op("add_joint", component1=socle, component2=plot, sub1=dessus,
+              sub2=dessous, type="distance", distance=2)
+    report["p512_copies_suivent"] = libre and pose["ok"] and all(
+        abs(base(c).z - 22) < 1e-5
+        and abs(_rayon(base(c)) - _rayon(base(plot))) < 1e-5
+        for c in copies)
+
+    # Une pièce contrainte à une copie la suit ; la copie ne s'y plie pas.
+    tree = self.insert_component(os.path.join(dossier, "arbre.FCStd"))
+    arbre = tree["components"][-1]["name"]
+    place = base(copies[0])
+    pose = op("add_joint", component1=arbre, component2=copies[0],
+              sub1=_plan(self, arbre, 1), sub2=_plan(self, copies[0], 1),
+              type="coincidente")
+    tient = pose["ok"] and (base(copies[0]) - place).Length < 1e-6
+    joint = next(j["name"] for j in pose["result"]["joints"]
+                 if j["label"].startswith(self._t("Distance")))
+    lu = self.joint_params(joint)
+    avant = _faces_en_vue(self, (arbre, _plan(self, arbre, 1)))[0][1].z
+    op("edit_joint", joint=joint, type="distance", distance=9, **{
+        k: lu[k] for k in ("component1", "component2", "sub1", "sub2")})
+    apres = _faces_en_vue(self, (arbre, _plan(self, arbre, 1)))[0][1].z
+    report["p512_contrainte_sur_une_copie"] = (
+        tient and abs(apres - avant - 7) < 1e-4)
+    report["p512_copie_refuse"] = not (
+        op("move_component", component=copies[0], x=1)["ok"]
+        or op("set_component_grounded", component=copies[0],
+              grounded=False)["ok"])
+
+    # Une copie supprimée : les autres gardent leur place, la réédition ne
+    # la ramène pas. Enregistrée et rouverte, la répétition suit encore.
+    fixes = [base(c) for c in copies[1:]]
+    tree = op("delete_feature", feature=copies[0])["result"]
+    report["p512_copie_supprimee"] = (
+        tree["patterns"][0]["copies"] == copies[1:]
+        and proches([base(c) for c in copies[1:]],
+                    [tuple(p) for p in fixes])
+        and not any(j.get("mate") == "coincidente" for j in tree["joints"]))
+    chemin = os.path.join(dossier, "ensemble.FCStd")
+    self.save_part(chemin)
+    self.open_part(chemin)
+    lu = self.component_pattern_params(motif["name"])
+    relu = {k: lu[k] for k in (
+        "pattern", "kind", "axis_component", "axis_sub", "angle")}
+    tree = op("edit_component_pattern", count=6, **relu)["result"]
+    report["p512_reedition"] = (
+        lu["count"] == 4 and len(tree["patterns"][0]["copies"]) == 4
+        and op("undo")["ok"]
+        and len(self.assembly_tree()["patterns"][0]["copies"]) == 2)
+    # L'original supprimé emporte ses copies.
+    tree = op("delete_feature", feature=plot)["result"]
+    report["p512_original_supprime"] = (
+        not tree["patterns"] and len(tree["components"]) == 2)
+
+    # Le long d'une arête : la direction tourne avec la pièce.
+    socle, plot = monte()
+    self.set_component_grounded(socle, False)
+    tree = op("array_component", component=plot, count=3, step=5,
+              axis_component=socle, axis_sub=arete(socle, "x"))["result"]
+    a, b = tree["patterns"][0]["copies"]
+    pas = base(a) - base(plot)
+    droit = abs(abs(pas.x) - 5) < 1e-6 and (
+        base(b) - base(plot) - pas * 2).Length < 1e-6
+    op("move_component", component=socle, yaw=90)
+    pas = base(a) - base(plot)
+    report["p512_le_long_d_une_arete"] = droit and abs(abs(pas.y) - 5) < 1e-6
+    # L'arête s'inverse ; sans élément, le pas X, Y, Z d'avant.
+    motif = tree["patterns"][0]["name"]
+    op("edit_component_pattern", pattern=motif, count=3, step=5,
+       axis_component=socle, axis_sub=arete(socle, "x"), reverse=True)
+    inverse = (base(a) - base(plot) + pas).Length < 1e-6
+    op("edit_component_pattern", pattern=motif, count=3, dz=8)
+    report["p512_inverser_et_xyz"] = (
+        inverse and abs(base(b).z - base(plot).z - 16) < 1e-6)
+    report["p512_refus"] = not any(op(
+        "array_component", component=plot, **p)["ok"] for p in (
+            {"count": 1, "dx": 5}, {"count": 3, "kind": "circular"},
+            {"count": 3, "axis_component": socle, "axis_sub": "Edge999",
+             "step": 5}))
+    vues = self.assembly_edges()["components"]
+    report["p512_aretes_a_cliquer"] = (
+        len(vues) == 4 and all(v["edges"]["groups"] for v in vues))
+
+
+def _rayon(point):
+    """Distance à l'axe Z."""
+    return (point.x ** 2 + point.y ** 2) ** 0.5

@@ -1126,5 +1126,20 @@
  "{} : L'équation divise par zéro.": "{}: The equation divides by zero.",
  "La distance doit être positive. Pour répéter dans l'autre sens, cochez « Inverser la direction ».": "The distance must be positive. To repeat the other way, check \"Reverse direction\".",
  "{} : La distance doit être positive. Pour répéter dans l'autre sens, cochez « Inverser la direction ».": "{}: The distance must be positive. To repeat the other way, check \"Reverse direction\".",
- "« {} » est une unité ou un mot réservé des équations — prenez un nom plus long": "\"{}\" is a unit or a reserved word in equations — choose a longer name"
+ "« {} » est une unité ou un mot réservé des équations — prenez un nom plus long": "\"{}\" is a unit or a reserved word in equations — choose a longer name",
+"« {} » est une copie : elle suit la pièce d'origine": "“{}” is a copy: it follows the original part",
+"au plus {} occurrences": "at most {} instances",
+"répétition inconnue : {}": "unknown pattern: {}",
+"valeur invalide": "invalid value",
+"l'axe ne peut pas venir d'une copie de cette répétition": "the axis cannot come from a copy of this pattern",
+"choisissez une arête droite ou circulaire, une face plane ou une face cylindrique": "pick a straight or circular edge, a flat face or a cylindrical face",
+"répétition circulaire : choisissez un axe": "circular pattern: pick an axis",
+"l'angle doit être entre 0 et 360°": "the angle must be between 0 and 360°",
+"le pas ne peut pas être nul": "the spacing cannot be zero",
+"Répétition — {}": "Pattern — {}",
+"répétition refusée : une contrainte posée sur une copie ne tient plus": "pattern rejected: a constraint on a copy no longer holds",
+"répétition introuvable : {}": "pattern not found: {}",
+"la pièce d'origine a disparu": "the original part is gone",
+"contrainte refusée : elle en contredit une autre": "constraint rejected: it contradicts another one",
+"contrainte refusée : les autres contraintes et les pièces fixées l'empêchent": "constraint rejected: the other constraints and the fixed parts prevent it"
 }

@@ -2,6 +2,7 @@
 // `assemblyState` et `asmGroup` restent dans main.js (le survol et le
 // menu les lisent) et sont mis à jour via ctx.
 
+import { elementPick, installAssemblyPattern } from "./assemblypattern.js";
 import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
 import { num } from "./num.js";
@@ -50,7 +51,14 @@ export function installAssembly(ctx) {
   // ---------- assemblage v1 ----------
 
   let selectedComponent = null;
+  // Un panneau attend des faces ou des arêtes : ce qu'il a pris (à la place
+  // du composant choisi), sinon null.
+  let picks = null;
+  let edgeLines = []; // arêtes à cliquer, le temps d'un choix d'axe
+  let pickToken = 0;
   const asmOutlineMaterial = new THREE.LineBasicMaterial({ color: sceneTheme.edge });
+  const asmPickedMaterial = new THREE.LineBasicMaterial({
+    color: selectedMaterial.color, linewidth: 3 });
 
   function clearAssemblyView() {
     if (ctx.asmGroup) {
@@ -79,8 +87,7 @@ export function installAssembly(ctx) {
         new THREE.Float32BufferAttribute(comp.mesh.positions, 3));
       geometry.setIndex(comp.mesh.indices);
       geometry.computeVertexNormals();
-      const mesh = new THREE.Mesh(geometry,
-        comp.name === selectedComponent ? selectedMaterial : baseMaterial);
+      const mesh = new THREE.Mesh(geometry, baseMaterial);
       mesh.userData.component = comp.name;
       mesh.userData.componentLabel = comp.label;
       mesh.userData.groups = comp.mesh.groups; // picking de faces (joints)
@@ -90,9 +97,85 @@ export function installAssembly(ctx) {
       mesh.add(outline);
       if (comp.threads) mesh.add(buildThreadLines(comp.threads));
       ctx.asmGroup.add(mesh);
+      paint(mesh);
     }
     scene.add(ctx.asmGroup);
     computeExplodeDirs(); // la vue éclatée survit aux reconstructions
+    if (selectedComponent) showTriad(selectedComponent);
+  }
+
+  /** Le composant choisi s'allume en entier ; pendant un choix de faces,
+   *  seulement les faces prises. */
+  function paint(mesh) {
+    const { component, groups } = mesh.userData;
+    const faces = (picks ?? []).filter((p) => p.kind === "asmface"
+      && p.component === component).map((p) => p.face);
+    mesh.geometry.clearGroups();
+    if (!faces.length) {
+      mesh.material = !picks && component === selectedComponent
+        ? selectedMaterial : baseMaterial;
+      return;
+    }
+    for (const g of groups) {
+      mesh.geometry.addGroup(g.start, g.count, faces.includes(g.faceId) ? 1 : 0);
+    }
+    mesh.material = [baseMaterial, selectedMaterial];
+  }
+
+  /** Allume ce qu'un panneau a pris (`asmface`, `asmedge`, ou null). */
+  function showPicks(list) {
+    if (!picks) return;
+    picks = list.filter(Boolean);
+    ctx.asmGroup?.children.forEach(paint);
+    for (const lines of edgeLines) {
+      const { component, groups } = lines.userData;
+      groups.forEach((g, i) => {
+        lines.geometry.groups[i].materialIndex = picks.some((p) =>
+          p.kind === "asmedge" && p.component === component
+          && p.edge === g.edgeId) ? 1 : 0;
+      });
+    }
+  }
+
+  /** Un panneau va prendre des faces, et des arêtes avec `edges`. */
+  async function startPicks(list, { edges = false } = {}) {
+    picks = [];
+    if (ctx.handles?.owner === "assembly") ctx.handles.hide();
+    showPicks(list);
+    if (!edges) return;
+    const token = pickToken;
+    let data;
+    try {
+      data = await call("assembly_edges");
+    } catch {
+      return; // les faces restent cliquables
+    }
+    if (token !== pickToken) return; // panneau fermé entre-temps
+    edgeLines = data.components.filter((c) => c.edges.indices.length).map((c) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position",
+        new THREE.Float32BufferAttribute(c.edges.positions, 3));
+      geometry.setIndex(c.edges.indices);
+      for (const g of c.edges.groups) geometry.addGroup(g.start, g.count, 0);
+      const lines = new THREE.LineSegments(geometry,
+        [asmOutlineMaterial, asmPickedMaterial]);
+      lines.userData = { component: c.name, label: c.label,
+                         groups: c.edges.groups };
+      scene.add(lines);
+      return lines;
+    });
+    showPicks(picks);
+  }
+
+  function endPicks() {
+    pickToken += 1;
+    for (const lines of edgeLines) {
+      scene.remove(lines);
+      lines.geometry.dispose();
+    }
+    edgeLines = [];
+    picks = null;
+    ctx.asmGroup?.children.forEach(paint);
     if (selectedComponent) showTriad(selectedComponent);
   }
 
@@ -100,8 +183,7 @@ export function installAssembly(ctx) {
     selectedComponent = name;
     if (ctx.asmGroup) {
       for (const mesh of ctx.asmGroup.children) {
-        mesh.material = mesh.userData.component === name
-          ? selectedMaterial : baseMaterial;
+        paint(mesh);
       }
     }
     if (ctx.assemblyState) renderAssemblyTree(ctx.assemblyState);
@@ -123,7 +205,7 @@ export function installAssembly(ctx) {
     const comp = ctx.assemblyState?.components.find((c) => c.name === name);
     const mesh = ctx.asmGroup?.children.find(
       (m) => m.userData.component === name);
-    if (!comp || !mesh || comp.grounded || !ctx.handles) {
+    if (!comp || !mesh || comp.grounded || picks || !ctx.handles) {
       ctx.handles?.hide();
       return;
     }
@@ -227,7 +309,8 @@ export function installAssembly(ctx) {
       if (comp.name === selectedComponent) item.className = "sel-comp";
       item.appendChild(treeIcon("insert"));
       item.appendChild(document.createTextNode(
-        comp.label + (comp.grounded ? " " + t("(fixé)") : "")));
+        comp.label + (comp.pattern ? " " + t("(copie)")
+          : comp.grounded ? " " + t("(fixé)") : "")));
       item.title = t("Clic : sélectionner · double-clic : déplacer · " +
         "clic droit : ouvrir la pièce, renommer, supprimer");
       item.addEventListener("click", () => selectComponent(comp.name));
@@ -242,6 +325,25 @@ export function installAssembly(ctx) {
       const empty = document.createElement("li");
       empty.textContent = t("— insérez une pièce (.FCStd) —");
       treeEl.appendChild(empty);
+    }
+    if (tree.patterns?.length) {
+      const folder = document.createElement("li");
+      folder.className = "folder";
+      folder.appendChild(treeIcon("component_array"));
+      folder.appendChild(document.createTextNode(
+        t("Répétitions") + ` (${tree.patterns.length})`));
+      treeEl.appendChild(folder);
+    }
+    for (const pattern of tree.patterns ?? []) {
+      const row = document.createElement("li");
+      row.className = "child";
+      row.appendChild(treeIcon("component_array"));
+      row.appendChild(document.createTextNode(pattern.label
+        + (pattern.lost ? " " + t("(axe perdu)") : "")));
+      row.title = t("double-clic : modifier · clic droit : renommer, supprimer");
+      row.addEventListener("dblclick", () => editPattern(pattern));
+      row.addEventListener("contextmenu", (e) => openMenu(e, pattern));
+      treeEl.appendChild(row);
     }
     // Les liaisons sous leur propre dossier : alignées sous le dernier
     // composant, elles avaient l'air de lui appartenir.
@@ -272,6 +374,10 @@ export function installAssembly(ctx) {
       (c) => c.name === selectedComponent);
     if (!comp) {
       say("Déplacer : cliquez d'abord un composant", true);
+      return;
+    }
+    if (comp.pattern) {
+      say("Une copie suit la pièce d'origine : déplacez celle-ci", true);
       return;
     }
     const [x, y, z] = comp.position;
@@ -526,16 +632,10 @@ export function installAssembly(ctx) {
     }
   }
 
-  /** Une face relue par le moteur, telle qu'un clic la donne ; ou null. */
-  function jointZone(component, sub) {
-    const comp = ctx.assemblyState?.components.find((c) => c.name === component);
-    const face = /^Face(\d+)$/.exec(sub ?? "");
-    return comp && face ? { kind: "asmface", component,
-      componentLabel: comp.label, face: Number(face[1]) - 1 } : null;
-  }
-
   /** Panneau de contrainte ; `joint` (``joint_params``) : on la modifie. */
   function openJointPanel(joint = null) {
+    const [a, b] = [1, 2].map((n) => joint && elementPick(
+      ctx.assemblyState?.components, joint[`component${n}`], joint[`sub${n}`]));
     const limit = (value) => (value == null ? "" : String(value));
     const build = (v) => {
       if (jointProblem(v)) return null;
@@ -547,7 +647,9 @@ export function installAssembly(ctx) {
       if (v.flip) params.flip = true;
       if (v.type === "angle") params.angle = num(v.angle);
       if (v.type === "distance" || MECHANICAL.includes(v.type)) {
-        params.distance = num(v.distance);
+        // De l'autre côté de la face : une distance négative.
+        const side = v.type === "distance" && v.side ? -1 : 1;
+        params.distance = num(v.distance) * side;
         if (["engrenages", "courroie"].includes(v.type)) {
           params.distance2 = num(v.distance2);
         }
@@ -607,8 +709,11 @@ export function installAssembly(ctx) {
                 ["Rayon primitif", ["cremaillere"]],
                 ["Pas", ["vis"]]].map(([label, types]) => (
               { type: "number", key: "distance", label: t(label),
-                value: joint?.distance || (joint?.type === "distance" ? 0 : 10),
+                value: Math.abs(joint?.distance ?? 0) || (joint?.type === "distance" ? 0 : 10),
                 unit: "mm", min: 0, showIf: (v) => types.includes(v.type) })),
+            { type: "check", key: "side", label: t("Autre côté"),
+              value: joint?.type === "distance" && joint.distance < 0,
+              showIf: (v) => v.type === "distance" },
             { type: "number", key: "distance2", label: t("Rayon 2"),
               value: joint?.distance2 || 10,
               unit: "mm", min: 0,
@@ -637,11 +742,11 @@ export function installAssembly(ctx) {
           ] },
         { label: t("Élément 1"),
           rows: [{ type: "selection", key: "a", accepts: ["asmface"],
-                   value: joint && jointZone(joint.component1, joint.sub1),
+                   value: a,
                    hint: t("Cliquez une face du premier composant") }] },
         { label: t("Élément 2"),
           rows: [{ type: "selection", key: "b", accepts: ["asmface"],
-                   value: joint && jointZone(joint.component2, joint.sub2),
+                   value: b,
                    hint: t("Puis une face du second composant") }] },
       ],
       note: t("Le solveur natif repositionne les composants — le premier " +
@@ -651,6 +756,8 @@ export function installAssembly(ctx) {
         return problem && (!v.a || !v.b)
           ? { text: problem, tone: "guide" } : problem;
       },
+      onChange: (v) => showPicks([v.a, v.b]),
+      onClose: endPicks,
       onApply: (v) => {
         const params = build(v);
         const sent = joint
@@ -666,6 +773,7 @@ export function installAssembly(ctx) {
         refreshAssembly(sent);
       },
     });
+    startPicks(joint ? [a, b] : []);
   }
 
   document.getElementById("btn-solve").addEventListener("click", () => {
@@ -676,38 +784,10 @@ export function installAssembly(ctx) {
     refreshAssembly(call("solve_assembly"));
   });
 
-  document.getElementById("btn-array-comp").addEventListener("click", () => {
-    const comp = ctx.assemblyState?.components.find(
-      (c) => c.name === selectedComponent);
-    if (!comp) {
-      say("Répéter : cliquez d'abord un composant", true);
-      return;
-    }
-    panel.open({
-      icon: "component_array",
-      title: t("Répéter — {c}", { c: comp.label }),
-      groups: [{
-        label: t("Répétition"),
-        rows: [
-          { type: "number", key: "count", label: t("Occurrences"), value: 3,
-            min: 2, step: 1 },
-          { type: "number", key: "dx", label: t("Pas X"), value: 30,
-            unit: "mm" },
-          { type: "number", key: "dy", label: t("Pas Y"), value: 0,
-            unit: "mm" },
-          { type: "number", key: "dz", label: t("Pas Z"), value: 0,
-            unit: "mm" },
-        ],
-      }],
-      onApply: (v) => {
-        const count = parseInt(v.count, 10);
-        if (!(count >= 2)) { say("Au moins 2 occurrences", true); return; }
-        refreshAssembly(call("array_component", {
-          component: comp.name, count,
-          dx: num(v.dx) ?? 0, dy: num(v.dy) ?? 0,
-          dz: num(v.dz) ?? 0 }));
-      },
-    });
+  const { editPattern } = installAssemblyPattern(ctx, {
+    refreshAssembly, startPicks, showPicks, endPicks,
+    selected: () => ctx.assemblyState?.components.find(
+      (c) => c.name === selectedComponent),
   });
 
   document.getElementById("btn-interf").addEventListener("click", async () => {
@@ -791,5 +871,8 @@ export function installAssembly(ctx) {
   return {
     refreshAny, refreshAssembly, showAssemblyMeshes, renderAssemblyTree,
     selectComponent, clearAssemblyView, tickExplode, editJoint,
+    editPattern,
+    get picking() { return !!picks; },
+    get edgeLines() { return edgeLines; },
   };
 }
