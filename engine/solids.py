@@ -1023,9 +1023,10 @@ class SolidsMixin:
 
     def _apply_extrude(self, obj, kind, tip, vertex=None, to_body=None,
                        start=None, start_offset=None, start_face=None,
-                       **params):
+                       start_vertex=None, **params):
         """Pose les propriétés calculées par ``engine.extrude``. Renvoie
-        l'objet caché de l'arrivée (sommet, corps), dans une liste."""
+        les objets cachés du départ (sommet) et de l'arrivée (sommet,
+        corps)."""
         from engine.kernel import KernelError
         from engine.extrude import ARRIVALS, ExtrudeError, extrude_settings
         try:
@@ -1047,16 +1048,19 @@ class SolidsMixin:
                         "jusqu'à la face : la pièce n'a pas encore de face")
                 value = (tip, ["Face{}".format(int(value) + 1)])
             setattr(obj, name, value)
-        for name, value in self._start_props(obj, tip, start, start_offset,
-                                             start_face).items():
-            setattr(obj, name, value)
-        if props.get("Offset"):
-            self._set_face_offset(obj, props["Offset"])
         cond = params.get("cond")
-        if cond not in ARRIVALS:
-            return []
         if cond == "corps" and to_body is None:
             raise KernelError("jusqu'au corps : cliquez le corps d'arrivée")
+        for name, value in self._start_props(
+                obj, tip, start, start_offset, start_face,
+                start_vertex).items():
+            setattr(obj, name, value)
+        departure = self._departure_of(obj)
+        helpers = [] if departure is None else [departure]
+        if props.get("Offset"):
+            self._set_face_offset(obj, props["Offset"])
+        if cond not in ARRIVALS:
+            return helpers
         try:
             helper, links = self._arrival_helper(
                 obj, tip, vertex, to_body if cond == "corps" else None)
@@ -1068,7 +1072,7 @@ class SolidsMixin:
             self._remove_all([h for h in self._thin_helpers(obj)
                               if getattr(h, "FreeSolidArrival", "")])
             raise
-        return [helper]
+        return helpers + [helper]
 
     #: Décalage demandé avant la face d'arrivée (négatif : au-delà).
     _FACE_OFFSET = "FreeSolidFaceOffset"
@@ -1258,12 +1262,13 @@ class SolidsMixin:
             props["UpToFace"] = (base, ["Face{}".format(face + 1)])
         cond = state["cond"]
         base = getattr(obj, "BaseFeature", None)
-        if {"start", "start_offset", "start_face"} & set(ends):
-            start = {key: ends.get(key, was[key]) for key in
-                     ("start", "start_offset", "start_face")}
+        keys = ("start", "start_offset", "start_face", "start_vertex")
+        if set(keys) & set(ends):
+            start = {key: ends.get(key, was[key]) for key in keys}
             props.update(self._start_props(
                 obj, base, start["start"], start["start_offset"],
-                start["start_face"] if start["start"] == "face" else None))
+                start["start_face"] if start["start"] == "face" else None,
+                start["start_vertex"]))
         for key, name in (("vertex", "sommet"), ("to_body", "corps")):
             if ends.get(key) is not None and cond != name:
                 raise KernelError("arrivée : la condition de fin ne prend "
@@ -3239,12 +3244,13 @@ class SolidsMixin:
             raise KernelError("indiquez la distance de la direction 2")
 
     def add_thickness(self, face=None, thickness=None, faces=None,
-                      outward=False, thicknesses=None):
+                      outward=False, thicknesses=None, closed=False):
         """Coque : évide la pièce, les faces choisies deviennent des
         ouvertures. Vers l'intérieur par défaut ; ``outward`` ajoute
         l'épaisseur à l'extérieur (la pièce d'origine devient le vide).
         ``thicknesses`` : l'épaisseur propre de certaines faces,
-        ``[{"face": id, "thickness": e}]`` (multishell.py)."""
+        ``[{"face": id, "thickness": e}]`` ; ``closed`` : aucune face
+        ouverte, un vide enfermé (multishell.py)."""
         from engine.kernel import (
             KernelError,
             label_for_type,
@@ -3253,14 +3259,16 @@ class SolidsMixin:
         picked = [int(f) for f in (faces or [])]
         if not picked and face is not None:
             picked = [int(face)]
-        if not picked:
+        if closed and picked:
+            raise KernelError("coque fermée : aucune face à ouvrir")
+        if not picked and not closed:
             raise KernelError(
                 "coque : cliquez au moins une face à ouvrir")
         if thickness is None or float(thickness) <= 0:
             raise KernelError("coque : épaisseur invalide")
-        if thicknesses:
+        if thicknesses or closed:
             tree = self._add_multi_shell(picked, thickness, thicknesses,
-                                         outward)
+                                         outward, closed)
             if tree is not None:
                 return tree
         body = self._require_body()

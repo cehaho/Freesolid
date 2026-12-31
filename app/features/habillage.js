@@ -19,15 +19,18 @@ export function dressupParams(sel) {
            ...(faces.length ? { faces } : {}) };
 }
 
-/** Coque : faces à ouvrir (une ou plusieurs), épaisseur, sens. */
+const closedRow = (value = false) => ({ type: "check", key: "closed",
+  label: "Coque fermée, sans ouverture", value });
+
+/** Coque : faces à ouvrir (une ou plusieurs) ou fermée, épaisseur, sens. */
 export function shellBuild(v) {
-  const faces = (v.faces?.items ?? []).map((item) => item.face)
-    .filter((face) => face != null);
+  const faces = v.closed ? [] : zoneFaces(v.faces);
   const thickness = num(v.thickness);
   const own = shellThicknesses(v);
-  if (!faces.length || !(thickness > 0) || !own) return null;
+  if (!(faces.length || v.closed) || !(thickness > 0) || !own) return null;
   return { op: "add_thickness",
-           params: { faces, thickness, outward: !!v.outward,
+           params: { ...(v.closed ? { closed: true } : { faces }),
+                     thickness, outward: !!v.outward,
                      ...(own.length ? { thicknesses: own } : {}) } };
 }
 
@@ -56,7 +59,7 @@ export function shellThicknessGroup(own = []) {
 /** Les épaisseurs par face du panneau, telles que le moteur les prend ;
  *  null si l'une d'elles est invalide. Une face ouverte n'en a pas. */
 export function shellThicknesses(v) {
-  const opened = new Set(zoneFaces(v.faces));
+  const opened = new Set(v.closed ? [] : zoneFaces(v.faces));
   const out = [];
   for (const { key, id } of pickedElements(v.thick)) {
     const text = String(v.thicks?.[key] ?? "").trim();
@@ -77,6 +80,9 @@ export function shellEditGroups(feature) {
                  ?? chamferFieldValue(feature.params, "thickness", 2), "mm"),
     { type: "check", key: "outward", label: "Coque vers l'extérieur",
       value: !!feature.shell?.outward },
+    // Sans la pièce à son rang, rien à cliquer pour la rouvrir.
+    { ...closedRow(!!feature.shell?.closed),
+      showIf: (v) => v.faces !== undefined },
   ] }, shellThicknessGroup(feature.shell?.thicknesses)];
 }
 
@@ -184,6 +190,14 @@ export function shellFacesPick(faces) {
   if (!faces?.length) return null;
   return { kind: "face",
            items: faces.map((face) => ({ kind: "face", face })) };
+}
+
+/** Valeurs `set_params` des ouvertures d'une coque : ses faces, ou
+ *  « fermée ». `before` et `was` : ses faces ouvertes, et si elle était
+ *  fermée. Null si elle n'a ni l'un ni l'autre. */
+export function shellOpeningValues(v, before, was) {
+  if (v.closed) return was ? {} : { closed: true };
+  return shellFacesValues(v.faces, before);
 }
 
 /** Valeurs `set_params` des faces ouvertes : `{}` si elles n'ont pas
@@ -601,6 +615,7 @@ export const HABILLAGE = [
       const first = ctx.selection(["face"]);
       return [
         { label: "Faces à supprimer",
+          showIf: (v) => !v.closed,
           rows: [{ type: "selection", key: "faces", accepts: ["face"],
                    multiple: true,
                    hint: "Cliquez les faces à ouvrir — un second clic retire",
@@ -612,12 +627,13 @@ export const HABILLAGE = [
               value: 2, unit: "mm", min: 0.01 },
             { type: "check", key: "outward", label: "Coque vers l'extérieur",
               value: false },
+            closedRow(),
           ] },
         shellThicknessGroup(),
       ];
     },
     build: (v) => shellBuild(v),
-    invalid: (v) => ((v.faces?.items ?? []).length
+    invalid: (v) => (v.closed || (v.faces?.items ?? []).length
       ? "Épaisseur invalide"
       : { text: t("Coque : cliquez au moins une face à ouvrir"), tone: "guide" }),
     refresh: "part",

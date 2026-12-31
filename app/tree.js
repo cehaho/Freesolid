@@ -28,7 +28,7 @@ import {
   loftEndGroups, loftGuideGroup, loftOptionRows, loftOptionValues, loftProfilesPick, loftProfilesValues,
   sweepEditValues, sweepOptionGroups, sweepProblem, sweepProfileRows, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
-  shellEditValues,
+  shellEditValues, shellOpeningValues,
   checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
   vertexChamferPointValues, vertexChamferRow, vertexChamferRows,
   ribEditValues, ribGroups,
@@ -2687,7 +2687,7 @@ export function installTree(ctx) {
     // que le sens ou la condition change.
     const depth = ctx.editDepthHandle?.(feature);
     const sameWay = (values) => !["cond", "midplane", "reversed", "cond2",
-      "start", "start_offset", "start_face", "axis"]
+      "start", "start_offset", "start_face", "start_vertex", "axis"]
       .some((key) => key in values);
     let applied = false;
     const preview = (v, how) => {
@@ -2830,6 +2830,7 @@ export function installTree(ctx) {
   /** Coque : ses faces ouvertes, son épaisseur et son sens. */
   function editShell(feature) {
     const faces = feature.shell?.faces;
+    const closed = !!feature.shell?.closed;
     return editAtRank(feature, {
       icon: "shell",
       zone: faces ? {
@@ -2838,7 +2839,8 @@ export function installTree(ctx) {
                multiple: true,
                hint: "Cliquez les faces à ouvrir — un second clic retire",
                value: shellFacesPick(faces) },
-        changed: (v) => shellFacesValues(v.faces, faces),
+        showIf: (v) => !v.closed,
+        changed: (v) => shellOpeningValues(v, faces, closed),
         missing: "Coque : cliquez au moins une face à ouvrir",
       } : null,
       groups: shellEditGroups(feature),

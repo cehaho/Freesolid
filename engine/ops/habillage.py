@@ -85,11 +85,12 @@ OPS = (
        replay=_rejouer_chanfrein),  # edges et faces, ou face
     # face (une) ou faces (plusieurs) ; outward : coque vers l'extérieur ;
     # thicknesses : l'épaisseur propre de certaines faces,
-    # [{face, thickness}].
+    # [{face, thickness}] ; closed : aucune face ouverte.
     Op("add_thickness", Req(("thickness", float),
                             optional={"face": int, "faces": list,
                                       "outward": bool,
-                                      "thicknesses": list}),
+                                      "thicknesses": list,
+                                      "closed": bool}),
        undo=True, preview=True, creates="PartDesign::Thickness", indexed=True,
        replay=_rejouer_coque),
     # face (une) ou faces (plusieurs) ; plan neutre : un plan d'origine

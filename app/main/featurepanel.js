@@ -271,11 +271,13 @@ export function installFeaturePanel(ctx) {
                length, factor: half ? 2 : 1, key: "length" };
     });
     /** Du plan de l'esquisse au départ, dans le sens `dir` ; null tant que
-     *  la face de départ n'est pas connue. */
+     *  la face ou le sommet de départ n'est pas connu. */
     function startShift(v, frame, dir) {
       if (v.start === "distance") return num(v.startOffset);
-      if (v.start !== "face") return 0;
-      const center = starts.get(v.startFace?.face);
+      if (v.start !== "face" && v.start !== "sommet") return 0;
+      const corner = v.startVertex;
+      const center = v.start === "face" ? starts.get(v.startFace?.face)
+        : corner && [corner.x, corner.y, corner.z];
       return center ? center.reduce((sum, c, i) => sum
         + (c - frame.center[i]) * frame.normal[i], 0)
         / dot(dir, frame.normal) : null;
