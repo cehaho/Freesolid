@@ -104,6 +104,7 @@
   "list_plugins": {"requis": [], "types": [], "optionnels": []},
   "list_templates": {"requis": [], "types": [], "optionnels": []},
   "list_variables": {"requis": [], "types": [], "optionnels": []},
+  "equation_value": {"requis": ["text"], "types": [["text", "str"]], "optionnels": []},
   "make_drawing": {"requis": ["path"], "types": [["path", "str"]], "optionnels": []},
   "mass_properties": {"requis": [], "types": [], "optionnels": []},
   "material_library": {"requis": [], "types": [], "optionnels": []},

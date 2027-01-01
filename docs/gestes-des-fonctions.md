@@ -293,7 +293,7 @@ Où ça se décide : `app/features/surfaces.js`, `habillage.js`, `volumes.js` (p
 - **Épaissir** : classée avec les surfaces (barre par drapeau) alors que son résultat est un solide ; Couper avec une surface est une fonction de corps (barre par le Tip). Pas d'écart de comportement constaté.
 - **Cousue et Médiane** : vérifié à l'exécution (2026-11-13). Rééditées sous la barre, leurs sources les entraînent et rien n'est sauté (p138 pour la couture). Quand le recalcul d'une forme figée échoue (cousue, médiane, et les autres surfaces recalculées par FreeSolid), elle ne garde plus son ancienne forme en silence depuis le 2026-11-19 : la modification qui la casse est refusée en la nommant, la ligne passe en erreur dans l'arbre et dans la liste des erreurs (`_frozen_fail`, p151).
 - **Remplacer et Supprimer la face du solide** : seules opérations de leur famille dans la chaîne du corps ; elles ne se masquent pas.
-- **Déplacer la face du solide** : même rangement (forme figée recalculée sur la fonction d'avant), mais le booléen ne prend que la matière ajoutée ou ôtée, pas la pièce entière : sur un STEP de 300 faces, quelques secondes au lieu de dix à vingt. Les faces choisies sont suivies par un lien, puis par leur géométrie. Une forme dont le volume ne se recoupe pas est refusée plutôt que rendue fausse. Refusés aujourd'hui : une face bordée de congés sur des parois en dépouille, l'inclinaison d'un bloc entièrement arrondi, un seul côté ou une seule extrémité d'une lumière (cocher « Avec les faces tangentes » pour la prendre entière). Ses cotes prennent une équation à la réédition.
+- **Déplacer la face du solide** : même rangement (forme figée recalculée sur la fonction d'avant), mais le booléen ne prend que la matière ajoutée ou ôtée, pas la pièce entière : sur un STEP de 300 faces, quelques secondes au lieu de dix à vingt. Les faces choisies sont suivies par un lien, puis par leur géométrie. Une forme dont le volume ne se recoupe pas est refusée plutôt que rendue fausse. Refusés aujourd'hui : une face bordée de congés sur des parois en dépouille, l'inclinaison d'un bloc entièrement arrondi, un seul côté ou une seule extrémité d'une lumière (cocher « Avec les faces tangentes » pour la prendre entière). Ses cotes prennent une équation.
 - **Congé plein** : même rangement que Déplacer la face, dont il est un mode dans le moteur. Pas de rayon : les trois faces le fixent. Une face par case ; ses voisines tangentes suivent, sur une paroi coudée par exemple. Flancs plans (parallèles ou non), ou faces rondes autour d'un même axe. Refusés : un flanc trop court, une nervure le long d'une courbe libre, une face centrale déjà bordée d'un congé.
 - **Ajustement mutuel** : deux lignes indépendantes, rééditer l'une ne touche pas l'autre.
 
@@ -316,15 +316,22 @@ La barre de retour est testée sur les références (p137), sur les formes figé
 
 Où ça se décide : `engine/selftest/fonctions.py`, `document.py`, `surfaces.py`, `noeuds.py`, `esquisse.py` ; `tests/test_param_keys.py` ; `tests/js/` pour le côté interface.
 
-## Équations à la réédition
+## Équations, à la création et à la réédition
 
-Une fonction se crée en nombres. À la réédition, toute rangée de nombre
+À la création comme à la réédition, toute rangée de nombre
 accepte une équation (`2*Variables.L`) : le décalage d'un plan, un facteur
 d'échelle, la taille d'un texte, le rayon d'une seule arête, une
 coordonnée d'une table. Rouvrir le panneau la montre ; un nombre tapé à sa
 place la retire. Les configurations retiennent les mêmes nombres. Le
 panneau ne s'en occupe pas : `app/equations.js` et `engine/driven.py` s'en
 chargent (« Ajouter une fonction »). Selftests p450 à p455.
+
+À la création, l'équation part en `{"expr": "2*Variables.L"}` à la place
+du nombre : la fonction naît avec sa valeur, puis la garde, en un seul pas
+d'annulation (`engine/drivencreation.py`, selftests p540 à p542). Une
+équation retire la flèche de la vue, qui tire un nombre. Restent en
+nombres : les points de contrôle d'une forme libre, la position d'un
+perçage, une courbe 3D et les fonctions d'un plugin.
 
 Une configuration retient aussi chaque cote pilotante d'une esquisse, sauf
 si une équation la tient. Le tableau la nomme par le nom qu'on lui a donné

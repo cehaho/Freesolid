@@ -57,6 +57,7 @@ from engine.surfacefeat import SurfaceMixin
 from engine.graphfeat import GraphMixin
 from engine.files import FilesMixin
 from engine.driven import DrivenMixin
+from engine.drivencreation import DrivenCreationMixin, has_equations
 from engine.equations import EquationsMixin
 from engine.sketch import SketchMixin
 from engine.sketchdraw import SketchDrawMixin
@@ -357,7 +358,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, RecoveryMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, DrivenCreationMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, RecoveryMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -1367,6 +1368,8 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                 # Réédition au rang : la fonction se montre rééditée, la
                 # pièce d'après non ; l'annulation rend la vue au rang.
                 self._rank_preview_bar(params.get("feature"))
+            # Une équation tapée à la création : ici, son nombre suffit.
+            params = self._creation_numbers(op, params)
             getattr(self, op)(**params)
             if op == "add_datum_plane":
                 # Un plan ne change pas le solide : on renvoie où il se pose.
@@ -1497,6 +1500,7 @@ _RANK_VIEW_READS = frozenset({
     "rank_view", "rank_view_end", "get_tree", "tessellate",
     "tessellate_edges", "remove_bodies_info", "get_params", "progress",
     "document_status", "undo_history", "material_library", "list_variables",
+    "equation_value",
     "preview", "edge_chain", "feature_drag_info", "face_drag_info",
     "pattern_frame", "face_frame", "sketch_frame", "measure",
 })
@@ -1615,7 +1619,9 @@ def _dispatch(kernel, op, params):
             _active_body_name(kernel)))
     try:
         method = getattr(kernel, op, None)
-        if callable(method):
+        if op in protocol.EQUATION_OPS and has_equations(params):
+            result = kernel._create_driven(op, params)
+        elif callable(method):
             result = method(**params)
         else:
             result = kernel._plugins.call_op(op, kernel, **params)

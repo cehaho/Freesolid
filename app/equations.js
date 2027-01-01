@@ -1,4 +1,4 @@
-// Équations dans les panneaux de réédition.
+// Équations dans les panneaux de création et de réédition.
 //
 // Les panneaux et leurs `values(v)` ne connaissent que des nombres. Ce
 // module se met entre les deux : il affiche dans la rangée l'équation
@@ -110,8 +110,9 @@ function witnessOf(field, base, rank) {
   return base ? base * (1 - rank * 1e-6 - 1e-6) : (rank + 1) * 1e-6;
 }
 
-/** Remplace dans `out` chaque témoin par ce qu'il remplace. */
-function restored(out, witnesses) {
+/** Remplace dans `out` chaque témoin par ce qu'il remplace ; une équation
+ *  y prend la forme que lui donne `mark`. */
+function restored(out, witnesses, mark) {
   for (const [path, holder, key] of [...leaves(out)]) {
     const whole = WHOLE.has(path.split(".").at(-1));
     for (const { field, witness, real } of witnesses) {
@@ -119,7 +120,7 @@ function restored(out, witnesses) {
       const sign = signOf(holder[key], witness);
       if (!sign) continue;
       holder[key] = typeof real === "string"
-        ? (sign > 0 ? real : negated(real)) : sign * real;
+        ? mark(sign > 0 ? real : negated(real)) : sign * real;
       break;
     }
   }
@@ -135,8 +136,12 @@ function restored(out, witnesses) {
  *
  * Rend `{ build, plain }` : `build(v)` avec les équations ; `plain(v)`,
  * la même saisie en nombres, pour ce qui se dessine pendant la frappe.
+ * `mark(texte)` : ce que le moteur reçoit à la place d'un nombre ;
+ * `numberOf(texte)` : la valeur d'une équation, si elle est connue.
  */
-export function withEquations(params, groups, build) {
+export function withEquations(params, groups, build, {
+  mark = (text) => text, numberOf = () => null,
+} = {}) {
   const opening = openingValues(groups);
   const known = fieldsOf(groups, opening, true);
   const initial = new Map(known.map((field) =>
@@ -176,9 +181,9 @@ export function withEquations(params, groups, build) {
     }
   }
 
-  /** Un nombre plausible pour ce champ : sa valeur d'ouverture, sinon la
-   *  valeur commune des éléments. */
-  const near = (field, v) => initial.get(field.id)
+  /** Un nombre plausible pour ce champ : celui de son équation s'il est
+   *  connu, sa valeur d'ouverture, sinon la valeur commune des éléments. */
+  const near = (field, v, text) => numberOf(text) ?? initial.get(field.id)
     ?? plainNumber(v[field.row.base]) ?? initial.get(field.row.base) ?? 1;
 
   /** `v` où chaque champ de `swaps` a pris son nombre. */
@@ -213,7 +218,7 @@ export function withEquations(params, groups, build) {
                        witness: witnessOf(field, number, rank) });
         return;
       }
-      const base = near(field, v);
+      const base = near(field, v, raw.trim());
       const item = { field, real: raw.trim(), base,
                      witness: witnessOf(field, base, rank) };
       (raw.trim() === was ? kept : changed).push(item);
@@ -230,14 +235,14 @@ export function withEquations(params, groups, build) {
       const asIs = kept.map(({ field, base }) => ({ field, witness: base }));
       const out = build(swapped(v, [...asIs, ...changed]));
       if (!out || !Object.keys(out).length || !kept.length) {
-        return out && restored(out, changed);
+        return out && restored(out, changed, mark);
       }
       // Un réglage en bloc (les rayons d'un congé) emporte ses équations
       // inchangées : elles y reviennent.
       const whole = build(swapped(v, [...kept, ...changed])) ?? out;
       const mixed = Object.fromEntries(Object.keys(out).map((key) =>
         [key, key in whole ? whole[key] : out[key]]));
-      return restored(mixed, [...kept, ...changed]);
+      return restored(mixed, [...kept, ...changed], mark);
     },
     plain(v) {
       const { kept, changed } = read(v);
@@ -245,5 +250,76 @@ export function withEquations(params, groups, build) {
         ({ field, witness: base })), ...changed.map(({ field, base, real }) =>
         ({ field, witness: base ?? real }))]);
     },
+  };
+}
+
+/** Le temps d'une frappe, avant de demander la valeur d'une équation. */
+const TYPING_MS = 150;
+
+/** Les valeurs des équations d'un panneau : `numberOf(texte)` rend celle
+ *  qu'il connaît et demande les autres à `evaluate` (une promesse), puis
+ *  appelle `changed`. Une équation refusée n'a pas de valeur. */
+function equationValues(evaluate, changed) {
+  const known = new Map();
+  let wanted = null;
+  let timer = null;
+  return (text) => {
+    if (known.has(text)) return known.get(text);
+    wanted ??= new Set();
+    wanted.add(text);
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const texts = [...wanted];
+      wanted = null;
+      await Promise.all(texts.map(async (item) => known.set(item,
+        await evaluate(item).catch(() => null))));
+      if (texts.some((item) => known.get(item) !== null)) changed();
+    }, TYPING_MS);
+    return null;
+  };
+}
+
+/**
+ * Le panneau de création d'une fonction : `build(v)` rend `{ op, params }`,
+ * où une équation tapée part en `{ expr: texte }` (engine/drivencreation.py).
+ *
+ * Le panneau vérifie des nombres (un lamage plus large que son trou) :
+ * `evaluate(texte)` donne celui d'une équation, `changed()` relit alors la
+ * saisie. Rend aussi `plain(v)` (voir `withEquations`) et `typed(v)`, où
+ * une équation est une case vide : pour une flèche de la vue, qui ne se
+ * tire qu'au bout d'un nombre.
+ */
+export function creationEquations(groups, build,
+                                  { evaluate, changed = () => {} } = {}) {
+  let last = null; // dernière saisie lue, et la requête qu'elle a donnée
+  const reread = () => {
+    const { v, sent } = last;
+    // La même requête : l'aperçu en cours est le bon.
+    if (!sent || JSON.stringify(driven.build(v)) !== sent) changed();
+  };
+  const driven = withEquations([], groups, build, {
+    mark: (expr) => ({ expr }),
+    ...(evaluate ? { numberOf: equationValues(evaluate, reread) } : {}),
+  });
+  const numbers = groups.flatMap((group) => group.rows ?? [])
+    .filter((row) => row.type === "number").map((row) => row.key);
+  return {
+    plain: driven.plain,
+    build(v) {
+      const built = driven.build(v);
+      last = { v, sent: built && JSON.stringify(built) };
+      return built;
+    },
+    typed: (v) => ({ ...v, ...Object.fromEntries(numbers
+      .filter((key) => isEquation(v[key])).map((key) => [key, ""])) }),
+  };
+}
+
+/** Ce que `creationEquations` attend du moteur et du panneau ouvert. */
+export function equationSource(call, panel) {
+  return {
+    evaluate: async (text) =>
+      (await call("equation_value", { text })).value,
+    changed: () => panel.assign({}),
   };
 }
