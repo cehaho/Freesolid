@@ -136,10 +136,20 @@ async fn install_freecad(app: AppHandle) -> Result<Status, String> {
         .map_err(|e| e.to_string())?;
         // L'installation gérée prime : on efface un éventuel choix manuel.
         let _ = freecad::Config::default().save(&p.config);
+        add_start_menu_shortcut(&app);
         status_for(&app)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// FreeCAD dans le menu Démarrer de Windows, comme après son installeur.
+/// Un échec ne gêne pas FreeSolid : il est retenté au lancement suivant.
+fn add_start_menu_shortcut(app: &AppHandle) {
+    let Ok(p) = paths(app) else { return };
+    if let Err(e) = freecad::ensure_start_menu_shortcut(&p.data_dir, &reference_version(&p)) {
+        eprintln!("raccourci FreeCAD du menu Démarrer : {e}");
+    }
 }
 
 /// Lance le moteur puis fait naviguer la fenêtre vers l'interface.
@@ -223,6 +233,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(EngineState::default())
+        .setup(|app| {
+            // Pour un FreeCAD installé par une version de FreeSolid qui ne
+            // créait pas encore le raccourci.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || add_start_menu_shortcut(&handle));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             status,
             choose_freecadcmd,

@@ -26,7 +26,11 @@ servie par ce moteur. Fermer la fenêtre arrête le moteur.
    entre-temps.
    - Linux : AppImage extraite (`--appimage-extract`, sans FUSE), x86_64 et aarch64
    - Windows : archive 7z portable, extraite par un décompresseur Rust
-     (`tar.exe` de Windows en secours)
+     (`tar.exe` de Windows en secours), puis entrée « FreeCAD <version> » dans
+     le menu Démarrer. Elle est créée une seule fois (supprimée, elle ne
+     revient pas), aussi au lancement si FreeCAD était déjà installé par
+     FreeSolid, et retirée quand la désinstallation efface les données
+     (`src-tauri/windows/hooks.nsh`)
    - macOS : DMG monté, `FreeCAD.app` copié, DMG démonté
 3. **Vérifie les mises à jour de FreeSolid** (voir plus bas) et les propose
    en un clic.
@@ -94,7 +98,7 @@ desktop/
   ui/index.html            écran de lancement (JS sans bundler, API globale Tauri)
   src-tauri/
     src/lib.rs             commandes Tauri : status, install_freecad, choose_freecadcmd, start_engine
-    freecad/               crate freesolid-freecad : locate, assets, install, engine, version, config
+    freecad/               crate freesolid-freecad : locate, assets, install, shortcut, engine, version, config
     tauri.conf.json        fenêtre, ressources embarquées (engine/, app/, plugins/), updater
     capabilities/          permissions accordées à l'écran de lancement
     icons/                 générées par `npm run icons` depuis ../icon.png

@@ -17,6 +17,7 @@ pub mod config;
 pub mod engine;
 pub mod install;
 pub mod locate;
+pub mod shortcut;
 pub mod version;
 
 pub use assets::{asset_for, Asset, AssetKind, Checksum};
@@ -24,4 +25,5 @@ pub use config::Config;
 pub use engine::{command_for, free_port, Engine};
 pub use install::{install, InstallError, Progress};
 pub use locate::{candidates, find_freecadcmd_under, locate, Located, Source};
+pub use shortcut::ensure_start_menu_shortcut;
 pub use version::{parse_version, reference_version, same_version, version_of};

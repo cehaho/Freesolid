@@ -34,7 +34,35 @@ jobs:
       - name: Compilation de l'application
         working-directory: desktop/src-tauri
         run: cargo check --locked
+      - name: Le script de désinstallation Windows retire le bon raccourci
+        run: |
+          sudo apt-get install -y --no-install-recommends nsis
+          makensis -V2 desktop/src-tauri/windows/hooks-test.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hooks-test
+          path: desktop/src-tauri/windows/hooks-test.exe
       - name: L'écran de lancement est du JS valide
         run: |
           node -e "const s=require('fs').readFileSync('desktop/ui/index.html','utf8');
                    new Function(s.match(/<script>([\s\S]*)<\/script>/)[1]);"
+
+  # Le raccourci du menu Démarrer ne peut s'essayer que sous Windows.
+  windows:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Tests du crate FreeCAD
+        working-directory: desktop/src-tauri
+        run: cargo test --locked -p freesolid-freecad
+      - uses: actions/download-artifact@v4
+        with:
+          name: hooks-test
+      - name: Retrait du raccourci à la désinstallation
+        shell: pwsh
+        run: ./desktop/src-tauri/windows/hooks-test.ps1 -Exe ./hooks-test.exe
