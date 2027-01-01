@@ -635,6 +635,7 @@ def test_ops_snapshot_keys():
             "pattern_frame",
             "ping",
             "preview",
+            "preview_component_pattern",
             "progress",
             "rank_view",
             "rank_view_end",

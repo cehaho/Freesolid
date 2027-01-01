@@ -745,6 +745,13 @@ export function installPicking(ctx) {
       raycaster.setFromCamera(pointer, camera);
       const hit = ctx.asmGroup
         ? raycaster.intersectObjects(ctx.asmGroup.children, false)[0] : null;
+      // Zone de composants active : toute la pièce sous le pointeur.
+      if (panel.pickingComponents()) {
+        const { component: name, componentLabel: label } =
+          hit?.object.userData ?? {};
+        if (name) panel.notifyPick("component", { kind: "component", name, label });
+        return;
+      }
       const edge = asmEdgeAt(hit);
       if (edge && panel.notifyPick("asmedge", edge)) return;
       // Panneau Contrainte ouvert : le clic vise une FACE du composant.

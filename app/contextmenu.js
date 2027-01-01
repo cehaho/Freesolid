@@ -71,7 +71,7 @@ export function isComponentPatternTarget(feature) {
 
 /** Question avant de supprimer un composant : ce qui part avec lui. */
 export function componentDeleteQuestion(component, patterns = []) {
-  return patterns.some((p) => p.source === component.name)
+  return patterns.some((p) => p.sets.some((s) => s.source === component.name))
     ? "Supprimer « {f} », ses contraintes et ses copies ?"
     : "Supprimer « {f} » et ses contraintes ?";
 }

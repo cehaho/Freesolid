@@ -3,7 +3,9 @@
 // menu les lisent) et sont mis à jour via ctx.
 
 import { copyMoves, startDrag } from "./assemblydrag.js";
-import { elementPick, installAssemblyPattern } from "./assemblypattern.js";
+import {
+  componentPick, elementPick, installAssemblyPattern,
+} from "./assemblypattern.js";
 import { newTreeProblem } from "./history.js";
 import { t } from "./i18n.js";
 import { num } from "./num.js";
@@ -41,7 +43,7 @@ export function explodeStep(factor, target, step = 0.06) {
 export function installAssembly(ctx) {
   const {
     THREE, scene, sceneTheme, showMesh, showEdgeLines, buildThreadLines,
-    selectedMaterial, baseMaterial,
+    selectedMaterial, baseMaterial, ghostMaterial, ghostEdgeMaterial,
     call, say, sayUntilAck, panel, prompt,
     startProgressWatch, stopProgressWatch,
     renderTree, updateViewport, treeEl, treeIcon, openMenu,
@@ -56,12 +58,14 @@ export function installAssembly(ctx) {
   // du composant choisi), sinon null.
   let picks = null;
   let edgeLines = []; // arêtes à cliquer, le temps d'un choix d'axe
+  let copyGhosts = null; // aperçu des copies d'une répétition
   let pickToken = 0;
   const asmOutlineMaterial = new THREE.LineBasicMaterial({ color: sceneTheme.edge });
   const asmPickedMaterial = new THREE.LineBasicMaterial({
     color: selectedMaterial.color, linewidth: 3 });
 
   function clearAssemblyView() {
+    showCopies(null);
     if (ctx.asmGroup) {
       scene.remove(ctx.asmGroup);
       ctx.asmGroup.traverse((o) => o.geometry?.dispose?.());
@@ -96,6 +100,7 @@ export function installAssembly(ctx) {
         new THREE.EdgesGeometry(geometry, 25),
         asmOutlineMaterial);
       mesh.add(outline);
+      mesh.userData.outline = outline;
       if (comp.threads) mesh.add(buildThreadLines(comp.threads));
       ctx.asmGroup.add(mesh);
       paint(mesh);
@@ -108,12 +113,17 @@ export function installAssembly(ctx) {
   /** Le composant choisi s'allume en entier ; pendant un choix de faces,
    *  seulement les faces prises. */
   function paint(mesh) {
-    const { component, groups } = mesh.userData;
+    const { component, groups, outline } = mesh.userData;
+    // Une pièce à répéter : son contour, et toute la pièce tant qu'on n'y a
+    // pas pris l'axe.
+    const whole = (picks ?? []).some((p) => p.kind === "component"
+      && p.name === component);
+    outline.material = whole ? asmPickedMaterial : asmOutlineMaterial;
     const faces = (picks ?? []).filter((p) => p.kind === "asmface"
       && p.component === component).map((p) => p.face);
     mesh.geometry.clearGroups();
     if (!faces.length) {
-      mesh.material = !picks && component === selectedComponent
+      mesh.material = whole || (!picks && component === selectedComponent)
         ? selectedMaterial : baseMaterial;
       return;
     }
@@ -123,7 +133,8 @@ export function installAssembly(ctx) {
     mesh.material = [baseMaterial, selectedMaterial];
   }
 
-  /** Allume ce qu'un panneau a pris (`asmface`, `asmedge`, ou null). */
+  /** Allume ce qu'un panneau a pris (`asmface`, `asmedge`, `component`, ou
+   *  null). */
   function showPicks(list) {
     if (!picks) return;
     picks = list.filter(Boolean);
@@ -138,8 +149,40 @@ export function installAssembly(ctx) {
     }
   }
 
-  /** Un panneau va prendre des faces, et des arêtes avec `edges`. */
-  async function startPicks(list, { edges = false } = {}) {
+  /** Aperçu d'une répétition : chaque copie (`{ component, shift, spin }`,
+   *  le déplacement de sa pièce d'origine) en fantôme. Les composants `own`,
+   *  ses copies d'avant, s'effacent derrière ; `copies` null remet tout. */
+  function showCopies(copies, own = []) {
+    copyGhosts?.removeFromParent(); // géométries partagées avec les pièces
+    copyGhosts = null;
+    const meshes = ctx.asmGroup?.children ?? [];
+    for (const mesh of meshes) {
+      const hidden = !!copies && own.includes(mesh.userData.component);
+      mesh.visible = !hidden;
+      // Invisible, un maillage arrête encore le clic : sans calque, non.
+      if (hidden) mesh.layers.disableAll();
+      else mesh.layers.set(0);
+    }
+    if (!copies) return;
+    copyGhosts = new THREE.Group();
+    for (const { component, shift, spin } of copies) {
+      const source = meshes.find((m) => m.userData.component === component);
+      if (!source) continue;
+      const ghost = new THREE.Mesh(source.geometry, ghostMaterial);
+      const edges = new THREE.LineSegments(source.userData.outline.geometry,
+        ghostEdgeMaterial);
+      edges.renderOrder = 12;
+      ghost.add(edges);
+      ghost.position.set(...shift);
+      ghost.quaternion.set(...spin);
+      copyGhosts.add(ghost);
+    }
+    scene.add(copyGhosts);
+  }
+
+  /** Un panneau va prendre des faces, et des arêtes avec `edges` — pas
+   *  celles des composants `without`. */
+  async function startPicks(list, { edges = false, without = [] } = {}) {
     picks = [];
     if (ctx.handles?.owner === "assembly") ctx.handles.hide();
     showPicks(list);
@@ -152,7 +195,8 @@ export function installAssembly(ctx) {
       return; // les faces restent cliquables
     }
     if (token !== pickToken) return; // panneau fermé entre-temps
-    edgeLines = data.components.filter((c) => c.edges.indices.length).map((c) => {
+    edgeLines = data.components.filter((c) => c.edges.indices.length
+      && !without.includes(c.name)).map((c) => {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position",
         new THREE.Float32BufferAttribute(c.edges.positions, 3));
@@ -402,8 +446,14 @@ export function installAssembly(ctx) {
           : comp.grounded ? " " + t("(fixé)") : "")));
       item.title = t("Clic : sélectionner · double-clic : déplacer · " +
         "clic droit : ouvrir la pièce, renommer, supprimer");
-      item.addEventListener("click", () => selectComponent(comp.name));
+      item.addEventListener("click", () => {
+        // Un panneau répète des pièces : la ligne y entre ou en sort.
+        if (panel.accepts("component")) {
+          panel.notifyPick("component", componentPick(comp), { stay: true });
+        } else selectComponent(comp.name);
+      });
       item.addEventListener("dblclick", () => {
+        if (panel.accepts("component")) return;
         selectComponent(comp.name);
         openMovePanel();
       });
@@ -913,7 +963,7 @@ export function installAssembly(ctx) {
   });
 
   const { editPattern } = installAssemblyPattern(ctx, {
-    refreshAssembly, startPicks, showPicks, endPicks,
+    refreshAssembly, startPicks, showPicks, endPicks, showCopies,
     selected: () => ctx.assemblyState?.components.find(
       (c) => c.name === selectedComponent),
   });

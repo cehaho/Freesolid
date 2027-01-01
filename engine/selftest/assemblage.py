@@ -1106,6 +1106,143 @@ def p512_repetition_suit(self, mark, report, etat):
         len(vues) == 4 and all(v["edges"]["groups"] for v in vues))
 
 
+def p514_repeter_plusieurs_composants(self, mark, report, etat):
+    mark("p514: plusieurs composants répétés ensemble, et leur aperçu")
+    from engine.componentpattern import PATTERN_PROP
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    _pieces_a_assembler(self, dossier)
+    App = self._app()
+
+    def op(nom, **params):
+        return dispatch(self, nom, params)
+
+    def place(nom):
+        return self._doc.getObject(nom).Placement
+
+    def motif():
+        return self.assembly_tree()["patterns"][0]
+
+    def jeux():
+        """``{pièce d'origine: ses copies}``."""
+        return {s["source"]: s["copies"] for s in motif()["sets"]}
+
+    def noms():
+        return [o.Name for o in self._doc.Objects]
+
+    def comme_prevu(vue, trouve):
+        """Les copies sont là où l'aperçu les montrait."""
+        vues = {}
+        for c in vue["copies"]:
+            vues.setdefault(c["component"], []).append(App.Placement(
+                App.Vector(*c["shift"]), App.Rotation(*c["spin"])))
+        return list(vues) == list(trouve) and all(
+            len(vues[source]) == len(copies) and all(
+                mouvement.multiply(place(source)).isSame(place(copie), 1e-6)
+                for mouvement, copie in zip(vues[source], copies))
+            for source, copies in trouve.items())
+
+    self.new_assembly()
+    for nom in ("socle", "arbre", "arbre", "arbre"):
+        tree = self.insert_component(os.path.join(dossier, nom + ".FCStd"))
+    socle, un, deux, trois = [c["name"] for c in tree["components"]]
+    self.move_component(un, x=15, z=20)
+    self.move_component(deux, x=30, z=5, yaw=30)
+    tour = {"kind": "circular", "axis_component": socle,
+            "axis_sub": _cylindre(self, socle)}
+
+    # L'aperçu ne pose rien et dit juste ; une pièce citée deux fois compte
+    # une fois.
+    avant = noms()
+    vue = op("preview_component_pattern", component=un, others=[deux, un],
+             count=4, **tour)["result"]
+    report["p514_apercu_sans_rien_poser"] = (
+        noms() == avant and len(vue["copies"]) == 6)
+    tree = op("array_component", component=un, others=[deux, un], count=4,
+              **tour)["result"]
+    nom = motif()["name"]
+    report["p514_comme_l_apercu"] = (
+        len(tree["components"]) == 10 and comme_prevu(vue, jeux()))
+    # Chaque copie suit sa pièce, pas l'autre.
+    fixe = [place(c).copy() for c in jeux()[un]]
+    hauteur = place(deux).Base.z
+    op("move_component", component=deux, x=30, z=hauteur + 7)
+    report["p514_chacune_suit_la_sienne"] = all(
+        place(c).isSame(p, 1e-6) for c, p in zip(jeux()[un], fixe)) and all(
+        abs(place(c).Base.z - hauteur - 7) < 1e-6 for c in jeux()[deux])
+
+    # Une copie ôtée, l'aperçu de la réédition et la réédition s'accordent,
+    # aussi après réouverture ; une pièce ajoutée, une autre retirée.
+    partie = jeux()[deux][1]
+    op("delete_feature", feature=partie)
+    chemin = os.path.join(dossier, "ensemble.FCStd")
+    self.save_part(chemin)
+    self.open_part(chemin)
+    lu = self.component_pattern_params(nom)
+    garde = jeux()
+    vue = op("preview_component_pattern", pattern=nom, component=un,
+             others=[deux, trois], count=5, **tour)["result"]
+    op("edit_component_pattern", pattern=nom, component=un,
+       others=[deux, trois], count=5, **tour)
+    apres = jeux()
+    report["p514_reedition"] = (
+        lu["components"] == [un, deux]
+        and [len(c) for c in garde.values()] == [3, 2]
+        and [len(c) for c in apres.values()] == [4, 3, 4]
+        and apres[un][:3] == garde[un] and comme_prevu(vue, apres))
+    op("edit_component_pattern", pattern=nom, component=trois,
+       others=[un], count=5, **tour)
+    report["p514_piece_retiree"] = (
+        list(jeux()) == [trois, un] and jeux()[un] == apres[un]
+        and not set(apres[deux]) & set(noms())
+        and op("undo")["ok"] and jeux() == apres)
+    # Sans pièces nommées, les mêmes restent.
+    op("edit_component_pattern", pattern=nom, count=4, **tour)
+    report["p514_memes_pieces"] = list(jeux()) == [un, deux, trois]
+
+    # Ce qui suit la répétition ne peut pas y entrer.
+    copie = jeux()[un][0]
+    op("array_component", component=copie, count=2, dz=60)
+    petite = self.assembly_tree()["patterns"][1]["copies"][0]
+    report["p514_refus"] = not any(
+        op(quoi, count=4, **dict(tour, **p))["ok"]
+        for quoi in ("edit_component_pattern", "preview_component_pattern")
+        for p in ({"pattern": nom, "component": un, "others": [copie]},
+                  {"pattern": nom, "component": petite},
+                  {"pattern": nom, "component": "Rien"}))
+
+    # Une pièce supprimée part avec ses copies et les copies de celles-ci ;
+    # les autres restent répétées. La dernière emporte la répétition.
+    op("delete_feature", feature=un)
+    reste = not {un, copie, petite} & set(noms()) and (
+        list(jeux()) == [deux, trois]
+        and len(self.assembly_tree()["patterns"]) == 1)
+    for c in jeux()[deux]:
+        op("delete_feature", feature=c)
+    reste = reste and list(jeux()) == [trois] and deux in noms()
+    op("delete_feature", feature=trois)
+    tree = self.assembly_tree()
+    report["p514_piece_supprimee"] = (
+        reste and not tree["patterns"]
+        and [c["name"] for c in tree["components"]] == [socle, deux])
+
+    # Une répétition d'un fichier d'avant : une pièce, sans ``MoreSources``.
+    tree = op("array_component", component=deux, count=3, dx=50)["result"]
+    vieille = self._doc.getObject(tree["patterns"][0]["name"])
+    import json
+    spec = json.loads(getattr(vieille, PATTERN_PROP))
+    spec.pop("more_skip")
+    setattr(vieille, PATTERN_PROP, json.dumps(spec))
+    sans = not hasattr(vieille, "MoreSources")
+    tree = self.insert_component(os.path.join(dossier, "arbre.FCStd"))
+    autre = tree["components"][-1]["name"]
+    suite = op("edit_component_pattern", pattern=vieille.Name,
+               component=deux, others=[autre], count=3, dx=50)
+    report["p514_fichier_d_avant"] = (
+        sans and suite["ok"] and list(jeux()) == [deux, autre]
+        and [len(c) for c in jeux().values()] == [2, 2])
+
+
 def _rayon(point):
     """Distance à l'axe Z."""
     return (point.x ** 2 + point.y ** 2) ** 0.5
