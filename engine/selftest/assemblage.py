@@ -1404,6 +1404,8 @@ def p515_couplages(self, mark, report, etat):
     for rayon in (10, 3):
         sketch = self.sketch_start(plane="XY")["sketch"]
         self.sketch_add_circle(sketch, 0, 0, rayon)
+        if rayon == 3:
+            self.sketch_add_circle(sketch, 6, 0, 2)
         self.sketch_finish(sketch)
         if rayon == 10:
             self.add_pad(4, sketch=sketch)
@@ -1416,13 +1418,16 @@ def p515_couplages(self, mark, report, etat):
         tree = self.insert_component(chemin)
     bati, roue, autre = [c["name"] for c in tree["components"]]
     faces = self._doc.getObject(bati).LinkedObject.Shape.Faces
-    trou = next("Face{}".format(i + 1) for i, f in enumerate(faces)
-                if f.Surface.TypeId == "Part::GeomCylinder"
-                and f.Surface.Radius < 5)
+    # Deux axes distincts : FreeCAD 1.1.3 plante sur des engrenages ou une
+    # courroie de même axe (corrigé en 26.3).
+    trou, decale = (next(
+        "Face{}".format(i + 1) for i, f in enumerate(faces)
+        if f.Surface.TypeId == "Part::GeomCylinder"
+        and abs(f.Surface.Radius - rayon) < 1e-6) for rayon in (3, 2))
 
-    def lie(a, b, type_, **valeurs):
+    def lie(a, b, type_, sub1=trou, **valeurs):
         return dispatch(self, "add_joint", dict(
-            component1=a, component2=b, type=type_, sub1=trou, sub2=trou,
+            component1=a, component2=b, type=type_, sub1=sub1, sub2=trou,
             **valeurs))
 
     def quitte():
@@ -1430,7 +1435,7 @@ def p515_couplages(self, mark, report, etat):
         return dispatch(self, "delete_feature", {"feature": dernier["name"]})
 
     poses = [lie(bati, roue, "pivot")["ok"],
-             lie(bati, autre, "glissiere")["ok"]]
+             lie(bati, autre, "glissiere", sub1=decale)["ok"]]
     genres = []
     for type_, valeurs in (("engrenages", {"distance": 20, "distance2": 40}),
                            ("courroie", {"distance": 20, "distance2": 40}),
