@@ -2,7 +2,7 @@
 // `assemblyState` et `asmGroup` restent dans main.js (le survol et le
 // menu les lisent) et sont mis à jour via ctx.
 
-import { copyMoves, startDrag } from "./assemblydrag.js";
+import { copyMoves, quatFromEuler, startDrag } from "./assemblydrag.js";
 import {
   componentPick, elementPick, installAssemblyPattern,
 } from "./assemblypattern.js";
@@ -541,13 +541,19 @@ export function installAssembly(ctx) {
       note: t("Avec des contraintes posées, le solveur repositionne le "
             + "composant après le déplacement. Astuce : glissez un composant "
             + "directement dans la vue, ses contraintes tiennent."),
-      onApply: (v) => refreshAssembly(call("move_component", {
-        component: comp.name,
-        x: num(v.x) ?? 0, y: num(v.y) ?? 0,
-        z: num(v.z) ?? 0,
-        yaw: num(v.yaw) ?? 0, pitch: num(v.pitch) ?? 0,
-        roll: num(v.roll) ?? 0,
-      })),
+      onApply: (v) => {
+        const [x, y, z, yaw, pitch, roll] = [
+          "x", "y", "z", "yaw", "pitch", "roll"].map((key) => num(v[key]) ?? 0);
+        // Engrenages, vis… : le moteur n'entraîne pas l'autre pièce.
+        const held = heldDrag(comp, comp.position);
+        if (held?.coupled) {
+          held.pose([x, y, z], quatFromEuler([yaw, pitch, roll]));
+          dropHeld(comp, held);
+          return;
+        }
+        refreshAssembly(call("move_component",
+          { component: comp.name, x, y, z, yaw, pitch, roll }));
+      },
     });
   }
 

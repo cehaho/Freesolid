@@ -406,8 +406,10 @@ perçage puis le long d'une arête, original déplacé, copie supprimée.
 | 127 | Glisser une pièce ignore ses contraintes jusqu'au lâcher. | **Corrigé** : la fenêtre calcule où vont la pièce et celles qui lui sont liées, mécanismes fermés compris ; au lâcher, le moteur contrôle et enregistre, en une annulation (selftest p513). |
 | 128 | Limites d'angle et de longueur sans effet : un pivot limité à 30° tourne à 80°. | **Corrigé** : la pièce s'arrête à la butée, au glisser comme au panneau Déplacer ; posée hors butée, elle y entre (selftest p513). |
 | 129 | Répéter : aucun aperçu avant de valider, et un seul composant à la fois. | **Corrigé** : les copies se montrent en fantôme à chaque saisie, celles d'avant s'effacent à la réédition ; les pièces se choisissent dans la vue ou l'arbre, à la création comme ensuite (selftest p514). |
+| 130 | Engrenages, crémaillère, vis, courroie : tourner une pièce n'entraîne jamais l'autre, même après le lâcher (le solveur natif mesure ces liaisons depuis la position de départ de chaque résolution). | **Corrigé** : la fenêtre entraîne l'autre pièce, au glisser comme au panneau Déplacer ; les roues au contact tournent en sens contraires quel que soit le sens des faces choisies (selftest p515). |
 
-Restent : engrenages, crémaillère, vis, courroie, et les distances autres
-qu'entre plans et cylindres, ne suivent qu'au lâcher. L'aperçu d'une
+Restent : les distances autres qu'entre plans et cylindres ne suivent qu'au
+lâcher. Un couplage ne compte que si ses deux pièces sont guidées (pivot,
+glissière…) ; une roue à denture intérieure se pose comme une courroie. L'aperçu d'une
 répétition ne montre pas les pièces contraintes à ses copies, qui suivent
 à la validation.
