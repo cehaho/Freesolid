@@ -186,6 +186,7 @@
  "combiner : choisissez au moins un corps outil": "combine: choose at least one tool body",
  "tools : une liste de corps attendue": "tools: a list of bodies expected",
  "cote inconnue : {}": "unknown dimension: {}",
+ "« {} » : une cote d'esquisse doit être plus grande que zéro": "\"{}\": a sketch dimension must be greater than zero",
  "cote non gérée entre ces deux entités — deux points, un point et une ligne, ou deux lignes": "dimension not supported between these two entities — two points, a point and a line, or two lines",
  "cote non gérée sur ce type de géométrie": "dimension not supported on this geometry type",
  "coudre demande au moins deux surfaces": "knit needs at least two surfaces",
