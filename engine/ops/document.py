@@ -42,8 +42,9 @@ OPS = (
     Op("set_body_material", Req(("body", str), optional={
         "material": str, "density": float}), undo=True),
     Op("set_face_color", Req(("faces", list), "color"), undo=True),
-    Op("measure", Req(("a_kind", str), ("a_id", int),
-                      ("b_kind", str), ("b_id", int))),  # face|edge + id
+    Op("measure", Req(("a_kind", str), ("a_id", int), optional={
+        "b_kind": str, "b_id": int, "a_body": str, "b_body": str})),
+                                       # lecture : face|edge + id, un ou deux
     # La feuille à l'écran : vues projetées, échelle, cotes (lecture).
     Op("drawing_views", Req(optional={"scale": float, "hidden": bool})),
     # La feuille de l'écran en DXF (entités de app/drawingsheet.js).
