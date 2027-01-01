@@ -29,7 +29,7 @@ import { installMeasure } from "./measure.js";
 import { VIEW_KEYS, VIEWS, installViewCube, isViewShortcut } from "./viewcube.js";
 import { installAssembly } from "./assembly.js";
 import { installGraphView } from "./graphview.js";
-import { paramLabel, paramLabels, installTree } from "./tree.js";
+import { configRowLabel, paramLabels, installTree } from "./tree.js";
 import { installPicking } from "./picking.js";
 import { installViewport } from "./viewport.js";
 import { installApi } from "./main/api.js";
@@ -2293,8 +2293,7 @@ async function openConfigTable() {
     icon: "configurations",
     title: t("Tableau des configurations"),
     groups: table.rows.map((row, i) => ({
-      label: row.param
-        ? `${row.label} · ${t(paramLabel(row.type_key, row.param)[0])}` : row.label,
+      label: configRowLabel(row),
       rows: table.names.map((name) => ({
         type: "number", key: `${i}|${name}`,
         label: name === table.active ? `${name} ✓` : name,

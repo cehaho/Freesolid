@@ -332,3 +332,10 @@ d'annulation (`engine/drivencreation.py`, selftests p540 à p542). Une
 équation retire la flèche de la vue, qui tire un nombre. Restent en
 nombres : les points de contrôle d'une forme libre, la position d'un
 perçage, une courbe 3D et les fonctions d'un plugin.
+
+Une configuration retient aussi chaque cote pilotante d'une esquisse, sauf
+si une équation la tient. Le tableau la nomme par le nom qu'on lui a donné
+ou par son rang et son type ; les cotes d'une esquisse se posent ensemble
+(`engine/sketchconfig.py`). Une cote ajoutée après une configuration y
+garde sa valeur courante jusqu'à ce qu'on la change. Selftests p550 à
+p552. Les cotes d'une esquisse 3D n'y sont pas.

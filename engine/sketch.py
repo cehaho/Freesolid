@@ -370,6 +370,15 @@ class SketchMixin:
         sk.Geometry = geometry
         sk.Constraints = constraints
 
+    @staticmethod
+    def _dim_name(constraint):
+        """Le nom qu'on a donné à une cote ; ceux du décalage et des
+        configurations se taisent."""
+        from engine import sketchconfig, sketchoffset
+        name = constraint.Name or ""
+        return ("" if sketchoffset.is_internal_name(name)
+                or sketchconfig.is_internal_name(name) else name)
+
     def sketch_state(self, sketch):
         """Everything the client needs to draw the sketch.
 
@@ -432,8 +441,7 @@ class SketchMixin:
                                                      True)),
                              "offset": entry_offset,
                              "value": value,
-                             "name": "" if sketchoffset.is_internal_name(
-                                 constraint.Name) else constraint.Name or "",
+                             "name": self._dim_name(constraint),
                              "expr": exprs.get(cid, ""),
                              "geo": constraint.First})
         constraints = []
@@ -2129,6 +2137,7 @@ class SketchMixin:
                     # Le nom interne d'une cote de décalage tient le lien
                     # avec ses suiveuses : effacé à l'écran, il reste.
                     name = old_name
+                name = self._config_dim_name(sk, old_name, name)
                 if name != old_name:
                     sk.renameConstraint(idx, name)
                     sketchoffset.rename_followers(sk, old_name, name)
@@ -2210,8 +2219,7 @@ class SketchMixin:
                     constraint.Type, constraint.Type),
                 "geos": geos,
                 "refs": refs,
-                "name": "" if sketchoffset.is_internal_name(
-                    constraint.Name) else constraint.Name or "",
+                "name": self._dim_name(constraint),
             }
             if constraint.Type in ("Distance", "DistanceX", "DistanceY",
                                    "Radius", "Diameter", "Angle"):
