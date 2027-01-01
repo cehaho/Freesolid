@@ -112,6 +112,34 @@ class SketchShareMixin:
         else:
             self._set_profile_link(feature, sk)
 
+    def _check_thin_nested(self, feature):
+        """Paroi mince : FreeCAD décale mal des contours emboîtés pris
+        ensemble (bande des deux côtés, ou profil plein), sans rien dire."""
+        from engine.kernel import KernelError
+        chain, source = self._thin_chain(feature)
+        if not chain or getattr(source, "Shape", None) is None:
+            return
+        import Part
+        subs = self._binder_subs(chain[0])
+        if subs:
+            wires = [Part.Wire(group) for group in Part.sortEdges(
+                [e for s in subs for e in source.Shape.getElement(s).Edges])]
+        else:
+            wires = source.Shape.Wires
+        for outer in wires:
+            if not outer.isClosed():
+                continue
+            try:
+                face = Part.Face(Part.Wire(outer.Edges))
+            except Part.OCCError:
+                continue   # un fil qui se croise n'a pas d'intérieur
+            if any(other is not outer and other.Edges
+                   and face.isInside(other.Edges[0].valueAt(
+                       other.Edges[0].FirstParameter), 1e-6, False)
+                   for other in wires):
+                raise KernelError("paroi mince : ces contours sont l'un dans "
+                                  "l'autre, n'en choisissez qu'un")
+
     def _apply_contours(self, feature, contours):
         """Restreint le profil de ``feature`` aux contours ``contours``
         (index de fils) ; liste vide ou None : toute l'esquisse."""
@@ -143,6 +171,7 @@ class SketchShareMixin:
         if "Invalid" in (obj.State or ()):
             raise KernelError("ces contours ne donnent pas de profil "
                               "valide pour cette fonction")
+        self._check_thin_nested(obj)
         self._check_inside_left(obj)
         return self.get_tree()
 
@@ -170,13 +199,15 @@ class SketchShareMixin:
                               "les deux")
         active = self._body
         tree = method(*args, **kwargs)
-        if contours:
+        if contours or kwargs.get("thin"):
             try:
                 # La fonction faite, pas la cavité cachée qui la suit.
                 tip = self._thin_owner(self._require_body().Tip)
-                self._apply_contours(tip, contours)
-                self._recompute()
-                self._check_inside_left(tip)
+                if contours:
+                    self._apply_contours(tip, contours)
+                    self._recompute()
+                    self._check_inside_left(tip)
+                self._check_thin_nested(tip)
             except Exception:
                 # La transaction défait la fonction : le corps actif aussi.
                 self._body = active

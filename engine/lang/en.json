@@ -790,6 +790,7 @@
  "l'esquisse des zones n'existe plus": "the sketch of these regions no longer exists",
  "{} : La zone choisie n'existe plus dans l'esquisse. Modifiez la fonction et choisissez-la de nouveau.": "{}: The chosen region no longer exists in the sketch. Edit the feature and choose it again.",
  "capture refusée : {} n'extrude que des zones de son esquisse": "capture refused: {} only extrudes regions of its sketch",
+ "paroi mince : ces contours sont l'un dans l'autre, n'en choisissez qu'un": "thin wall: these contours are nested, choose only one",
  "ces contours ne donnent pas de profil valide pour cette fonction": "these contours do not make a valid profile for this feature",
  "calque invalide": "invalid layer",
  "un calque a besoin d'un nom": "a layer needs a name",

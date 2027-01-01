@@ -457,10 +457,11 @@ de vanne à brides, une poulie clavetée, un arbre M12.
 | 135 | Enlèvement parti du mauvais côté : rien n'est enlevé, « À jour. » | **Corrigé** : refusé à la création, le message dit d'inverser la direction (selftest p582). |
 | 136 | Paroi mince avec une partie seulement des contours : « cette fonction n'a pas d'esquisse pour profil ». | **Corrigé**, à la réédition aussi (selftest p581). |
 | 137 | Perçage sur une face inclinée : pas de champs de position. | **Corrigé** : deux coordonnées, la troisième suit la pente (selftest p583). |
+| 138 | Paroi mince sur deux contours l'un dans l'autre, pris ensemble : pièce pleine vers l'intérieur, bande des deux côtés vers l'extérieur, sans message. | **Corrigé** : refusé, le message dit de n'en choisir qu'un (selftest p584). |
 
 Restent : le décalé d'un contour à ellipses est bloqué, sans cote qui le
 pilote. Une cote changée après coup qui met un enlèvement à vide n'est pas
-signalée. Une paroi mince vers l'intérieur, sur deux contours emboîtés à la
-fois, donne une pièce pleine sans message. « Décaler » refuse les arêtes
-restées liées à la pièce. Manquent : filetage extérieur, perçage sur une face
-ronde, lèvre et gorge. Non essayé : Windows.
+signalée, ni une esquisse changée après coup qui emboîte les contours d'une
+paroi mince. « Décaler » refuse les arêtes restées liées à la pièce. Manquent :
+filetage extérieur, perçage sur une face ronde, lèvre et gorge. Non essayé :
+Windows.

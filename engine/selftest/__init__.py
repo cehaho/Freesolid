@@ -446,6 +446,7 @@ def _etapes():
         defauts.p581_paroi_mince_et_contours,
         defauts.p582_enlevement_a_vide,
         defauts.p583_percage_face_inclinee,
+        defauts.p584_mince_contours_emboites,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

@@ -107,8 +107,13 @@ def p581_paroi_mince_et_contours(self, mark, report, etat):
         edited = _run(self, "set_params", feature=pad.Name,
                       values={"thin": thin})
         good.append(edited.get("ok") and _near(_shape(self).Volume, small))
-        self.set_profile_contours(pad.Name, [])
-        good.append(self._profile_entry(pad)["used"] == [0, 1])
+        # Les deux, l'un dans l'autre : refusé, rien ne change.
+        both = _run(self, "set_profile_contours", feature=pad.Name,
+                    contours=[])
+        good.append(not both.get("ok") and "l'un dans l'autre"
+                    in str(both.get("error"))
+                    and self._profile_entry(pad)["used"] == [1]
+                    and _near(_shape(self).Volume, small))
     # Un cercle choisi parmi d'autres garde son côté ; extrémités fermées.
     for plane in ("XY", "XZ"):
         self.new_part("Cercle mince")
@@ -174,3 +179,37 @@ def p583_percage_face_inclinee(self, mark, report, etat):
     report["p583_percage_incline"] = (
         all(_near(a, b) for a, b in zip(point, (16, 4, 31)))
         and _shape(self).isValid())
+
+
+def p584_mince_contours_emboites(self, mark, report, etat):
+    mark("p584: paroi mince, contours emboîtés refusés, séparés admis")
+    good = []
+    thin = {"type": "un", "thickness": 1}
+    nested = ((0, 0, 40, 30), (5, 5, 35, 25))
+    for more in ({}, {"reversed": True}, {"type": "milieu"},
+                 {"type": "deux", "thickness2": 2}, {"caps": 1}):
+        self.new_part("Emboîtés")
+        sk = _rectangles(self, *nested)
+        both = _run(self, "add_pad", length=5, sketch=sk,
+                    thin=dict(thin, **more))
+        good.append(not both.get("ok")
+                    and "l'un dans l'autre" in str(both.get("error"))
+                    and _shape(self).isNull())
+    # Un plein à trou devient mince : un contour d'abord, comme le panneau.
+    self.add_pad(5, sketch=sk)
+    pad = self._require_body().Tip
+    full = _run(self, "set_params", feature=pad.Name, values={"thin": thin})
+    good.append(not full.get("ok") and _near(_shape(self).Volume, 3000))
+    self.set_profile_contours(pad.Name, [0])
+    edited = _run(self, "set_params", feature=pad.Name,
+                  values={"thin": thin})
+    good.append(edited.get("ok")
+                and _near(_shape(self).Volume, 5 * (42 * 32 - 1200)))
+    for reverse, area in ((False, 188), (True, 172)):
+        self.new_part("Séparés")
+        _rectangles(self, (0, 0, 40, 30), (50, 0, 60, 10))
+        self.add_pad(5, thin=dict(thin, reversed=reverse))
+        good.append(_near(_shape(self).Volume, 5 * area))
+    report["p584_mince_emboites"] = all(good)
+    if not all(good):
+        report["p584_detail"] = str(good)

@@ -1032,6 +1032,7 @@ class SolidsMixin:
         if "Invalid" in (obj.State or ()) or obj.Shape.isNull():
             raise KernelError("la paroi mince ne se construit pas sur ce "
                               "profil")
+        self._check_thin_nested(obj)
         return self.get_tree()
 
     def _remove_all(self, objects):

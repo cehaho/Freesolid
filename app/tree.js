@@ -3135,9 +3135,25 @@ export function installTree(ctx) {
     ];
   }
 
+  /** Les contours cochés d'une réédition : null si rien n'a changé, liste
+   *  vide s'ils sont tous pris ; `undefined` si aucun n'est coché. */
+  function changedContours(feature, v) {
+    const profile = feature.profile;
+    if (!(profile?.count > 1) || zonesOf(v).length) return null;
+    const chosen = checkedContours(v, profile.count)
+      ?? [...Array(profile.count).keys()];
+    if (!chosen.length) return undefined;
+    const same = chosen.length === profile.used.length
+      && chosen.every((i) => profile.used.includes(i));
+    if (same) return null;
+    return chosen.length === profile.count ? [] : chosen;
+  }
+
   /** L'aperçu d'une réédition : les zones, tant que rien d'autre n'a
-   *  changé, sinon les paramètres. */
+   *  changé, sinon les paramètres. Rien pour une paroi mince dont les
+   *  contours changent : le moteur jugerait ceux d'avant. */
   function editPreview(feature, v, values) {
+    if (v.thin && changedContours(feature, v) !== null) return null;
     const zones = feature.profile && changedZones(v, feature.profile.zones);
     return zones && !Object.keys(values ?? {}).length
       ? { op: "set_profile_zones", params: { feature: feature.name, zones } }
@@ -3146,22 +3162,16 @@ export function installTree(ctx) {
 
   /** OK d'une réédition : les zones, les paramètres, puis les contours
    *  s'ils ont changé — chacun son appel, l'arbre suit. Les zones
-   *  d'abord : perdues, elles tiennent la fonction en erreur. Vrai si un
-   *  appel part. */
+   *  d'abord : perdues, elles tiennent la fonction en erreur. Une paroi
+   *  mince veut ses contours avant : emboîtés, elle les refuse. Vrai si
+   *  un appel part. */
   function applyEdit(feature, v, values) {
     const profile = feature.profile;
-    let contours = null;
     const zones = profile ? changedZones(v, profile.zones) : null;
-    if (profile?.count > 1 && !zonesOf(v).length) {
-      const chosen = checkedContours(v, profile.count)
-        ?? [...Array(profile.count).keys()];
-      if (!chosen.length) {
-        say(t("Contours : cochez au moins un contour"), true);
-        return false;
-      }
-      const same = chosen.length === profile.used.length
-        && chosen.every((i) => profile.used.includes(i));
-      if (!same) contours = chosen.length === profile.count ? [] : chosen;
+    const contours = changedContours(feature, v);
+    if (contours === undefined) {
+      say(t("Contours : cochez au moins un contour"), true);
+      return false;
     }
     const hasValues = Object.keys(values ?? {}).length > 0;
     if (!hasValues && contours === null && zones === null) return false;
@@ -3172,13 +3182,15 @@ export function installTree(ctx) {
         tree = await call("set_profile_zones",
           { feature: feature.name, zones });
       }
+      const steps = [];
       if (hasValues) {
-        tree = await call("set_params", { feature: feature.name, values });
+        steps.push(["set_params", { feature: feature.name, values }]);
       }
       if (contours !== null) {
-        tree = await call("set_profile_contours",
-          { feature: feature.name, contours });
+        steps[v.thin ? "unshift" : "push"](["set_profile_contours",
+          { feature: feature.name, contours }]);
       }
+      for (const [op, params] of steps) tree = await call(op, params);
       return tree;
     })();
     settleEdit(feature, v, edited);
