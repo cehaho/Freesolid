@@ -25,7 +25,7 @@ import {
   FEATURES, removalCandidates, removalItem, removalMatch,
 } from "./features.js";
 import { installContextMenu } from "./contextmenu.js";
-import { installMeasure } from "./measure.js";
+import { installMeasure, measureKey } from "./measure.js";
 import { VIEW_KEYS, VIEWS, installViewCube, isViewShortcut } from "./viewcube.js";
 import { installAssembly } from "./assembly.js";
 import { installGraphView } from "./graphview.js";
@@ -62,6 +62,7 @@ import { installOccurrences } from "./occurrences.js";
 import { installCommandSearch, installShortcutBar } from "./shortcutbar.js";
 import { installFileDialog, nativeFileDialog } from "./filedialog.js";
 import { rememberRecent } from "./welcome.js";
+import { installClosing } from "./closing.js";
 import {
   SELECT_KINDS, filterActive,
   nudgeView, readReverseWheel, readSelectFilter, readZoomToCursor,
@@ -165,6 +166,8 @@ const panel = createPropertyPanel({
     ctx.occurrences?.setPicks(items);
   },
   onToggle: () => {
+    // Une commande s'ouvre : les clics de la vue sont pour elle.
+    if (panel.active) ctx.stopMeasure?.();
     updateConfirmCorner();
     updateTreeFlyout();
     ctx.managerTabs?.sync();
@@ -382,6 +385,7 @@ function showThreadLines(data) {
 
 function showMesh(mesh) {
   ctx.handles?.hide(); // la géométrie change : la poignée ne vaut plus
+  ctx.resetMeasure?.();
   detachMesh(partMesh);
   for (const extra of [...othersMeshes, ...othersEdges]) detachMesh(extra);
   othersMeshes = [];
@@ -633,7 +637,8 @@ function repaintEdges() {
   if (!partEdges) return;
   partEdges.geometry.groups.forEach((g, i) => {
     const id = edgeGroups[i].edgeId;
-    g.materialIndex = selectedEdges.has(id) ? 2
+    g.materialIndex = selectedEdges.has(id)
+      || ctx.measuredKeys?.has(measureKey("edge", id)) ? 2
       : (i === hoveredEdgeGroup ? 1 : 0);
   });
 }
@@ -1393,7 +1398,7 @@ document.addEventListener("keydown", (event) => {
     pendingFeature = null;
     cancelPlanePick();
   } else if (event.key === "Escape" && measuring) {
-    cancelMeasure();
+    ctx.stopMeasure();
   } else if (event.key === "Escape"
       && !document.getElementById("script-trust")?.hidden) {
     event.preventDefault();
@@ -1643,6 +1648,7 @@ document.addEventListener("freesolid:sketch-selection", (event) => {
 /** Barre d'état : ce qu'on édite (esquisse, assemblage ou pièce). */
 function updateEditMode() {
   const editing = sketchMode.editing;
+  if (editing || assemblyState) ctx.stopMeasure?.();
   const label = (name) => {
     const items = (lastTree?.features ?? []).flatMap(
       (f) => [f, ...(f.children ?? [])]);
@@ -1715,6 +1721,7 @@ const settingsDialog = createSettingsDialog({
   doc: document,
   win: window,
   call,
+  mayQuit: (options) => ctx.mayQuit(options),
   stores: {
     ribbonLabels: { read: readRibbonLabels, apply: applyRibbonLabels },
     reverseWheel: { read: () => readReverseWheel(localStore), apply: setReverseWheel },
@@ -2530,8 +2537,8 @@ document.getElementById("btn-equations")
 let measuring = false;
 
 Object.assign(ctx, { call, say, panel });
-const { onMeasurePointerUp, cancelMeasure } = installMeasure(ctx);
-ctx.onMeasurePointerUp = onMeasurePointerUp;
+ctx.repaintOtherBodies = repaintOtherBodies;
+Object.assign(ctx, installMeasure(ctx));
 
 document.getElementById("btn-sketch").addEventListener("click", () =>
   featureCommand(async () => {
@@ -2666,9 +2673,18 @@ document.getElementById("btn-save-bodies").addEventListener("click", () =>
 async function openDocument(path) {
   if (!path) return;
   if (!(await mayDiscard())) return;
+  await adoptDocument(call("open_part", { path }), (tree, opened) => {
+    rememberRecent(localStore, path);
+    return opened;
+  });
+}
+
+/** Affiche le document que le moteur vient d'ouvrir (`opening`, son arbre).
+ *  `describe(arbre, texte)` donne le message, à partir du texte habituel. */
+async function adoptDocument(opening, describe) {
   const gen = ++viewGen;
   try {
-    const tree = await call("open_part", { path });
+    const tree = await opening;
     if (gen !== viewGen) return;
     if (tree.assembly) {
       assemblyState = tree;
@@ -2686,9 +2702,8 @@ async function openDocument(path) {
           { n: tree.relinked })
         : "";
       const broken = returnProblems({ broken: tree.broken });
-      say([t("Assemblage ouvert.") + found + lost, broken]
+      say([describe(tree, t("Assemblage ouvert.")) + found + lost, broken]
         .filter(Boolean).join(" "), Boolean(lost || broken));
-      rememberRecent(localStore, path);
       return;
     }
     // Les pièces insérées dont le fichier a changé se relisent d'abord.
@@ -2697,7 +2712,6 @@ async function openDocument(path) {
     renderTree(followed.tree);
     await updateViewport(gen);
     if (gen !== viewGen) return;
-    rememberRecent(localStore, path);
     const opened = tree.imported_solids > 1
       ? t("Importé — {n} solides, chacun base de son propre corps.",
         { n: tree.imported_solids })
@@ -2718,7 +2732,7 @@ async function openDocument(path) {
     const inserts = followMessage(followed, t);
     // Le fichier relu a pu ôter des arêtes à une fonction : on le dit.
     const lost = newTreeProblem(tree, followed.tree);
-    const said = [opened + skipped + fromPart, inserts.text, lost]
+    const said = [describe(tree, opened) + skipped + fromPart, inserts.text, lost]
       .filter(Boolean).join(" ");
     if (lost) sayUntilAck(said);
     else say(said, inserts.problem);
@@ -2863,12 +2877,17 @@ Object.assign(ctx, {
 });
 installPluginHost(ctx);
 
+// Fermer la fenêtre de bureau : enregistrer d'abord, si on le veut.
+ctx.mayQuit = installClosing({
+  doc: document, win: window, call, save: () => saveDocument(),
+});
+
 // ---------- boot ----------
 // Le corps est dans main/boot.js.
 Object.assign(ctx, {
   call, say, localStore, refresh, updateViewport, renderTree, clearFeatureDims,
   openDocument, showTab, bindFeature, showAssemblyMeshes, renderAssemblyTree,
-  mayDiscard,
+  mayDiscard, adoptDocument,
 });
 // Ouvrir la pièce d'un composant : le corps est dans opencomponent.js.
 Object.assign(ctx, { cameraState, applyCameraState });

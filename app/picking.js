@@ -5,6 +5,7 @@
 import { t } from "./i18n.js";
 import { eventToNdc, ndcToScreen, onLabel } from "./screen.js";
 import { snapFacePoint } from "./pointsnap.js";
+import { measureKey } from "./measure.js";
 import { coordsText, measureText } from "./statusbar.js";
 import {
   boxMode, isDrag, normalizeRect, pickInBox, pickMeshesInBox,
@@ -248,7 +249,9 @@ export function installPicking(ctx) {
         const group = mesh.userData.groups[i];
         const whole = wholeHover(name, group) ? 1
           : pickedBody(name, group)
-            || ctx.pickedOtherFaces?.has(`${name}:${group.faceId}`) ? 2 : null;
+            || ctx.pickedOtherFaces?.has(`${name}:${group.faceId}`)
+            || ctx.measuredKeys?.has(measureKey("face", group.faceId, name))
+            ? 2 : null;
         g.materialIndex = whole ?? (mine && i === hover.faceGroup ? 1
           : (group.baseIndex ?? 0));
       });
@@ -256,9 +259,10 @@ export function installPicking(ctx) {
     for (const lines of ctx.othersEdges) {
       const mine = hover?.name === lines.userData.body.name;
       lines.geometry.groups.forEach((g, i) => {
-        const key = `${lines.userData.body.name}:${
-          lines.userData.groups[i].edgeId}`;
-        g.materialIndex = ctx.pickedOtherEdges?.has(key) ? 2
+        const { name } = lines.userData.body;
+        const id = lines.userData.groups[i].edgeId;
+        g.materialIndex = ctx.pickedOtherEdges?.has(`${name}:${id}`)
+          || ctx.measuredKeys?.has(measureKey("edge", id, name)) ? 2
           : mine && i === hover.edgeGroup ? 1 : 0;
       });
     }
@@ -565,7 +569,8 @@ export function installPicking(ctx) {
           && wholeHover(ctx.hoveredBody.name, ctx.meshGroups[i]))
           || i === ctx.hoveredGroup;
         const picked = (active && pickedBody(active, ctx.meshGroups[i]))
-          || ctx.pickedFaces?.has(ctx.meshGroups[i].faceId);
+          || ctx.pickedFaces?.has(ctx.meshGroups[i].faceId)
+          || ctx.measuredKeys?.has(measureKey("face", ctx.meshGroups[i].faceId));
         g.materialIndex = isSelected ? 2 : hovered ? 1 : picked ? 2
           : (ctx.meshGroups[i].baseIndex ?? 0);
       });

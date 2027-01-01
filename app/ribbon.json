@@ -136,7 +136,7 @@
         {
           "libelle": "Évaluer",
           "boutons": [
-            {"id": "ribbon-measure", "relais": "btn-measure", "titre": "Mesurer — distance entre deux faces ou arêtes", "icon": "measure", "libelle": "Mesurer"},
+            {"id": "ribbon-measure", "relais": "btn-measure", "titre": "Mesurer — diamètre, longueur, angle, distance, entraxe", "icon": "measure", "libelle": "Mesurer"},
             {"id": "ribbon-mass", "relais": "btn-evaluate", "titre": "Évaluer — volume, masse (densité), centre de gravité", "icon": "mass", "libelle": "Évaluer", "taille": "large"},
             {"id": "ribbon-equations", "relais": "btn-equations", "titre": "Équations — variables globales pour piloter cotes et fonctions", "icon": "equations", "libelle": "Équations"},
             {"id": "ribbon-drawing", "relais": "btn-drawing", "titre": "Mise en plan — Face / Dessus / Iso, cotes d'encombrement, coupe, export DXF", "icon": "drawing", "libelle": "Mise en plan"},
