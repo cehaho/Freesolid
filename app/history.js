@@ -37,6 +37,7 @@ export const STEP_LABELS = {
   set_param: "Modifier la fonction",
   set_params: "Modifier la fonction",
   set_profile_contours: "Contours du profil",
+  set_profile_zones: "Zones du profil",
   rename: "Renommer",
   set_variable: "Équations",
   delete_variable: "Équations",

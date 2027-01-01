@@ -59,6 +59,7 @@ import {
 import { installGestures } from "./gestures.js";
 import { installHandles } from "./handles.js";
 import { installOccurrences } from "./occurrences.js";
+import { installSketchZones } from "./sketchzones.js";
 import { installCommandSearch, installShortcutBar } from "./shortcutbar.js";
 import { installFileDialog, nativeFileDialog } from "./filedialog.js";
 import { rememberRecent } from "./welcome.js";
@@ -164,6 +165,7 @@ const panel = createPropertyPanel({
     setSelectedBoundaries(items);
     setPickedBodies(items);
     ctx.occurrences?.setPicks(items);
+    ctx.sketchZones?.sync(panel.sketchZoneRow(), items);
   },
   onToggle: () => {
     // Une commande s'ouvre : les clics de la vue sont pour elle.
@@ -2218,6 +2220,7 @@ installGestures(ctx);
 // Avant la flèche : un point d'occurrence posé dessous prend le clic.
 ctx.occurrences = installOccurrences(ctx);
 ctx.handles = installHandles(ctx);
+ctx.sketchZones = installSketchZones(ctx);
 
 // Axes, points et repères : panneaux du ruban, dessin à chaque arbre.
 Object.assign(ctx, { currentSelection, featureCommand });

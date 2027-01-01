@@ -347,7 +347,8 @@ class ExtrudeAxisMixin:
                     changed = self._place_pull(obj, line) or changed
                 if frame is not None:
                     changed = self._shape_inside(obj, frame) or changed
-                self._frozen_failures.pop(obj.Name, None)
+                if self._zone_frame(obj) is None:   # sinon, c'est elle qui dit
+                    self._frozen_failures.pop(obj.Name, None)
             except Exception as exc:  # noqa: BLE001
                 self._frozen_fail(obj, exc)
         return changed

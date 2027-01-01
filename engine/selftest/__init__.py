@@ -79,6 +79,7 @@ def _etapes():
         repetitions,
         revolution,
         surfaces,
+        zones,
     )
     return (
         document.ping,
@@ -431,6 +432,11 @@ def _etapes():
         corps_partout.p483_remplir_de_corps,
         corps_partout.p484_enregistrer_les_corps,
         document.p520_copie_de_secours,
+        zones.p530_zones_d_esquisse,
+        zones.p531_zones_suivent_l_esquisse,
+        zones.p532_zones_des_autres_fonctions,
+        zones.p533_zones_gardees,
+        zones.p534_zones_et_equations,
         cotes_configurees.p550_cotes_d_esquisse_par_configuration,
         cotes_configurees.p551_cotes_d_esquisse_retouchees,
         cotes_configurees.p552_cotes_d_esquisse_et_reste_de_la_piece,

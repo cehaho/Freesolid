@@ -94,6 +94,7 @@ class SketchShareMixin:
             names = [name for i in chosen for name in wires[i]["edges"]]
         if getattr(feature, self._LOFT_TURNED, False):
             self._turn_loft(feature, False)
+        self._drop_zones(feature)
         copy = self._profile_copy_of(feature)
         if copy is not None:
             copy.Support = [(sk, tuple(names) or ("",))]
@@ -128,11 +129,16 @@ class SketchShareMixin:
             return None
         return {"sketch": sk.Name, "count": len(wires),
                 "used": contour_groups([w["edges"] for w in wires], subs),
-                "sizes": [w["size"] for w in wires]}
+                "sizes": [w["size"] for w in wires],
+                "zones": self._zones_used(obj)}
 
     # ---------- création avec contours choisis ----------
 
     def _with_contours(self, method, contours, *args, **kwargs):
+        if contours and kwargs.get("zones"):
+            from engine.kernel import KernelError
+            raise KernelError("choisissez des contours ou des zones, pas "
+                              "les deux")
         active = self._body
         tree = method(*args, **kwargs)
         if contours:

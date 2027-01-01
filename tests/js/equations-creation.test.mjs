@@ -17,6 +17,8 @@ const rowsOf = (groups) => groups.flatMap((group) => group.rows ?? []);
 /** Une zone remplie d'un choix qui convient à tout genre. */
 function picked(row) {
   const kind = (row.accepts ?? ["face"])[0];
+  // Des zones d'esquisse excluent la paroi mince : vide, le profil entier.
+  if (kind === "zone") return { kind, items: [] };
   if (row.edgeSet || kind === "edges") {
     return { kind: "edges", edges: [3, 4], faces: [] };
   }

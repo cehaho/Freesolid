@@ -23,6 +23,8 @@ OPS = (
        no_replay="l'esquisse se copie, elle ne se reconstitue pas"),
                                        # optional: face (id) to attach
     Op("sketch_contours", Req(("sketch", str))),  # lecture
+    Op("sketch_zones", Req(("sketch", str))),
+                                       # lecture : zones entre les traits
     # M2 — sketch editing. Geometry travels in sketch-local 2D; the state
     # carries the placement matrix that positions it in 3D.
     Op("sketch_start", undo=True),     # optional: face | plane (XY|XZ|YZ) | datum (nom)

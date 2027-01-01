@@ -31,7 +31,7 @@ import {
   sweepEditValues, sweepOptionGroups, sweepProblem, sweepProfileRows, sweptPick,
   holeEditInitial, holeEditValues, holeGroups, shellEditGroups,
   shellEditValues, shellOpeningValues,
-  checkedContours, contourRows, vertexChamferEditValues, vertexChamferPick,
+  checkedContours, contourGroup, vertexChamferEditValues, vertexChamferPick,
   vertexChamferPointValues, vertexChamferRow, vertexChamferRows,
   ribEditValues, ribGroups,
   REMOVE_BODIES_NOTE, removeBodiesGroups, removeBodiesParams,
@@ -62,6 +62,7 @@ import { isGraphFeature, isRepeatFeature } from "./graph.js";
 import {
   sketchFaceValues, sketchPlaneChoice, sketchPlaneOptions, sketchPlaneValues,
 } from "./sketchplane.js";
+import { changedZones, zoneGroup, zonesOf } from "./sketchzones.js";
 import { FILE_STATES } from "./insertedparts.js";
 import { featureEditor, isFrozen, surfaceEditor } from "./editkind.js";
 import {
@@ -2656,9 +2657,7 @@ export function installTree(ctx) {
     const preview = (v, how) => {
       const values = build(v);
       schedulePreview(values
-        ? { op: "set_params",
-            params: { feature: feature.name, values } }
-        : null, how);
+        ? editPreview(feature, v, values) : null, how);
     };
     panel.open({
       icon: TREE_ICONS[feature.type_key] ?? "revolve",
@@ -2716,9 +2715,7 @@ export function installTree(ctx) {
     const preview = (v, how) => {
       const values = build(v);
       schedulePreview(values
-        ? { op: "set_params",
-            params: { feature: feature.name, values } }
-        : null, how);
+        ? editPreview(feature, v, values) : null, how);
       return values;
     };
     // Comme à la création : la ligne « Profil » et l'œil de l'aperçu.
@@ -3123,20 +3120,39 @@ export function installTree(ctx) {
     pick?.select?.();
   }
 
-  /** Groupe « Contours » d'une fonction dont l'esquisse en a plusieurs. */
+  /** Les genres qui prennent des zones de leur esquisse. */
+  const ZONE_KEYS = ["pad", "pocket", "revolution", "groove"];
+
+  /** Groupes « Contours », d'une fonction dont l'esquisse en a plusieurs,
+   *  et « Zones d'esquisse ». */
   function contourGroups(feature) {
     const profile = feature.profile;
-    if (!(profile?.count > 1)) return [];
-    return [{ label: t("Contours"),
-              rows: contourRows(profile.sizes, profile.used) }];
+    return [
+      ...(profile?.count > 1
+        ? [contourGroup(profile.sizes, profile.used)] : []),
+      ...(profile && ZONE_KEYS.includes(feature.type_key)
+        ? [zoneGroup(profile.sketch, profile.zones)] : []),
+    ];
   }
 
-  /** OK d'une réédition : les paramètres, puis les contours s'ils ont
-   *  changé — chacun son appel, l'arbre suit. Vrai si un appel part. */
+  /** L'aperçu d'une réédition : les zones, tant que rien d'autre n'a
+   *  changé, sinon les paramètres. */
+  function editPreview(feature, v, values) {
+    const zones = feature.profile && changedZones(v, feature.profile.zones);
+    return zones && !Object.keys(values ?? {}).length
+      ? { op: "set_profile_zones", params: { feature: feature.name, zones } }
+      : { op: "set_params", params: { feature: feature.name, values } };
+  }
+
+  /** OK d'une réédition : les zones, les paramètres, puis les contours
+   *  s'ils ont changé — chacun son appel, l'arbre suit. Les zones
+   *  d'abord : perdues, elles tiennent la fonction en erreur. Vrai si un
+   *  appel part. */
   function applyEdit(feature, v, values) {
     const profile = feature.profile;
     let contours = null;
-    if (profile?.count > 1) {
+    const zones = profile ? changedZones(v, profile.zones) : null;
+    if (profile?.count > 1 && !zonesOf(v).length) {
       const chosen = checkedContours(v, profile.count)
         ?? [...Array(profile.count).keys()];
       if (!chosen.length) {
@@ -3148,9 +3164,14 @@ export function installTree(ctx) {
       if (!same) contours = chosen.length === profile.count ? [] : chosen;
     }
     const hasValues = Object.keys(values ?? {}).length > 0;
-    if (!hasValues && contours === null) return false;
+    if (!hasValues && contours === null && zones === null) return false;
     const edited = (async () => {
       let tree = null;
+      // Des contours cochés prennent la place des zones d'eux-mêmes.
+      if (zones !== null && (zones.length || contours === null)) {
+        tree = await call("set_profile_zones",
+          { feature: feature.name, zones });
+      }
       if (hasValues) {
         tree = await call("set_params", { feature: feature.name, values });
       }
@@ -3643,8 +3664,8 @@ export function installTree(ctx) {
         // l'ouverture : sans changement, il montre la fonction telle
         // qu'elle est.
         onChange: (v, how) => {
-          schedulePreview({ op: "set_params",
-            params: { feature: feature.name, values: collectChanged(v) } }, how);
+          schedulePreview(
+            editPreview(feature, v, collectChanged(v)), how);
           depth?.update(v);
         },
         onClose: () => depth?.close(),
