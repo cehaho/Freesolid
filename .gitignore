@@ -17,3 +17,4 @@ scripts/lint/node_modules/
 # Les plugins vivent dans leur propre dépôt (plugins/README.md).
 /plugins/*
 !/plugins/README.md
+desktop/src-tauri/windows/hooks-test.exe

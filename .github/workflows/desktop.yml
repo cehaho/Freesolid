@@ -38,3 +38,27 @@ jobs:
         run: |
           node -e "const s=require('fs').readFileSync('desktop/ui/index.html','utf8');
                    new Function(s.match(/<script>([\s\S]*)<\/script>/)[1]);"
+
+  # Le raccourci du menu Démarrer ne peut s'essayer que sous Windows.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Tests du crate FreeCAD
+        working-directory: desktop/src-tauri
+        run: cargo test --locked -p freesolid-freecad
+      # Le NSIS que Tauri télécharge pour construire l'installeur.
+      - name: Installeur d'essai du crochet
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip -OutFile $env:RUNNER_TEMP/nsis.zip
+          if ((Get-FileHash $env:RUNNER_TEMP/nsis.zip).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'empreinte de NSIS inattendue' }
+          Expand-Archive $env:RUNNER_TEMP/nsis.zip $env:RUNNER_TEMP/nsis
+          & $env:RUNNER_TEMP/nsis/nsis-3.13/makensis.exe -V2 desktop/src-tauri/windows/hooks-test.nsi
+      - name: Retrait du raccourci à la désinstallation
+        shell: pwsh
+        run: ./desktop/src-tauri/windows/hooks-test.ps1 -Exe ./desktop/src-tauri/windows/hooks-test.exe
