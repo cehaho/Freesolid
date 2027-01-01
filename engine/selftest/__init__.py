@@ -188,6 +188,7 @@ def _etapes():
         document.p53_commentaires_proprietes_historique,
         document.p54_masquer_corps_surface,
         document.p55_desactiver_fonction,
+        document.p560_mesurer_cotes,
         esquisse.p56_changer_plan_esquisse,
         fonctions.p57_chanfrein_sommet,
         fonctions.p58_chaine_tangente_boucle,

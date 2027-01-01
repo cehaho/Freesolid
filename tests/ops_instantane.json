@@ -107,7 +107,7 @@
   "make_drawing": {"requis": ["path"], "types": [["path", "str"]], "optionnels": []},
   "mass_properties": {"requis": [], "types": [], "optionnels": []},
   "material_library": {"requis": [], "types": [], "optionnels": []},
-  "measure": {"requis": ["a_kind", "a_id", "b_kind", "b_id"], "types": [["a_kind", "str"], ["a_id", "int"], ["b_kind", "str"], ["b_id", "int"]], "optionnels": []},
+  "measure": {"requis": ["a_kind", "a_id"], "types": [["a_kind", "str"], ["a_id", "int"]], "optionnels": [["b_kind", "str"], ["b_id", "int"], ["a_body", "str"], ["b_body", "str"]]},
   "move_component": {"requis": ["component"], "types": [["component", "str"]], "optionnels": []},
   "move_components": {"requis": ["moves"], "types": [["moves", "list"]], "optionnels": []},
   "new_assembly": {"requis": [], "types": [], "optionnels": []},

@@ -1161,33 +1161,48 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             "material": material["name"] if material else None,
         }
 
-    def measure(self, a_kind, a_id, b_kind, b_id):
-        """Distance minimale entre deux éléments (faces ou arêtes)."""
-        body = self._require_body()
-        shape = getattr(body, "Shape", None)
-        if shape is None:
-            raise KernelError("pas de forme à mesurer")
+    def measure(self, a_kind, a_id, b_kind=None, b_id=None, a_body=None,
+                b_body=None):
+        """Les cotes d'une face ou d'une arête (``a``) et, avec une seconde,
+        les siennes (``b``) et ce qui les sépare : ``distance`` la plus
+        courte, angle, entraxe (``measuring.relate``). ``a_body``,
+        ``b_body`` : le corps de l'élément, sinon le corps actif."""
+        from .measuring import describe_edge, describe_face, relate
+        describe = {"face": describe_face, "edge": describe_edge}
 
-        def sub(kind, index):
-            if kind == "face":
-                sequence = shape.Faces
-            elif kind == "edge":
-                sequence = shape.Edges
-            else:
+        def sub(kind, index, name):
+            if kind not in describe:
                 raise KernelError(
                     "élément inconnu « {} » — face ou edge".format(kind))
+            if name is None:
+                body = self._require_body()
+            else:
+                body = self._require_doc().getObject(str(name))
+                if body is None or body.TypeId != "PartDesign::Body":
+                    raise KernelError("corps inconnu : {}".format(name))
+            shape = getattr(body, "Shape", None)
+            if shape is None:
+                raise KernelError("pas de forme à mesurer")
+            sequence = shape.Faces if kind == "face" else shape.Edges
             index = int(index)
             if index < 0 or index >= len(sequence):
                 raise KernelError("{} {} inexistant".format(kind, index))
             return sequence[index]
 
-        first = sub(str(a_kind), a_id)
-        second = sub(str(b_kind), b_id)
+        first = sub(str(a_kind), a_id, a_body)
+        second = None
+        if b_kind is not None or b_id is not None:
+            second = sub(str(b_kind), -1 if b_id is None else b_id, b_body)
         try:
-            distance = float(first.distToShape(second)[0])
+            found, a_ref = describe[str(a_kind)](first)
+            result = {"a": found}
+            if second is not None:
+                result["b"], b_ref = describe[str(b_kind)](second)
+                result["distance"] = float(first.distToShape(second)[0])
+                result.update(relate(a_ref, b_ref))
         except Exception as exc:  # noqa: BLE001
-            raise KernelError(_explain(exc))
-        return {"distance": distance}
+            raise KernelError(_explain(exc)) from exc
+        return result
 
     def _current_tree(self):
         """Part tree or assembly tree, whichever mode the document is in."""
