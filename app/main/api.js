@@ -11,8 +11,18 @@ const STATUS_FADE_MS = 6000;
 export function installApi(ctx) {
   const { statusEl } = ctx;
 
+  /** POST /api ; le moteur arrêté se dit, au lieu du message du navigateur. */
+  async function request(init) {
+    try {
+      return await fetch("/api", init);
+    } catch {
+      throw new Error(t("Le moteur ne répond plus. Relancez FreeSolid : "
+        + "l'accueil proposera la dernière copie de votre travail."));
+    }
+  }
+
   async function call(op, params = {}, { confirmed = false } = {}) {
-    const response = await fetch("/api", {
+    const response = await request({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // La langue de l'interface part avec chaque requête : le moteur nomme

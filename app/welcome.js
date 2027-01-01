@@ -56,7 +56,7 @@ export function fileTitle(path) {
 /** Accueil et dialogue Nouveau. `hasDocument` décide si Échap peut fermer. */
 export function installWelcome(doc, {
   storage, onPart, onAssembly, onOpen, onRecent, hasDocument,
-  listTemplates, onTemplate,
+  listTemplates, onTemplate, renderRecovery,
 } = {}) {
   const welcome = doc.getElementById("welcome");
   const chooser = doc.getElementById("new-dialog");
@@ -88,6 +88,7 @@ export function installWelcome(doc, {
     if (!welcome) return;
     if (tip) tip.textContent = t(tipForDay(new Date()));
     renderRecent();
+    renderRecovery?.();
     welcome.hidden = false;
   }
 

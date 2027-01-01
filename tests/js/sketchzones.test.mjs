@@ -2,6 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+import { creationEquations } from "../../app/equations.js";
 import { FEATURES } from "../../app/features.js";
 import {
   changedZones, zoneItem, zoneGroup, zoneProblem, zonesOf,
@@ -50,5 +51,11 @@ describe("zones d'une esquisse", () => {
     const built = pad.build({ ...values, ...picked(2) }, ctx);
     assert.deepEqual(built.params.zones, [2]);
     assert.equal("contours" in built.params, false);
+    // Une équation dans la hauteur n'y change rien.
+    const { build } = creationEquations(pad.groups(ctx),
+      (v) => pad.build(v, ctx));
+    const driven = build({ ...values, ...picked(2), length: "2*Variables.L" });
+    assert.deepEqual(driven.params.zones, [2]);
+    assert.deepEqual(driven.params.length, { expr: "2*Variables.L" });
   });
 });

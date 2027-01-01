@@ -2,7 +2,7 @@
 
 Méthodes : kernel.py et les mixins files, equations, configs,
 templates, docprops, materials, treeorg, tree, clipboard, drawing,
-selectchain, selftest.
+selectchain, recovery, selftest.
 """
 
 from engine.ops._base import Op, Req
@@ -42,8 +42,9 @@ OPS = (
     Op("set_body_material", Req(("body", str), optional={
         "material": str, "density": float}), undo=True),
     Op("set_face_color", Req(("faces", list), "color"), undo=True),
-    Op("measure", Req(("a_kind", str), ("a_id", int),
-                      ("b_kind", str), ("b_id", int))),  # face|edge + id
+    Op("measure", Req(("a_kind", str), ("a_id", int), optional={
+        "b_kind": str, "b_id": int, "a_body": str, "b_body": str})),
+                                       # lecture : face|edge + id, un ou deux
     # La feuille à l'écran : vues projetées, échelle, cotes (lecture).
     Op("drawing_views", Req(optional={"scale": float, "hidden": bool})),
     # La feuille de l'écran en DXF (entités de app/drawingsheet.js).
@@ -81,6 +82,7 @@ OPS = (
                                        # valeur numérique OU expression
     # Paramétrique — variables globales (App::VarSet) et équations.
     Op("list_variables"),
+    Op("equation_value", Req(("text", str))),
     Op("set_variable", Req(("name", str), "value"), undo=True),
     Op("delete_variable", Req(("name", str)), undo=True),
     Op("rename", Req(("feature", str), ("label", str), optional={"solid": int}),
@@ -97,6 +99,11 @@ OPS = (
                               optional={"after": bool}), undo=True),
     Op("save_part", Req(("path", str))),
     Op("open_part", Req(("path", str))),
+    # Copies de secours d'une session interrompue (recovery.py).
+    Op("recovery_list"),               # lecture : ce qui n'a pas été enregistré
+    Op("recovery_open", Req(("copy", str))),
+    Op("recovery_delete", Req(("copy", str))),
+    Op("recovery_forget"),             # quitter sans enregistrer
     Op("list_dir", Req(optional={"path": str})),
                                        # dossier ; absent = dossier personnel
     Op("get_tree"),

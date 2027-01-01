@@ -50,12 +50,14 @@ from engine.componentpattern import ComponentPatternMixin
 from engine.jointdrive import JointDriveMixin
 from engine.mates import MatesMixin
 from engine.opencomponent import OpenComponentMixin
+from engine.recovery import RecoveryMixin
 from engine.savebodies import SaveBodiesMixin
 from engine.partbodies import PartBodiesMixin
 from engine.surfacefeat import SurfaceMixin
 from engine.graphfeat import GraphMixin
 from engine.files import FilesMixin
 from engine.driven import DrivenMixin
+from engine.drivencreation import DrivenCreationMixin, has_equations
 from engine.equations import EquationsMixin
 from engine.sketch import SketchMixin
 from engine.sketchdraw import SketchDrawMixin
@@ -357,7 +359,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchZonesMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchZonesMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, DrivenCreationMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, RecoveryMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -370,6 +372,8 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         # Modifié depuis le dernier « nouveau / ouvrir / enregistrer » :
         # le client demande confirmation avant de l'abandonner.
         self._modified = False
+        # Compte des changements : la copie de secours est-elle à jour ?
+        self._changes = 0
         # Langue de l'interface (posée par le serveur à chaque requête) :
         # les libellés que le noyau écrit dans le document la suivent.
         self.lang = "fr"
@@ -1167,33 +1171,48 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             "material": material["name"] if material else None,
         }
 
-    def measure(self, a_kind, a_id, b_kind, b_id):
-        """Distance minimale entre deux éléments (faces ou arêtes)."""
-        body = self._require_body()
-        shape = getattr(body, "Shape", None)
-        if shape is None:
-            raise KernelError("pas de forme à mesurer")
+    def measure(self, a_kind, a_id, b_kind=None, b_id=None, a_body=None,
+                b_body=None):
+        """Les cotes d'une face ou d'une arête (``a``) et, avec une seconde,
+        les siennes (``b``) et ce qui les sépare : ``distance`` la plus
+        courte, angle, entraxe (``measuring.relate``). ``a_body``,
+        ``b_body`` : le corps de l'élément, sinon le corps actif."""
+        from .measuring import describe_edge, describe_face, relate
+        describe = {"face": describe_face, "edge": describe_edge}
 
-        def sub(kind, index):
-            if kind == "face":
-                sequence = shape.Faces
-            elif kind == "edge":
-                sequence = shape.Edges
-            else:
+        def sub(kind, index, name):
+            if kind not in describe:
                 raise KernelError(
                     "élément inconnu « {} » — face ou edge".format(kind))
+            if name is None:
+                body = self._require_body()
+            else:
+                body = self._require_doc().getObject(str(name))
+                if body is None or body.TypeId != "PartDesign::Body":
+                    raise KernelError("corps inconnu : {}".format(name))
+            shape = getattr(body, "Shape", None)
+            if shape is None:
+                raise KernelError("pas de forme à mesurer")
+            sequence = shape.Faces if kind == "face" else shape.Edges
             index = int(index)
             if index < 0 or index >= len(sequence):
                 raise KernelError("{} {} inexistant".format(kind, index))
             return sequence[index]
 
-        first = sub(str(a_kind), a_id)
-        second = sub(str(b_kind), b_id)
+        first = sub(str(a_kind), a_id, a_body)
+        second = None
+        if b_kind is not None or b_id is not None:
+            second = sub(str(b_kind), -1 if b_id is None else b_id, b_body)
         try:
-            distance = float(first.distToShape(second)[0])
+            found, a_ref = describe[str(a_kind)](first)
+            result = {"a": found}
+            if second is not None:
+                result["b"], b_ref = describe[str(b_kind)](second)
+                result["distance"] = float(first.distToShape(second)[0])
+                result.update(relate(a_ref, b_ref))
         except Exception as exc:  # noqa: BLE001
-            raise KernelError(_explain(exc))
-        return {"distance": distance}
+            raise KernelError(_explain(exc)) from exc
+        return result
 
     def _current_tree(self):
         """Part tree or assembly tree, whichever mode the document is in."""
@@ -1355,6 +1374,8 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                 # Réédition au rang : la fonction se montre rééditée, la
                 # pièce d'après non ; l'annulation rend la vue au rang.
                 self._rank_preview_bar(params.get("feature"))
+            # Une équation tapée à la création : ici, son nombre suffit.
+            params = self._creation_numbers(op, params)
             getattr(self, op)(**params)
             if op == "add_datum_plane":
                 # Un plan ne change pas le solide : on renvoie où il se pose.
@@ -1488,6 +1509,7 @@ _RANK_VIEW_READS = frozenset({
     "rank_view", "rank_view_end", "get_tree", "tessellate",
     "tessellate_edges", "remove_bodies_info", "get_params", "progress",
     "document_status", "undo_history", "material_library", "list_variables",
+    "equation_value",
     "preview", "edge_chain", "feature_drag_info", "face_drag_info",
     "pattern_frame", "face_frame", "sketch_frame", "sketch_zones",
     "measure",
@@ -1507,8 +1529,11 @@ def _keeps_rank_view(op, params):
 def _track_modified(kernel, op):
     if op in _CLEAN_OPS:
         kernel._modified = False
+        if kernel._parked is None or not kernel._parked.modified:
+            kernel._forget_copies()
     elif op in _DIRTY_OPS or _transactional(kernel, op):
         kernel._modified = True
+        kernel._changes = getattr(kernel, "_changes", 0) + 1
 
 
 def _abort(doc):
@@ -1605,7 +1630,9 @@ def _dispatch(kernel, op, params):
             _active_body_name(kernel)))
     try:
         method = getattr(kernel, op, None)
-        if callable(method):
+        if op in protocol.EQUATION_OPS and has_equations(params):
+            result = kernel._create_driven(op, params)
+        elif callable(method):
             result = method(**params)
         else:
             result = kernel._plugins.call_op(op, kernel, **params)

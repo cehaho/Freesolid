@@ -219,3 +219,35 @@ def p533_zones_gardees(self, mark, report, etat):
                                    for o in self._doc.Objects))
     report["p533_gardees"] = seen
     report["p533_zones_gardees"] = all(seen.values())
+
+
+def p534_zones_et_equations(self, mark, report, etat):
+    mark("p534: zone avec une équation, et cotes selon la configuration")
+    self.new_part("Zones pilotées")
+    name = _crossed(self)
+    self.sketch_edit(name)
+    self.sketch_dim(name, 5, value=10)
+    self.sketch_finish(name)
+    self.set_variable("L", 5)
+    areas = [z["area"] for z in self.sketch_zones(name)["zones"]]
+    made = _run(self, "add_pad", length={"expr": "2*Variables.L"},
+                sketch=name, zones=[areas.index(max(areas))])
+    area = 800 - _DISC / 2
+    seen = {"creation": made.get("ok") is True
+            and _near(_volume(self), area * 10)}
+    self.set_variable("L", 3)
+    seen["variable"] = _near(_volume(self), area * 6)
+    # Le cercle grossit dans une configuration : la zone le suit.
+    self.add_configuration("Petit")
+    self.add_configuration("Grand")
+    key = next(row["key"] for row in self.configuration_table()["rows"]
+               if row.get("dim") and row["values"]["Grand"] == 10)
+    wide = _run(self, "set_configuration_values",
+                values={"Grand": {key: 16}})
+    self.activate_configuration("Grand")
+    seen["grand"] = (wide.get("ok") is True
+                     and _near(_volume(self), (800 - math.pi * 32) * 6))
+    self.activate_configuration("Petit")
+    seen["petit"] = _near(_volume(self), area * 6)
+    report["p534_pilotees"] = seen
+    report["p534_zones_et_equations"] = all(seen.values())

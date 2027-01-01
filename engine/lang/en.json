@@ -1,4 +1,5 @@
 {
+ "cette copie de secours n'existe plus": "this backup copy no longer exists",
  "mise en plan : feuille illisible ({})": "drawing: unreadable sheet ({})",
  "Face": "Front",
  "Dessus": "Top",
@@ -186,6 +187,7 @@
  "combiner : choisissez au moins un corps outil": "combine: choose at least one tool body",
  "tools : une liste de corps attendue": "tools: a list of bodies expected",
  "cote inconnue : {}": "unknown dimension: {}",
+ "« {} » : une cote d'esquisse doit être plus grande que zéro": "\"{}\": a sketch dimension must be greater than zero",
  "cote non gérée entre ces deux entités — deux points, un point et une ligne, ou deux lignes": "dimension not supported between these two entities — two points, a point and a line, or two lines",
  "cote non gérée sur ce type de géométrie": "dimension not supported on this geometry type",
  "coudre demande au moins deux surfaces": "knit needs at least two surfaces",
@@ -201,6 +203,8 @@
  "esquisse vide : {}": "empty sketch: {}",
  "expression refusée — caractère non autorisé : «{}»": "expression refused — disallowed character: \"{}\"",
  "expression refusée — trop longue (max. {} caractères)": "expression refused — too long (max. {} characters)",
+ "équation : cette cote ne la garde pas — tapez un nombre": "equation: this dimension does not keep one — type a number",
+ "équation : elle se tape dans une pièce": "equation: type it in a part",
  "expression refusée — vide": "expression refused — empty",
  "extension non autorisée : (aucune)": "extension not allowed: (none)",
  "extension non autorisée : {}": "extension not allowed: {}",

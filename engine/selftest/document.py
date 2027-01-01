@@ -717,6 +717,80 @@ def p55_desactiver_fonction(self, mark, report, etat):
         and "suppressed" not in self.get_tree()["features"][-1])
 
 
+def p560_mesurer_cotes(self, mark, report, etat):
+    """Plaque 60 × 40 × 10, deux trous de 6 à 30 mm l'un de l'autre, un
+    coin chanfreiné à 30° ; puis un second corps, mesuré sans l'activer."""
+    mark("p560: mesurer diamètre, longueur, angle, entraxe")
+
+    def close(value, expected):
+        return value is not None and abs(value - expected) < 1e-6
+
+    def faces(kind):
+        return [i for i, f in enumerate(self._require_body().Shape.Faces)
+                if f.Surface.TypeId == "Part::Geom" + kind]
+
+    def flat(axis, at):
+        return next(
+            i for i, f in enumerate(self._require_body().Shape.Faces)
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(abs(f.Surface.Axis[axis]) - 1) < 1e-6
+            and abs(f.CenterOfMass[axis] - at) < 1e-6)
+
+    self.new_part("Pièce mesurée")
+    plate = self._require_body().Name
+    self.add_rect_sketch(60, 40)
+    self.add_pad(10)
+    box = self._require_body().Shape.BoundBox
+    x, y = box.Center.x, box.Center.y
+    self.add_hole(diameter=6, through=True, face=flat(2, 10),
+                  points=[[x - 15, y, 10], [x + 15, y, 10]])
+    left, right = faces("Cylinder")
+    wall = self.measure("face", left)["a"]
+    both = self.measure("face", left, "face", right)
+    report["p560_entraxe_ok"] = (
+        wall["shape"] == "cylinder" and close(wall["radius"], 3)
+        and both["centers"] == 2 and close(both["axis_distance"], 30)
+        and close(both["distance"], 24) and close(both["angle"], 0))
+    edges = self._require_body().Shape.Edges
+    rim = next(i for i, e in enumerate(edges)
+               if e.Curve.TypeId == "Part::GeomCircle"
+               and abs(e.CenterOfMass.z - 10) < 1e-6)
+    side = next(i for i, e in enumerate(edges)
+                if abs(e.Length - 60) < 1e-6
+                and abs(e.CenterOfMass.z - 10) < 1e-6)
+    found = self.measure("edge", rim, "edge", side)
+    report["p560_aretes_ok"] = (
+        found["a"]["shape"] == "circle" and close(found["a"]["radius"], 3)
+        and close(found["b"]["length"], 60) and found["centers"] == 1
+        and close(found["axis_distance"], 20) and "angle" not in found)
+    end = self.measure("face", left, "face", flat(0, box.XMin))
+    report["p560_axe_bord_ok"] = (
+        end["centers"] == 1 and close(end["axis_distance"], 15))
+
+    corner = next(i for i, e in enumerate(edges)
+                  if abs(e.Length - 10) < 1e-6
+                  and e.Curve.TypeId == "Part::GeomLine")
+    self.add_chamfer(5, edges=[corner], angle=30, chamfer_type="angle")
+    slant = next(
+        i for i, f in enumerate(self._require_body().Shape.Faces)
+        if f.Surface.TypeId == "Part::GeomPlane"
+        and max(abs(c) for c in f.Surface.Axis) < 0.99)
+    angles = sorted(
+        self.measure("face", slant, "face", flat(axis, at))["angle"]
+        for axis, at in ((0, box.XMin), (1, box.YMin)))
+    report["p560_angle_ok"] = (
+        close(angles[0], 30) and close(angles[1], 60))
+
+    top = flat(2, 10)
+    self.add_body("Autre")
+    self.add_rect_sketch(10, 10)
+    self.add_pad(25)
+    other = self.measure("face", top, "face", flat(2, 25), a_body=plate)
+    report["p560_autre_corps_ok"] = (
+        other["a"]["area"] > 1000 and close(other["b"]["area"], 100)
+        and close(other["normal_distance"], 15))
+
+
 def p59_matieres_couleur_face(self, mark, report, etat):
     mark("p59: matières, couleur de face")
     self.new_part("Pièce matière")
@@ -1227,3 +1301,48 @@ def p155_feuille_de_mise_en_plan(self, mark, report, etat):
     with open(out["path"], encoding="cp1252") as handle:
         text = handle.read()
     report["p155_dxf_ecrit"] = "AC1009" in text and "Pièce" in text
+
+
+def p520_copie_de_secours(self, mark, report, etat):
+    mark("p520: copie de secours — une pièce reprise après un arrêt")
+    from engine.recovery import Slot
+    kept = os.environ.get("FREESOLID_DATA_DIR")
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-secours-")
+    os.environ["FREESOLID_DATA_DIR"] = folder
+    try:
+        self._forget_copies()
+        self.new_part("Secours")
+        self.add_rect_sketch(20, 10)
+        dispatch(self, "add_pad", {"length": 5.0})
+        written = self.autosave(force=True)
+        undone = dispatch(self, "undo", {})["ok"]
+        redone = dispatch(self, "redo", {})["ok"]
+        report["p520_copie_sans_toucher_a_l_historique"] = (
+            written == ["document"] and undone and redone
+            and abs(self._require_body().Shape.Volume - 1000) < 1e-6
+            and not self.document_status()["path"])
+        # Le moteur meurt : son verrou tombe, son dossier reste.
+        alone = self.recovery_list()["copies"] == []
+        self._recovery_slot._lock.close()
+        self._recovery_slot = Slot()
+        self._recovery_done = {}
+        self.new_part("Autre")
+        (copy,) = self.recovery_list()["copies"]
+        tree = self.recovery_open(copy["id"])
+        report["p520_piece_reprise"] = (
+            alone and abs(self._require_body().Shape.Volume - 1000) < 1e-6
+            and self.document_status()["modified"]
+            and not tree["recovered"]["detached"]
+            and self.recovery_list()["copies"] == [])
+        path = os.path.join(folder, "reprise.FCStd")
+        dispatch(self, "save_part", {"path": path})
+        report["p520_enregistrer_efface_la_copie"] = (
+            os.path.isfile(path)
+            and os.listdir(os.path.join(folder, "Copies de secours")) == [])
+    finally:
+        self._forget_copies()
+        if kept is None:
+            del os.environ["FREESOLID_DATA_DIR"]
+        else:
+            os.environ["FREESOLID_DATA_DIR"] = kept
+        shutil.rmtree(folder, ignore_errors=True)

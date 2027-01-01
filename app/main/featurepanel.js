@@ -3,6 +3,7 @@
 // création comme à la réédition —, liaison des boutons du ruban.
 
 import { panelNotice, pendingHint } from "../panel.js";
+import { creationEquations, equationSource } from "../equations.js";
 import { num, plainNumber } from "../num.js";
 import {
   holePositions, resolveProfileSketch, NO_SKETCH_AVAILABLE,
@@ -104,25 +105,33 @@ export function installFeaturePanel(ctx) {
     if (blocked) { say(blocked, true); return; }
     const spline = app.selectedFaceId != null && app.meshGroups.some(
       (g) => g.faceId === app.selectedFaceId && g.spline);
+    const groups = entry.groups(ctx);
+    // Toute rangée de nombre prend une équation : `build` la pose dans la
+    // requête, `plain` donne la saisie en nombres à ce qui la relit.
+    const numbers = (v) => entry.build(v, ctx);
+    const same = (v) => v;
+    const { build, plain, typed } = entry.numbersOnly
+      ? { build: numbers, plain: same, typed: same }
+      : creationEquations(groups, numbers, equationSource(call, panel));
+    const missing = (v) => (typeof entry.invalid === "function"
+      ? entry.invalid(plain(v), ctx) : entry.invalid);
     const spec = {
       icon: entry.icon,
       title: entry.title,
-      groups: entry.groups(ctx),
+      groups,
       note: typeof entry.noteFn === "function"
         ? entry.noteFn(ctx, { spline })
         : entry.note,
       onApply: (v) => {
-        const built = entry.build(v, ctx);
+        const built = build(v);
         if (!built) {
-          const raw = typeof entry.invalid === "function"
-            ? entry.invalid(v, ctx)
-            : (entry.invalid ?? "Valeurs invalides");
-          const notice = panelNotice(raw);
+          const notice = panelNotice(typeof entry.invalid === "function"
+            ? missing(v) : entry.invalid ?? "Valeurs invalides");
           if (notice) say(notice.text, notice.tone === "error");
           return;
         }
         if (typeof entry.confirm === "function") {
-          const question = entry.confirm(v, ctx);
+          const question = entry.confirm(plain(v), ctx);
           if (question && !confirm(question)) return;
         }
         // Comme dans les modeleurs courants, la fonction validée vide la
@@ -172,22 +181,21 @@ export function installFeaturePanel(ctx) {
     if (depthHandle) spec.onClose = () => depthHandle.close();
     if (entry.preview !== false) {
       spec.onChange = (v, how) => {
-        schedulePreview(entry.build(v, ctx), how);
+        schedulePreview(build(v), how);
         if (entry.button === "btn-fillet") updateFilletRadiusBubble(v);
         if (entry.button === "btn-chamfer") {
           updateFilletRadiusBubble(v, { chamfer: true });
         }
-        depthHandle?.update(v);
+        depthHandle?.update(typed(v));
       };
       // Œil de l'en-tête : couper l'aperçu (fonction lourde), le rallumer.
       spec.onPreview = (on, v) =>
-        schedulePreview(on ? entry.build(v, ctx) : null);
+        schedulePreview(on ? build(v) : null);
     }
     // Tant que la saisie est incomplète, le panneau dit ce qui manque.
     // Tant qu'une zone attend un clic, c'est un guide, pas une erreur.
-    spec.hint = (v) => (entry.build(v, ctx) ? null
-      : pendingHint(typeof entry.invalid === "function"
-        ? entry.invalid(v, ctx) : entry.invalid ?? null, spec.groups, v));
+    spec.hint = (v) => (build(v) ? null
+      : pendingHint(missing(v) ?? null, spec.groups, v));
     panel.open(spec);
   }
 

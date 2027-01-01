@@ -16,6 +16,7 @@ import os
 import pathlib
 import tempfile
 
+from engine.drivencreation import numbers_only
 from engine.ops import CORE_OPS
 from engine.ops._base import Name, Req as _Req  # noqa: F401 — ré-exportés
 
@@ -175,7 +176,15 @@ def _check_param(name: str, kind, value) -> None:
         "paramètre {} : type de schéma inconnu".format(name))
 
 
-def _check_params(op: str, params: dict) -> None:
+#: Créations dont un nombre peut être une équation, ``{"expr": texte}``
+#: (engine/drivencreation.py). ``surface_mid`` n'a pas d'aperçu.
+EQUATION_OPS = frozenset(
+    op.name for op in CORE_OPS
+    if op.name == "surface_mid" or (op.preview and op.name.startswith(
+        ("add_", "surface_", "curve_"))))
+
+
+def check_params(op: str, params: dict) -> None:
     spec = OPS[op]
     missing = [k for k in spec if k not in params]
     if missing:
@@ -219,7 +228,9 @@ def validate_request(payload) -> tuple[str, dict]:
     if not isinstance(params, dict):
         # Explicit None-check above: `or {}` would silently accept [] or "".
         raise ProtocolError("params doit être un objet JSON")
-    _check_params(op, params)
+    # Une équation se vérifie une fois évaluée, par le noyau.
+    check_params(op, params if op not in EQUATION_OPS
+                 else numbers_only(params, lambda path, text: 1))
     if op == "preview":
         nested_op = params["op"]
         if nested_op == "preview":

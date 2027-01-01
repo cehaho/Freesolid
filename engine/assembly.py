@@ -156,11 +156,7 @@ class AssemblyMixin:
             # insertion = enregistrement provisoire, dans un dossier à lui
             # (deux assemblages ne s'écrasent pas). « Enregistrer » demande
             # où l'écrire ; ``_save_document`` y refait les liens.
-            import tempfile
-            self._provisional = os.path.join(
-                tempfile.mkdtemp(prefix="freesolid-"),
-                "freesolid-assemblage.FCStd")
-            doc.saveAs(self._provisional)
+            self._save_provisional(doc)
         part_doc = None
         opened_here = False
         def same_file(other):
@@ -287,6 +283,15 @@ class AssemblyMixin:
         link.Placement = App.Placement(
             App.Vector(base.x + shift, base.y, base.z),
             link.Placement.Rotation)
+
+    def _save_provisional(self, doc):
+        """Donne un fichier provisoire à un assemblage qui n'en a pas."""
+        import os
+        import tempfile
+        self._provisional = os.path.join(
+            tempfile.mkdtemp(prefix="freesolid-"),
+            "freesolid-assemblage.FCStd")
+        doc.saveAs(self._provisional)
 
     def _relink(self, doc):
         """Refait les liens vers les pièces, depuis le fichier du document.
