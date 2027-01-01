@@ -1137,9 +1137,17 @@ class SketchMixin:
         for geom in geoms:
             sk.addGeometry(geom, False)
         from engine import sketchoffset
-        driver = sketchoffset.link_offset(
-            sk, ids, list(range(first_copy, len(sk.Geometry))),
-            float(distance))
+        copies = list(range(first_copy, len(sk.Geometry)))
+        if any("BSpline" in g.TypeId for g in geoms):
+            # Le décalé d'une ellipse n'a pas de relation dans Sketcher :
+            # la copie entière est bloquée, sans cote.
+            import Sketcher
+            for gid in copies:
+                sk.addConstraint(Sketcher.Constraint("Block", gid))
+            driver = None
+        else:
+            driver = sketchoffset.link_offset(
+                sk, ids, copies, float(distance))
         if driver is not None:
             # Comme dans les modeleurs courants : la cote se pose au
             # milieu de la copie, pas dans un coin.
@@ -1309,7 +1317,8 @@ class SketchMixin:
 
     @staticmethod
     def _geom_from_offset_edge(edge, Part, App):
-        """Arête d'offset → géométrie d'esquisse (ligne, arc ou cercle)."""
+        """Arête d'offset → géométrie d'esquisse : ligne, arc, cercle, ou
+        spline pour le décalé d'une ellipse ou d'une spline."""
         from engine.kernel import KernelError
         import math
         curve = edge.Curve
@@ -1336,7 +1345,10 @@ class SketchMixin:
             p3 = edge.valueAt(edge.LastParameter)
             return Part.ArcOfCircle(
                 V(p1.x, p1.y, 0), V(p2.x, p2.y, 0), V(p3.x, p3.y, 0))
-        raise KernelError("géométrie non décalable pour l'instant")
+        try:
+            return curve.toBSpline(edge.FirstParameter, edge.LastParameter)
+        except Exception:  # noqa: BLE001
+            raise KernelError("géométrie non décalable pour l'instant")
 
     def sketch_add_slot(self, sketch, x1, y1, x2, y2, width, center=False,
                         snaps=None):
@@ -2299,8 +2311,9 @@ class SketchMixin:
         « esquisse sur face → convertir → décaler/modifier ».
 
         Sans ``face``, la face porteuse de l'esquisse est utilisée.
-        Lignes, cercles et arcs parallèles au plan sont convertis ; le
-        reste est compté dans ``skipped``.
+        Toute arête couchée dans le plan est convertie : les coins arrondis
+        d'une paroi en dépouille sont des ellipses, d'autres bords des
+        splines. Le reste est compté dans ``skipped``.
         """
         from engine.kernel import KernelError
         import math
@@ -2377,20 +2390,42 @@ class SketchMixin:
                         gid = sk.addGeometry(
                             Part.ArcOfCircle(circle, a1, a2), False)
                 else:
-                    skipped += 1
-                    continue
+                    geom = self._flat_curve(edge, inverse)
+                    if geom is None:
+                        skipped += 1
+                        continue
+                    gid = sk.addGeometry(geom, False)
             except Exception:
                 skipped += 1
                 continue
             sk.addConstraint(C("Block", gid))
             added += 1
         if not added:
-            raise KernelError("aucune arête convertible sur cette face "
-                              "(lignes, cercles, arcs)")
+            raise KernelError("aucune arête convertible sur cette face")
         state = self.sketch_state(sketch)
         state["converted"] = added
         state["skipped"] = skipped
         return state
+
+    def _flat_curve(self, edge, inverse):
+        """Une ellipse ou une courbe libre, ramenée dans le plan de
+        l'esquisse (``inverse`` : monde → esquisse) ; None si elle n'y est
+        pas couchée."""
+        import Part
+        flat = edge.copy()
+        flat.transformShape(inverse.toMatrix(), True)
+        points = flat.discretize(Number=9)
+        if max(p.z for p in points) - min(p.z for p in points) > 1e-6:
+            return None
+        flat.translate(self._app().Vector(0, 0, -points[0].z))
+        curve = flat.Curve
+        # Sketcher lit ses ellipses dans le sens direct autour de Z.
+        if curve.TypeId == "Part::GeomEllipse" and curve.Axis.z > 0.99:
+            if flat.isClosed():
+                return curve
+            return Part.ArcOfEllipse(curve, flat.FirstParameter,
+                                     flat.LastParameter)
+        return curve.toBSpline(flat.FirstParameter, flat.LastParameter)
 
     def sketch_finish(self, sketch):
         """Close the sketch: recompute and hand back the feature tree."""

@@ -531,6 +531,29 @@ class BodyScopeMixin:
                 continue
         return crossed
 
+    def _check_cuts(self, feature):
+        """À la création, un enlèvement qui n'ôte rien est refusé : il est
+        parti du mauvais côté, ou à côté de la pièce, et FreeCAD n'en dit
+        rien. Une cote changée ensuite ne le met pas en erreur."""
+        from engine.kernel import KernelError
+        base = getattr(feature, "BaseFeature", None)
+        if base is None or self._scope_cuts(feature):
+            return
+        try:
+            before, after = base.Shape.Volume, feature.Shape.Volume
+            if before - after > 1e-6 * before:
+                return
+            # Une gravure infime sur une grosse pièce se mesure à part.
+            cuts = any(tool.common(base.Shape).Volume > 1e-6
+                       for tool in self._scope_shapes(
+                           feature, self._app().Placement()))
+        except Exception:  # noqa: BLE001 — pas de mesure, pas de verdict
+            return
+        if not cuts:
+            raise KernelError("rien à enlever : la fonction ne rencontre pas "
+                              "la pièce — inversez la direction, ou déplacez "
+                              "le profil")
+
     def _undo_cut_others(self, feature):
         """Retire les étapes cachées d'un enlèvement refusé."""
         try:

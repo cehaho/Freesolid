@@ -77,11 +77,46 @@ class SketchShareMixin:
             sk, subs = profile, []
         return sk, list(subs)
 
+    def _contours_of(self, feature):
+        """(esquisse, arêtes choisies) derrière le profil d'une fonction,
+        à travers les liants d'une paroi mince."""
+        sk, subs = self._profile_of(feature)
+        if getattr(sk, "TypeId", "") != "Sketcher::SketchObject":
+            chain, source = self._thin_chain(feature)
+            if chain:
+                sk, subs = source, self._binder_subs(chain[0])
+        return sk, subs
+
+    @staticmethod
+    def _binder_subs(binder):
+        support = list(getattr(binder, "Support", None) or [])
+        return [s for s in support[0][1] if s] if support else []
+
+    def _take_contours(self, feature, sk, names):
+        """Le profil de ``feature`` ne prend que les arêtes ``names`` de
+        l'esquisse ``sk`` ; aucune : toute l'esquisse."""
+        link = [(sk, tuple(names) or ("",))]
+        copy = self._profile_copy_of(feature)
+        if copy is not None:
+            copy.Support = link
+        elif self._thin_chain(feature)[0]:
+            # Le premier liant de la paroi, et celui de sa cavité.
+            for helper in self._thin_helpers(feature):
+                if (helper.TypeId == "PartDesign::SubShapeBinder"
+                        and not getattr(helper, "FreeSolidArrival", "")
+                        and helper.Support
+                        and helper.Support[0][0] is sk):
+                    helper.Support = link
+        elif names:
+            self._set_profile_link(feature, (sk, list(names)))
+        else:
+            self._set_profile_link(feature, sk)
+
     def _apply_contours(self, feature, contours):
         """Restreint le profil de ``feature`` aux contours ``contours``
         (index de fils) ; liste vide ou None : toute l'esquisse."""
         from engine.kernel import KernelError
-        sk, _ = self._profile_of(feature)
+        sk, _ = self._contours_of(feature)
         if sk is None or sk.TypeId != "Sketcher::SketchObject":
             raise KernelError("cette fonction n'a pas d'esquisse pour profil")
         wires = self._sketch_wires(sk)
@@ -95,13 +130,7 @@ class SketchShareMixin:
         if getattr(feature, self._LOFT_TURNED, False):
             self._turn_loft(feature, False)
         self._drop_zones(feature)
-        copy = self._profile_copy_of(feature)
-        if copy is not None:
-            copy.Support = [(sk, tuple(names) or ("",))]
-        elif names:
-            self._set_profile_link(feature, (sk, names))
-        else:
-            self._set_profile_link(feature, sk)
+        self._take_contours(feature, sk, names)
 
     def set_profile_contours(self, feature, contours):
         """Réédition : les contours de l'esquisse qu'utilise la fonction."""
@@ -119,7 +148,7 @@ class SketchShareMixin:
 
     def _profile_entry(self, obj):
         """Ligne d'arbre : l'esquisse du profil, ses contours, ceux pris."""
-        sk, subs = self._profile_of(obj)
+        sk, subs = self._contours_of(obj)
         if sk is None or getattr(sk, "TypeId", "") != \
                 "Sketcher::SketchObject":
             return None

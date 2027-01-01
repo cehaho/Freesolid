@@ -675,6 +675,11 @@ class SolidsMixin:
                 continue
             try:
                 support = obj.Support[0][0].Shape
+                subs = self._binder_subs(obj)
+                if len(subs) == 1:   # un contour choisi, un cercle seul
+                    support = support.getElement(subs[0])
+                elif subs:
+                    continue
                 edges = support.Edges
                 if (len(edges) != 1 or not edges[0].isClosed()
                         or edges[0].Curve.TypeId != "Part::GeomCircle"):
@@ -956,10 +961,8 @@ class SolidsMixin:
                 raise KernelError(self.ZONES_NO_THIN)
             if thin and self._inside_profile(obj) is not None:
                 raise KernelError(keep_inside_problem(None, thin=True))
-            if thin and subs:
-                raise KernelError(
-                    "paroi mince : elle prend toute l'esquisse — "
-                    "choisissez tous ses contours d'abord")
+        else:
+            subs = self._binder_subs(chain[0])
         if root is None:
             raise KernelError("cette fonction n'a pas d'esquisse pour profil")
         owned = self._thin_helpers(obj)
@@ -990,6 +993,8 @@ class SolidsMixin:
             obj.FreeSolidThinType = ""
             if "CapThickness" in obj.PropertiesList:
                 obj.CapThickness = 0
+            if subs:
+                self._take_contours(obj, root, subs)
             self._recompute()
             return self.get_tree()
         sketch = getattr(copy, "Support", None)
@@ -1021,6 +1026,8 @@ class SolidsMixin:
             cavity = next(h for h in self._thin_helpers(obj)
                           if h.TypeId == "PartDesign::Pocket")
             body.Tip = cavity if tip is obj else tip
+        if subs:
+            self._take_contours(obj, sketch, subs)
         self._recompute()
         if "Invalid" in (obj.State or ()) or obj.Shape.isNull():
             raise KernelError("la paroi mince ne se construit pas sur ce "
@@ -1390,6 +1397,7 @@ class SolidsMixin:
             self._check_body_arrival(pocket)
             self._check_inside_left(pocket)
             self._cut_others(body, pocket, bodies)
+            self._check_cuts(pocket)
         except KernelError:
             self._undo_cut_others(pocket)
             self._remove_all([pocket] + helpers)
@@ -2670,6 +2678,7 @@ class SolidsMixin:
             self._recompute()
             if type_id == "PartDesign::Groove":
                 self._cut_others(body, feature, bodies)
+                self._check_cuts(feature)
         except Exception:
             if feature is not None:
                 self._undo_cut_others(feature)
@@ -4044,6 +4053,7 @@ class SolidsMixin:
         try:
             self._recompute()
             self._cut_others(body, hole, bodies)
+            self._check_cuts(hole)
         except KernelError:
             self._undo_cut_others(hole)
             doc.removeObject(hole.Name)
