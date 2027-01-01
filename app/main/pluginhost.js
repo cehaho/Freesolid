@@ -3,6 +3,7 @@
 
 import { FEATURES } from "../features.js";
 import { addCombineTools } from "../combine.js";
+import { pluginFileMode } from "../filedialog.js";
 import { createPluginApi } from "../plugins.js";
 import { buildRibbonElement, buildTabButton, isPluginId } from "../ribbon.js";
 
@@ -64,5 +65,6 @@ export function installPluginHost(ctx) {
     addFeatureButton: addPluginFeatureButton,
     addCombineTools,
     addHud: addPluginHud,
+    pickFile: (spec) => ctx.pickFile(pluginFileMode(spec)),
   });
 }

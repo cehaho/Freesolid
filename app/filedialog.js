@@ -92,6 +92,31 @@ const FILE_MODES = {
   },
 };
 
+/** Les réglages d'un dialogue demandé par un plugin : `filters`
+ *  (`[{ label, extensions: [".stl"] }]`), et au besoin `title`, `accept`,
+ *  `save` (choisir où écrire) et `defaultName`. Un filtre mal écrit lève. */
+export function pluginFileMode({
+  title, accept, filters, save = false, defaultName = "",
+} = {}) {
+  const valid = Array.isArray(filters) && filters.length > 0
+    && filters.every((filter) => filter?.label && Array.isArray(filter.extensions)
+      && filter.extensions.length > 0
+      && filter.extensions.every((ext) => /^\.[a-z0-9_]+$/i.test(ext)));
+  if (!valid) {
+    throw new Error("pickFile : filters attend [{ label, extensions: [\".stl\"] }]");
+  }
+  const base = save ? FILE_MODES.save : FILE_MODES.open;
+  return {
+    title: title || base.title,
+    accept: accept || base.accept,
+    mustExist: !save,
+    overwrite: Boolean(save),
+    defaultName: String(defaultName || ""),
+    filters: filters.map(({ label, extensions }) => ({
+      label: String(label), extensions: [...extensions] })),
+  };
+}
+
 function readFileDir(storage) {
   try {
     return storage?.getItem(FILE_DIR_KEY) || "";
@@ -257,7 +282,7 @@ export async function pickNative(dialog, spec, { storage, listDir, ask } = {}) {
 }
 
 /** `listDir(path)` résout le dossier. `pick(mode)` renvoie un chemin ou
- *  null. `native` : le dialogue du système (``nativeFileDialog``), essayé
+ *  null ; `mode`, un nom de FILE_MODES ou des réglages (pluginFileMode). `native` : le dialogue du système (``nativeFileDialog``), essayé
  *  d'abord ; s'il échoue, le dialogue web prend le relais. */
 export function installFileDialog(doc, { listDir, storage, confirmReplace, native } = {}) {
   const root = doc.getElementById("file-dialog");
@@ -444,7 +469,7 @@ export function installFileDialog(doc, { listDir, storage, confirmReplace, nativ
   }
 
   async function pick(which) {
-    const spec = FILE_MODES[which];
+    const spec = typeof which === "object" ? which : FILE_MODES[which];
     if (!spec) return null;
     if (native) {
       try {
