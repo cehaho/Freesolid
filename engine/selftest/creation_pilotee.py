@@ -104,7 +104,10 @@ def p540_volumes_crees_avec_une_equation(self, mark, report, etat):
     self.add_rect_sketch(40, 30)
     cree("add_pad", length=_eq("2*Variables.L"), cond="borgne",
          taper=_eq("Variables.L/5"), cond2="borgne", length2=L, taper2=L)
-    cree("add_pad", length=20, start="distance", start_offset=L,
+    # FreeCAD 1.1 ne sait pas décaler le départ d'une extrusion.
+    start = ({"start": "distance", "start_offset": L}
+             if self.ping()["extrude_start"] else {})
+    cree("add_pad", length=20, **start,
          thin={"type": "deux", "thickness": _eq("Variables.L/5"),
                "thickness2": _eq("Variables.L/2"), "reversed": False})
     cree("add_pad", length=L, thin={
