@@ -1699,12 +1699,15 @@
     background: rgba(0, 0, 0, 0.45); padding: 24px;
   }
   #file-dialog[hidden] { display: none; }
-  #welcome, #new-dialog {
+  #welcome, #new-dialog, #close-dialog {
     position: fixed; inset: 0; z-index: 65;
     display: flex; align-items: center; justify-content: center;
     background: rgba(0, 0, 0, 0.45); padding: 24px;
   }
-  #welcome[hidden], #new-dialog[hidden] { display: none; }
+  #welcome[hidden], #new-dialog[hidden], #close-dialog[hidden] { display: none; }
+  #close-text { margin: 0 0 var(--space-3); }
+  .recovery-row { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
+  .recovery-row button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .welcome-card {
     background: var(--panel-2); color: var(--ink);
     border: 1px solid var(--line); border-radius: 10px;
@@ -2089,6 +2092,11 @@
         <button type="button" data-welcome="assembly">Nouvel assemblage</button>
         <button type="button" data-welcome="open">Ouvrir</button>
       </div>
+      <div id="welcome-recovery" hidden>
+        <h3>Documents récupérés</h3>
+        <p class="welcome-empty">FreeSolid s'est arrêté avant leur enregistrement.</p>
+        <div id="welcome-recovery-list"></div>
+      </div>
       <h3>Récents</h3>
       <div id="welcome-recent"></div>
       <p id="welcome-tip" class="welcome-tip"></p>
@@ -2104,6 +2112,18 @@
       </div>
       <h3>Gabarits</h3>
       <div id="new-templates" class="new-actions"></div>
+    </div>
+  </div>
+  <!-- Question avant de fermer la fenêtre : closing.js. -->
+  <div id="close-dialog" hidden>
+    <div class="welcome-card" role="dialog" aria-modal="true" aria-label="Fermer FreeSolid">
+      <h2>Fermer FreeSolid</h2>
+      <p id="close-text"></p>
+      <div class="new-actions">
+        <button type="button" data-close="save">Enregistrer</button>
+        <button type="button" data-close="discard">Fermer sans enregistrer</button>
+        <button type="button" data-close="cancel">Annuler (Échap)</button>
+      </div>
     </div>
   </div>
   <div id="file-dialog" hidden></div>

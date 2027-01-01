@@ -138,6 +138,34 @@ def run_op(op, params, lang="fr", confirmed=False):
             _set_progress(**_idle_progress())
 
 
+#: Secondes entre deux regards sur ce qui reste à copier.
+_AUTOSAVE_TICK = 5.0
+
+
+def autosave_once():
+    """Une copie de secours s'il en faut une. Une op en cours passe avant :
+    on reviendra au tour suivant."""
+    if not _KERNEL_LOCK.acquire(blocking=False):
+        return False
+    try:
+        return bool(_KERNEL.autosave())
+    except Exception as exc:  # noqa: BLE001 - disque plein, dossier refusé
+        print("copie de secours impossible : {}".format(exc), flush=True)
+        return False
+    finally:
+        _KERNEL_LOCK.release()
+
+
+def _start_autosave():
+    def loop():
+        while True:
+            time.sleep(_AUTOSAVE_TICK)
+            autosave_once()
+
+    threading.Thread(target=loop, name="copie-de-secours",
+                     daemon=True).start()
+
+
 _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -353,6 +381,7 @@ def main():
         return
     print("FreeSolid engine ready: http://localhost:{}".format(PORT))
     print("(Ctrl+C to stop)")
+    _start_autosave()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

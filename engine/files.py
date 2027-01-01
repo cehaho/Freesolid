@@ -179,6 +179,12 @@ class FilesMixin:
         only, the Part history is not carried over. A file with neither
         (empty, mesh only) is refused with the reason.
         """
+        return self._open_file(path)
+
+    def _open_file(self, path, links=None):
+        """``open_part``. ``links`` : les pièces d'un assemblage relu depuis
+        une copie de secours (``{composant: (fichier, objet)}``), dont les
+        chemins relatifs ne partent pas de son dossier."""
         from engine import foreign
         App = self._app()
         path = self._user_path(
@@ -205,6 +211,8 @@ class FilesMixin:
                 # dans le mode qui va avec.
                 self._doc, self._body = doc, None
                 self._assembly = True
+                if links:
+                    self._reattach(doc, links)
                 relinked, missing = self._repair_links(doc, path)
                 if self._refresh_components(doc) or self._carriers(doc):
                     doc.recompute()

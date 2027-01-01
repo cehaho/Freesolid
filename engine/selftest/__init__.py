@@ -426,6 +426,7 @@ def _etapes():
         corps_partout.p482_repeter_des_corps_courbe,
         corps_partout.p483_remplir_de_corps,
         corps_partout.p484_enregistrer_les_corps,
+        document.p520_copie_de_secours,
         cotes_configurees.p550_cotes_d_esquisse_par_configuration,
         cotes_configurees.p551_cotes_d_esquisse_retouchees,
         cotes_configurees.p552_cotes_d_esquisse_et_reste_de_la_piece,

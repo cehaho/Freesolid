@@ -413,3 +413,20 @@ lâcher. Un couplage ne compte que si ses deux pièces sont guidées (pivot,
 glissière…) ; une roue à denture intérieure se pose comme une courroie. L'aperçu d'une
 répétition ne montre pas les pièces contraintes à ses copies, qui suivent
 à la validation.
+
+## 21. Travail non enregistré
+
+Moteur arrêté de force (`kill -9`) sur une pièce neuve, une pièce modifiée
+en pleine esquisse, un assemblage neuf, puis modifié, et une pièce ouverte
+depuis son assemblage, les deux modifiés.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 131 | FreeSolid s'arrête brusquement : tout ce qui n'était pas enregistré est perdu. | **Corrigé** : une copie de secours se fait toute seule, au plus toutes les 30 secondes, dans `FreeSolid/Copies de secours` du dossier personnel ; au démarrage suivant, l'accueil propose les documents récupérés (`engine/recovery.py`, selftest p520). Le fichier de l'utilisateur n'est jamais touché. |
+| 132 | Fermer la fenêtre de l'application perd le travail sans rien demander. | **Corrigé** : Enregistrer, Fermer sans enregistrer ou Annuler (`app/closing.js`) ; la mise à jour demande aussi avant de relancer. |
+| 133 | Moteur arrêté : « Failed to fetch ». | **Corrigé** : le message dit de relancer, et que la copie sera proposée. |
+
+Restent : les dernières secondes avant un plantage peuvent manquer ; l'historique
+d'annulation ne revient pas. L'application ne relance pas seule un moteur
+arrêté. Sur Mac, Cmd+Q quitte sans question : la copie de secours est alors
+proposée au retour.
