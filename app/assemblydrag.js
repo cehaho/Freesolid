@@ -5,7 +5,11 @@
 // Méthode : moindres carrés amortis (Gauss-Newton), dérivées exactes. Les
 // butées sont des équations qui n'existent que lorsqu'on les dépasse.
 // Le moteur (`joint.drive`, engine/jointdrive.py) donne les repères des
-// liaisons ; ce qu'il ne donne pas (engrenages, vis…) attend le lâcher.
+// liaisons ; ce qu'il ne donne pas attend le lâcher.
+//
+// Engrenages, courroie, crémaillère et vis couplent deux mouvements. Le
+// solveur natif repart de zéro à chaque résolution : une pièce déplacée
+// n'y entraîne jamais l'autre. Le couplage se fait donc ici seulement.
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -26,6 +30,13 @@ const DEPTH = 0.05;
 /** Au-delà, une position calculée n'est pas montrée (mm). */
 const HELD = 1e-3;
 const MAX_TURN = 0.3; // par itération, en radians
+/** Itérations par pas ; une pièce démultipliée, qui fait plusieurs tours
+ *  quand l'autre avance un peu, en demande davantage. */
+const ROUNDS = 12;
+const ROUNDS_COUPLED = 60;
+const COUPLED = ["gears", "belt", "rackpinion", "screw"];
+/** En deçà (mm), deux centres ne donnent pas de direction. */
+const SAME_CENTER = 0.1;
 
 // Quaternions [x, y, z, w].
 export function quatMul(a, b) {
@@ -130,10 +141,161 @@ function followedAngle(joint) {
   return joint.turned + step - 2 * Math.PI * Math.round(step / (2 * Math.PI));
 }
 
+/** Une direction perpendiculaire à `z`, unitaire. */
+function besides(z) {
+  const side = cross(z, Math.abs(z[0]) < 0.7 ? AXES[0] : AXES[1]);
+  return scale(side, 1 / norm(side));
+}
+/** `d` sans sa part le long de `z` (unitaire). */
+const across = (d, z) => sub(d, scale(z, dot(d, z)));
+
+/** Sens à donner aux deux axes pour que deux roues au contact tournent en
+ *  sens contraires : le même s'ils sont parallèles ; sinon, pour des roues
+ *  coniques, du point où ils se croisent vers chaque roue. */
+function facing(za, zb, gap) {
+  const d = dot(za, zb);
+  const open = 1 - d * d;
+  if (open < 1e-6) return [1, d < 0 ? -1 : 1];
+  return [(dot(gap, za) - d * dot(gap, zb)) / open > 0 ? -1 : 1,
+    (d * dot(gap, za) - dot(gap, zb)) / open > 0 ? -1 : 1];
+}
+
+/** Liaison qui couple deux mouvements, ou null si ses axes ne s'y prêtent
+ *  pas. `others` : les autres liaisons, qui disent laquelle tourne.
+ *
+ *  Chaque angle est celui d'une direction vue d'une pièce, autour de son
+ *  axe : `{ body, axes, toward }`, où `toward` est l'autre pièce (la ligne
+ *  des centres), une direction fixe, ou une direction portée par `by`. */
+function readCouple(drive, bodies, others) {
+  const [a, b] = drive.ends.map((end) => bodies.get(end.component));
+  if (!a || !b || a === b) return null;
+  // Sans un guidage de chaque côté, le couplage ne veut rien dire.
+  const guided = (one) => one.fixed
+    || others.some((j) => j.a === one || j.b === one);
+  if (!guided(a) || !guided(b)) return null;
+  const [ea, eb] = drive.ends;
+  const [first, second] = drive.ratio;
+  const joint = { kind: drive.kind, a, b, couple: true,
+    pa: toLocal(a, ea.origin), pb: toLocal(b, eb.origin), spins: [] };
+  const gap = sub(eb.origin, ea.origin);
+  const spin = (body, z, x, more) => {
+    const one = { body, turned: 0, zero: 0, ...more,
+      axes: [x, cross(z, x), z].map((d) => dirToLocal(body, d)) };
+    one.zero = spinAngle(joint, one).angle;
+    joint.spins.push(one);
+  };
+  if (drive.kind === "gears" || drive.kind === "belt") {
+    const ways = facing(ea.z, eb.z, gap);
+    for (const [body, end, way, ratio] of [[a, ea, ways[0], first],
+      [b, eb, ways[1], drive.kind === "belt" ? -second : second]]) {
+      const z = scale(end.z, way);
+      // Vus de la ligne des centres, les angles valent aussi pour un
+      // satellite. Même axe : depuis une direction fixe.
+      const centers = norm(across(gap, z)) > SAME_CENTER;
+      const fixed = besides(z);
+      spin(body, z, fixed, { ratio, fixed: centers ? null : fixed,
+        way: body === a ? 1 : -1 });
+    }
+    return joint;
+  }
+  if (drive.kind === "screw") {
+    // Filet à droite : un tour de la seconde l'avance d'un pas.
+    joint.slide = dirToLocal(a, ea.z);
+    const x = besides(ea.z);
+    spin(a, ea.z, x, { ratio: -first / (2 * Math.PI),
+      by: b, carried: dirToLocal(b, x) });
+    joint.start = dot(gap, ea.z);
+    return joint;
+  }
+  // Crémaillère : le pignon est la pièce qui a un pivot.
+  const turns = (one) => others.some((j) => (j.a === one || j.b === one)
+    && ["revolute", "cylindrical"].includes(j.kind));
+  const swap = turns(a) && !turns(b);
+  const [rack, pinion, er, ep] = swap ? [b, a, eb, ea] : [a, b, ea, eb];
+  // Elle avance le long de sa glissière, sinon de la face choisie.
+  const way = [
+    ...others.filter((j) => j.kind === "slider" && (j.a === rack || j.b === rack))
+      .map((j) => rotate(j.a.q, j.axesA[2])), er.z]
+    .find((d) => Math.abs(dot(d, ep.z)) < 0.01);
+  if (!way) return null;
+  // De quel côté du pignon elle passe : cela fixe le sens.
+  const side = across(across(sub(er.origin, ep.origin), ep.z), way);
+  const sense = norm(side) > SAME_CENTER
+    ? Math.sign(dot(way, cross(ep.z, side))) : 1;
+  Object.assign(joint, { a: rack, b: pinion, slide: dirToLocal(rack, way),
+    pa: toLocal(rack, er.origin), pb: toLocal(pinion, ep.origin),
+    start: dot(sub(ep.origin, er.origin), way) });
+  const x = besides(ep.z);
+  spin(rack, ep.z, x, { ratio: sense * first,
+    by: pinion, carried: dirToLocal(pinion, x) });
+  return joint;
+}
+
+/** Angle (radians) de la direction suivie par `spin`, sa dérivée `slope`
+ *  par rapport à cette direction, et `arm` : l'effet d'une rotation de la
+ *  direction (l'opposé : d'une rotation de la pièce). */
+function spinAngle(joint, spin) {
+  const { a, b } = joint;
+  const [x, y, z] = spin.axes.map((d) => rotate(spin.body.q, d));
+  const u = spin.by ? rotate(spin.by.q, spin.carried) : spin.fixed
+    ?? scale(sub(place(b, joint.pb), place(a, joint.pa)), spin.way);
+  const flat = across(u, z);
+  const slope = scale(cross(z, u), 1 / Math.max(dot(flat, flat), 1e-12));
+  return { angle: Math.atan2(dot(u, y), dot(u, x)), slope, arm: cross(u, slope) };
+}
+
+/** Le même, suivi sans saut d'un tour et compté depuis le départ. */
+function followSpin(joint, spin) {
+  const now = spinAngle(joint, spin);
+  const step = now.angle - spin.zero - spin.turned;
+  now.angle = spin.turned + step
+    - 2 * Math.PI * Math.round(step / (2 * Math.PI));
+  return now;
+}
+
+/** L'équation d'un couplage, en mm : ce qui défile d'un côté défile de
+ *  l'autre. */
+function coupleRows(joint, row) {
+  const { a, b } = joint;
+  let value = 0;
+  const parts = new Map([a, b].map((one) => [one, [[0, 0, 0], [0, 0, 0]]]));
+  const push = (body, move, turn) => {
+    const part = parts.get(body);
+    part[0] = add(part[0], move);
+    part[1] = add(part[1], turn);
+  };
+  const ra = rotate(a.q, joint.pa);
+  const rb = rotate(b.q, joint.pb);
+  /** L'effet du vecteur qui va du point de `a` à celui de `b`. */
+  const between = (d) => {
+    push(a, scale(d, -1), scale(cross(ra, d), -1));
+    push(b, d, cross(rb, d));
+  };
+  for (const spin of joint.spins) {
+    const { angle, slope, arm } = followSpin(joint, spin);
+    value += spin.ratio * angle;
+    push(spin.body, [0, 0, 0], scale(arm, -spin.ratio));
+    if (spin.by) push(spin.by, [0, 0, 0], scale(arm, spin.ratio));
+    else if (!spin.fixed) between(scale(slope, spin.ratio * spin.way));
+  }
+  if (joint.slide) {
+    const d = rotate(a.q, joint.slide);
+    const gap = sub(add(b.p, rb), add(a.p, ra));
+    value += dot(d, gap) - joint.start;
+    between(d);
+    push(a, [0, 0, 0], cross(d, gap));
+  }
+  row(value, ...[...parts].map(([body, part]) => [body, ...part]));
+}
+
 /** Écrit les équations d'une liaison : `row(valeur, [corps, dT, dR]…)`,
  *  où dT et dR sont les dérivées par rapport au déplacement et à la
  *  rotation du corps. `size` met les angles à l'échelle des longueurs. */
 function jointRows(joint, size, row) {
+  if (joint.couple) {
+    coupleRows(joint, row);
+    return;
+  }
   const { a, b, kind } = joint;
   const [xa, ya, za] = joint.axesA.map((d) => rotate(a.q, d));
   const zb = rotate(b.q, joint.zb);
@@ -203,10 +365,10 @@ function jointRows(joint, size, row) {
     reach(zb, joint.alongB, b);
   } else if (kind === "axes") {
     aligned();
-    const across = sub(gap, scale(za, dot(gap, za)));
-    const far = norm(across);
+    const aside = across(gap, za);
+    const far = norm(aside);
     if (joint.apart < 1e-6 || far < 1e-9) onAxis();
-    else reach(scale(across, 1 / far), joint.apart, a);
+    else reach(scale(aside, 1 / far), joint.apart, a);
   }
   if (joint.sliding) {
     const over = beyond(dot(za, gap), joint.sliding);
@@ -223,16 +385,17 @@ function jointRows(joint, size, row) {
 
 /** Ce que veut la souris : amener un point, ou tourner la pièce. */
 function goalRows(goal, size, row) {
-  const { body, point, target, turn, from, sight } = goal;
+  const { body, point, target, turn, from, sight, weight = PULL / 10 } = goal;
   if (turn) {
     const off = turnOf(quatMul(body.q, quatInv(turn)));
     AXES.forEach((d, i) => row(off[i] * size * PULL,
       [body, [0, 0, 0], scale(d, size * PULL)]));
     // Autour de son centre, tant que rien ne l'en empêche.
-    pull(body, point, target, PULL / 10, row);
+    pull(body, point, target, weight, row);
     return;
   }
   pull(body, point, target, PULL, row, sight);
+  if (!from) return; // elle avance en tournant
   const off = turnOf(quatMul(body.q, quatInv(from)));
   AXES.forEach((d, i) => row(off[i] * size * KEEP_TURN,
     [body, [0, 0, 0], scale(d, size * KEEP_TURN)]));
@@ -308,9 +471,13 @@ function iterate(state, goal) {
   for (const joint of joints) jointRows(joint, size, row);
   hard = false;
   if (goal) goalRows(goal, size, row);
-  for (let i = 0; i < n; i++) A[i * n + i] += goal ? 1e-6 : 1e-9;
+  const damp = goal ? 1e-6 : 1e-9;
+  for (let i = 0; i < n; i++) {
+    // Une vis au pas fin fait des tours pour un mm : ne pas l'en retenir.
+    A[i * n + i] += i % 6 > 2 && free[(i - i % 6) / 6].coupled ? 1e-11 : damp;
+  }
   const x = cholesky(A, b, n);
-  if (!x) return { worst: Infinity, step: 0 };
+  if (!x) return { worst: Infinity, step: 0, cut: false };
   let most = 0;
   for (let i = 0; i < n; i += 6) {
     most = Math.max(most, Math.hypot(x[i + 3], x[i + 4], x[i + 5]) / size);
@@ -324,7 +491,12 @@ function iterate(state, goal) {
     body.q = unit(quatMul(
       quatFromTurn(scale(d.slice(3), 1 / size)), body.q));
   });
-  return { worst, step };
+  for (const joint of joints) {
+    for (const spin of joint.spins ?? []) {
+      spin.turned = followSpin(joint, spin).angle;
+    }
+  }
+  return { worst, step, cut: ratio < 1 };
 }
 
 /** Pire écart des contraintes, en mm (angles ramenés à `size`). */
@@ -349,8 +521,11 @@ export function startDrag(components, joints, name, point) {
   const all = new Map(components.map((c) => [c.name, {
     name: c.name, p: [...c.position], q: quatFromEuler(c.rotation),
     fixed: !!(c.grounded || c.pattern), at: -1 }]));
-  const known = (joints ?? []).filter((j) => j.drive)
-    .map((j) => readJoint(j.drive, all)).filter(Boolean);
+  const drives = (joints ?? []).map((j) => j.drive).filter(Boolean);
+  const plain = drives.filter((d) => !COUPLED.includes(d.kind))
+    .map((d) => readJoint(d, all)).filter(Boolean);
+  const known = [...plain, ...drives.filter((d) => COUPLED.includes(d.kind))
+    .map((d) => readCouple(d, all, plain)).filter(Boolean)];
   const body = all.get(name);
   if (!body || body.fixed) return null;
   // Ce qui bouge avec elle : de liaison en liaison, sans traverser le fixe.
@@ -373,10 +548,52 @@ export function startDrag(components, joints, name, point) {
   const state = { free, joints: mine, size };
   const start = new Map(free.map((one) => [one.name, { p: one.p, q: one.q }]));
 
-  const save = () => free.map((one) => [one.p, one.q]);
-  const restore = (saved) => free.forEach((one, i) => {
-    [one.p, one.q] = saved[i];
-  });
+  const couples = mine.filter((j) => j.couple);
+  for (const j of couples) j.a.coupled = j.b.coupled = true;
+  const spins = couples.flatMap((j) => j.spins);
+  const rounds = couples.length ? ROUNDS_COUPLED : ROUNDS;
+
+  const save = () => [free.map((one) => [one.p, one.q]),
+    spins.map((spin) => spin.turned)];
+  const restore = ([places, turned]) => {
+    free.forEach((one, i) => {
+      [one.p, one.q] = places[i];
+    });
+    spins.forEach((spin, i) => {
+      spin.turned = turned[i];
+    });
+  };
+
+  /** Axe d'une pièce qui avance en tournant (vis et écrou sur un même axe),
+   *  le point saisi ramené dessus ; null sinon. */
+  const helix = (() => {
+    const screw = couples.find((j) => j.kind === "screw"
+      && (j.a === body || j.b === body));
+    // Guidée par une glissière, elle avance sans tourner.
+    const turns = screw && !mine.some((j) => j.kind === "slider"
+      && (j.a === body || j.b === body));
+    if (!turns || mine.some((j) => j.kind === "revolute"
+      && (j.a === body || j.b === body))) return null;
+    const z = rotate(screw.a.q, screw.slide);
+    const origin = place(screw.b, screw.pb);
+    const on = add(origin, scale(z, dot(sub(point, origin), z)));
+    return { z, on, local: toLocal(body, on) };
+  })();
+  let pushed = null; // tirée le long de l'axe, et non tournée
+
+  /** Le geste suit-il l'axe de la vis, à l'écran ? Tranché une fois. */
+  function alongHelix(target, sight) {
+    if (!helix) return false;
+    if (pushed !== null) return pushed;
+    const flat = (d) => (sight ? across(d, sight) : d);
+    const way = flat(sub(target, point));
+    const axis = flat(helix.z);
+    const far = norm(axis) < 0.1 ? 0
+      : Math.abs(dot(way, axis)) / norm(axis);
+    const answer = far > norm(way) * Math.SQRT1_2;
+    if (norm(way) > size * 0.02) pushed = answer;
+    return answer;
+  }
 
   /** À quel point le but n'est pas atteint. */
   const missing = (goal) => {
@@ -391,8 +608,10 @@ export function startDrag(components, joints, name, point) {
   function advance(goal) {
     const saved = save();
     const before = missing(goal);
-    for (let i = 0; i < 12; i++) {
-      if (iterate(state, goal).step < 1e-3) break;
+    for (let i = 0, full = 0; i < rounds && full < ROUNDS; i++) {
+      const { step, cut } = iterate(state, goal);
+      if (step < 1e-3) break;
+      if (!cut) full += 1;
     }
     let gap = Infinity;
     for (let i = 0; i < 12; i++) {
@@ -417,12 +636,17 @@ export function startDrag(components, joints, name, point) {
     /** Amène le point saisi vers `target`, aussi près que possible ;
      *  `sight` (unitaire) : la direction du regard à cet endroit. */
     to(target, sight = null) {
+      // Une vis tirée le long de son axe : c'est l'axe qui suit le curseur,
+      // le point saisi tourne autour.
+      const push = alongHelix(target, sight);
+      const held = push ? helix.local : local;
+      const aim = push ? add(target, sub(helix.on, point)) : target;
       // Par étapes : un grand saut du curseur passerait à travers une butée.
-      const from = place(body, local);
-      const way = sub(target, from);
+      const from = place(body, held);
+      const way = sub(aim, from);
       const steps = Math.min(6, Math.max(1, Math.ceil(norm(way) / (size * 0.35))));
       for (let i = 1; i <= steps; i++) {
-        if (!advance({ body, point: local, from: body.q, sight,
+        if (!advance({ body, point: held, from: push ? null : body.q, sight,
           target: add(from, scale(way, i / steps)) })) return false;
       }
       return true;
@@ -437,6 +661,27 @@ export function startDrag(components, joints, name, point) {
       for (let i = 1; i <= steps; i++) {
         if (!advance({ body, point: local, target: point,
           turn: unit(quatMul(quatFromTurn(scale(way, i / steps)), base)) })) {
+          return false;
+        }
+      }
+      return true;
+    },
+    /** Vrai si la pièce en entraîne une autre par engrenages, vis… */
+    coupled: couples.length > 0,
+    /** Amène la pièce à une position et une rotation données, aussi près
+     *  que possible (panneau Déplacer). */
+    pose(position, quaternion) {
+      const from = place(body, local);
+      const base = body.q;
+      const way = sub(add(position, rotate(quaternion, local)), from);
+      const spin = turnOf(quatMul(quaternion, quatInv(base)));
+      const steps = Math.max(1, Math.ceil(norm(way) / (size * 0.35)),
+        Math.ceil(norm(spin) / 0.5));
+      for (let i = 1; i <= Math.min(steps, 60); i++) {
+        const k = i / Math.min(steps, 60);
+        if (!advance({ body, point: local, weight: PULL,
+          target: add(from, scale(way, k)),
+          turn: unit(quatMul(quatFromTurn(scale(spin, k)), base)) })) {
           return false;
         }
       }

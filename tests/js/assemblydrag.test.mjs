@@ -248,3 +248,176 @@ describe("startDrag", () => {
     assert.ok(each < 1000, `${each} ms par pas`);
   });
 });
+
+/** Deux roues sur leurs pivots, ou ce que `more` change. */
+const wheels = (kind, ratio, { zb = Z, far = [60, 0, 0], more = [], grab = "a",
+  point = [20, 0, 0], parts = [] } = {}) => startDrag(
+  [base, comp("a", [0, 0, 0]), comp("b", far), ...parts],
+  [joint("revolute", "base", "a", [0, 0, 0]),
+    joint("revolute", "base", "b", far, { a: { z: zb, x: Y }, b: { z: zb, x: Y } }),
+    joint(kind, "a", "b", [0, 0, 0],
+      { b: { origin: far, z: zb, x: Y }, drive: { ratio } }), ...more],
+  grab, point);
+
+const turned = (drag, name) => {
+  const [x, y] = rotate(drag.moved().find((m) => m.component === name).spin, X);
+  return Math.atan2(y, x) / deg;
+};
+/** Le même angle, à un tour près. */
+const sameTurn = (a, b, tol = 0.3) => {
+  const off = a - b - 360 * Math.round((a - b) / 360);
+  assert.ok(Math.abs(off) < tol, `${a}° au lieu de ${b}°`);
+};
+
+describe("couplages", () => {
+  it("entraîne l'autre roue, en sens contraire, sur plusieurs tours", () => {
+    // Le sens ne dépend pas de celui des faces choisies.
+    for (const zb of [Z, [0, 0, -1]]) {
+      const drag = wheels("gears", [20, 40], { zb });
+      assert.equal(drag.coupled, true);
+      assert.deepEqual(drag.linked, ["a", "b"]);
+      for (let a = 10; a <= 1000; a += 10) assert.ok(drag.to(arc(20, a)));
+      sameTurn(turned(drag, "a"), 1000);
+      sameTurn(turned(drag, "b"), -500);
+      // Le curseur est un souhait ; le rapport, lui, est exact.
+      sameTurn(2 * turned(drag, "b"), -turned(drag, "a"), 1e-3);
+      near(at(drag, "b", [0, 0, 0]), [60, 0, 0]);
+    }
+  });
+
+  it("garde le sens avec une courroie, et un grand rapport", () => {
+    const drag = wheels("belt", [30, 3]);
+    for (let a = 15; a <= 90; a += 15) assert.ok(drag.to(arc(20, a)));
+    sameTurn(turned(drag, "a"), 90);
+    sameTurn(turned(drag, "b"), 10 * turned(drag, "a"), 1e-2);
+  });
+
+  it("mène depuis l'autre roue, et à travers un train", () => {
+    const drag = wheels("gears", [20, 40], { grab: "b", point: [100, 0, 0],
+      parts: [comp("c", [130, 0, 0])],
+      more: [joint("revolute", "base", "c", [130, 0, 0]),
+        joint("gears", "b", "c", [60, 0, 0],
+          { b: { origin: [130, 0, 0] }, drive: { ratio: [40, 30] } })] });
+    for (let a = 5; a <= 60; a += 5) {
+      assert.ok(drag.to(arc(40, a).map((v, i) => v + [60, 0, 0][i])));
+    }
+    sameTurn(turned(drag, "a"), -120);
+    sameTurn(turned(drag, "c"), -80);
+  });
+
+  it("couple deux roues sur le même axe", () => {
+    const drag = wheels("belt", [20, 40], { far: [0, 0, 10] });
+    for (let a = 10; a <= 90; a += 10) assert.ok(drag.to(arc(20, a)));
+    sameTurn(turned(drag, "b"), 45);
+  });
+
+  it("fait rouler un satellite autour d'une roue fixe", () => {
+    const drag = startDrag(
+      [base, comp("bras", [0, 0, 0]), comp("sat", [30, 0, 0])],
+      [joint("revolute", "base", "bras", [0, 0, 0]),
+        joint("revolute", "bras", "sat", [30, 0, 0]),
+        joint("gears", "base", "sat", [0, 0, 0],
+          { b: { origin: [30, 0, 0] }, drive: { ratio: [20, 10] } })],
+      "bras", [30, 0, 0]);
+    for (let a = 10; a <= 70; a += 10) assert.ok(drag.to(arc(30, a)));
+    sameTurn(turned(drag, "sat"), 210, 0.3);
+  });
+
+  it("tourne deux roues coniques au contact sans glisser", () => {
+    // Axes X et Y, sommet à l'origine ; la face peut regarder des deux côtés.
+    for (const sign of [1, -1]) {
+      const za = [sign, 0, 0];
+      const drag = startDrag(
+        [base, comp("a", [20, 0, 0]), comp("b", [0, 20, 0])],
+        [joint("revolute", "base", "a", [20, 0, 0], { a: { z: za, x: Y }, b: { z: za, x: Y } }),
+          joint("revolute", "base", "b", [0, 20, 0], { a: { z: Y }, b: { z: Y } }),
+          joint("gears", "a", "b", [20, 0, 0], { a: { z: za, x: Y },
+            b: { origin: [0, 20, 0], z: Y }, drive: { ratio: [20, 20] } })],
+        "a", [20, 0, 20]);
+      assert.ok(drag.to([20, -8, 18]));
+      const spin = (name) => drag.moved().find((m) => m.component === name).spin;
+      assert.ok(Math.abs(spin("a")[0]) > 0.1);
+      assert.ok(Math.abs(spin("a")[0] + spin("b")[1]) < 1e-4);
+    }
+  });
+
+  it("fait avancer une crémaillère du côté où elle touche, et l'inverse", () => {
+    const rack = (y, grab, point, z = X) => startDrag(
+      [base, comp("pignon", [0, 0, 0]), comp("cr", [0, y, 0])],
+      [joint("revolute", "base", "pignon", [0, 0, 0]),
+        joint("slider", "base", "cr", [0, y, 0], { a: { z, x: Y }, b: { z, x: Y } }),
+        joint("rackpinion", "cr", "pignon", [0, y, 0], { a: { z, x: Y },
+          b: { origin: [0, 0, 0] }, drive: { ratio: [10, 0] } })], grab, point);
+    for (const z of [X, [-1, 0, 0]]) {
+      for (const y of [12, -12]) {
+        const drag = rack(y, "cr", [0, y, 0], z);
+        for (let x = 5; x <= 100; x += 5) assert.ok(drag.to([x, y, 0]));
+        near(at(drag, "cr", [0, 0, 0]), [100, y, 0], 0.1);
+        sameTurn(turned(drag, "pignon"), -Math.sign(y) * 10 / deg, 0.5);
+      }
+    }
+    const drag = rack(-12, "pignon", [10, 0, 0]);
+    for (let a = 10; a <= 90; a += 10) assert.ok(drag.to(arc(10, a)));
+    near(at(drag, "cr", [0, 0, 0]), [10 * Math.PI / 2, -12, 0], 0.1);
+  });
+
+  it("fait avancer la vis quand l'écrou tourne, et l'inverse", () => {
+    const nut = (grab, point) => startDrag(
+      [base, comp("ecrou", [0, 0, 0]), comp("vis", [0, 0, 0])],
+      [joint("revolute", "base", "ecrou", [0, 0, 0]),
+        joint("slider", "base", "vis", [0, 0, 0]),
+        joint("screw", "vis", "ecrou", [0, 0, 0], { drive: { ratio: [2, 0] } })],
+      grab, point);
+    const drag = nut("ecrou", [15, 0, 0]);
+    for (let a = 20; a <= 720; a += 20) assert.ok(drag.to(arc(15, a)));
+    near(at(drag, "vis", [0, 0, 0]), [0, 0, -4], 0.01);
+    const pull = nut("vis", [5, 0, 30]);
+    for (let z = 1; z <= 25; z += 1) assert.ok(pull.to([5, 0, 30 + z]));
+    near(at(pull, "vis", [0, 0, 0]), [0, 0, 25], 0.05);
+    sameTurn(turned(pull, "ecrou"), -180, 10);
+  });
+
+  it("visse une pièce : en la tournant, ou en la tirant le long de l'axe", () => {
+    const screw = () => startDrag([base, comp("vis", [0, 0, 0])],
+      [joint("cylindrical", "base", "vis", [0, 0, 0]),
+        joint("screw", "base", "vis", [0, 0, 0], { drive: { ratio: [3, 0] } })],
+      "vis", [30, 0, 0]);
+    const turn = screw();
+    for (let a = 10; a <= 720; a += 10) assert.ok(turn.to(arc(30, a)));
+    near(at(turn, "vis", [0, 0, 0]), [0, 0, 6], 0.05);
+    const pull = screw();
+    const sight = [0, 1, 0];
+    for (let z = 1; z <= 20; z += 1) assert.ok(pull.to([30, 0, z], sight));
+    near(at(pull, "vis", [0, 0, 0]), [0, 0, 20], 0.1);
+    sameTurn(turned(pull, "vis"), 20 / 3 * 360, 12);
+  });
+
+  it("arrête les deux pièces quand l'une arrive en butée", () => {
+    const drag = startDrag([base, comp("a", [0, 0, 0]), comp("b", [60, 0, 0])],
+      [joint("revolute", "base", "a", [0, 0, 0]),
+        joint("revolute", "base", "b", [60, 0, 0], { drive: { turning: [-30, 30] } }),
+        joint("gears", "a", "b", [0, 0, 0],
+          { b: { origin: [60, 0, 0] }, drive: { ratio: [20, 20] } })],
+      "a", [20, 0, 0]);
+    for (let a = 5; a <= 90; a += 5) assert.ok(drag.to(arc(20, a)));
+    sameTurn(turned(drag, "b"), -30);
+    sameTurn(turned(drag, "a"), 30);
+  });
+
+  it("amène une pièce à la place tapée, et l'autre suit", () => {
+    const drag = wheels("gears", [20, 40], { point: [0, 0, 0] });
+    assert.ok(drag.pose([0, 0, 0], quatFromEuler([150, 0, 0])));
+    sameTurn(turned(drag, "a"), 150);
+    sameTurn(turned(drag, "b"), -75);
+  });
+
+  it("ignore un couplage dont une pièce n'est guidée par rien", () => {
+    const drag = startDrag([base, comp("a", [0, 0, 0]), comp("b", [60, 0, 0])],
+      [joint("revolute", "base", "a", [0, 0, 0]),
+        joint("gears", "a", "b", [0, 0, 0],
+          { b: { origin: [60, 0, 0] }, drive: { ratio: [20, 20] } })],
+      "a", [20, 0, 0]);
+    assert.equal(drag.coupled, false);
+    assert.deepEqual(drag.linked, ["a"]);
+  });
+});

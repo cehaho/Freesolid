@@ -337,6 +337,7 @@ def _etapes():
         assemblage.p512_repetition_suit,
         assemblage.p514_repeter_plusieurs_composants,
         assemblage.p513_glisser_contraint,
+        assemblage.p515_couplages,
         document.p155_feuille_de_mise_en_plan,
         corps.p196_deplacer_un_corps,
         corps.p197_copier_des_corps,

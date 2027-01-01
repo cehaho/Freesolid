@@ -1392,3 +1392,71 @@ def p513_glisser_contraint(self, mark, report, etat):
         tient = tient and rendu["ok"] and not self._unmet_mates() and all(
             place(n).isSame(p, 1e-4) for n, p in poses.items())
     report["p513_bielle_manivelle"] = tient
+
+
+def p515_couplages(self, mark, report, etat):
+    mark("p515: engrenages, courroie, crémaillère, vis — ce que la fenêtre "
+         "reçoit, ce que le moteur garde")
+    from engine.kernel import dispatch
+    dossier = tempfile.mkdtemp(prefix="freesolid-selftest-")
+    App = self._app()
+    self.new_part("roue")
+    for rayon in (10, 3):
+        sketch = self.sketch_start(plane="XY")["sketch"]
+        self.sketch_add_circle(sketch, 0, 0, rayon)
+        if rayon == 3:
+            self.sketch_add_circle(sketch, 6, 0, 2)
+        self.sketch_finish(sketch)
+        if rayon == 10:
+            self.add_pad(4, sketch=sketch)
+        else:
+            self.add_pocket(through=True, sketch=sketch, midplane=True)
+    chemin = os.path.join(dossier, "roue.FCStd")
+    self.save_part(chemin)
+    self.new_assembly()
+    for _ in range(3):
+        tree = self.insert_component(chemin)
+    bati, roue, autre = [c["name"] for c in tree["components"]]
+    faces = self._doc.getObject(bati).LinkedObject.Shape.Faces
+    # Deux axes distincts : FreeCAD 1.1.3 plante sur des engrenages ou une
+    # courroie de même axe (corrigé en 26.3).
+    trou, decale = (next(
+        "Face{}".format(i + 1) for i, f in enumerate(faces)
+        if f.Surface.TypeId == "Part::GeomCylinder"
+        and abs(f.Surface.Radius - rayon) < 1e-6) for rayon in (3, 2))
+
+    def lie(a, b, type_, sub1=trou, **valeurs):
+        return dispatch(self, "add_joint", dict(
+            component1=a, component2=b, type=type_, sub1=sub1, sub2=trou,
+            **valeurs))
+
+    def quitte():
+        dernier = self.assembly_tree()["joints"][-1]
+        return dispatch(self, "delete_feature", {"feature": dernier["name"]})
+
+    poses = [lie(bati, roue, "pivot")["ok"],
+             lie(bati, autre, "glissiere", sub1=decale)["ok"]]
+    genres = []
+    for type_, valeurs in (("engrenages", {"distance": 20, "distance2": 40}),
+                           ("courroie", {"distance": 20, "distance2": 40}),
+                           ("cremaillere", {"distance": 12}),
+                           ("vis", {"distance": 2})):
+        rendu = lie(roue, autre, type_, **valeurs)
+        poses.append(rendu["ok"])
+        if rendu["ok"]:
+            drive = rendu["result"]["joints"][-1]["drive"]
+            genres.append((drive["kind"], drive["ratio"][0]))
+            if type_ != "vis":
+                poses.append(quitte()["ok"])
+    report["p515_couplages_decrits"] = all(poses) and genres == [
+        ("gears", 20), ("belt", 20), ("rackpinion", 12), ("screw", 2)]
+    # L'écrou fait un quart de tour, la vis recule d'un quart de pas.
+    depart = self._doc.getObject(autre).Placement.Base
+    rendu = dispatch(self, "move_components", {"moves": [
+        {"component": roue,
+         "position": list(self._doc.getObject(roue).Placement.Base),
+         "rotation": list(App.Rotation(90, 0, 0).Q)},
+        {"component": autre, "position": list(depart - App.Vector(0, 0, .5)),
+         "rotation": [0, 0, 0, 1]}]})
+    report["p515_couplage_garde"] = rendu["ok"] and abs(
+        self._doc.getObject(autre).Placement.Base.z - depart.z + .5) < 1e-6

@@ -10,10 +10,13 @@ Mixin de ``Kernel``. Pas d'import FreeCAD au niveau du module.
 
 import math
 
-#: Liaisons natives que la fenêtre sait tenir ; les autres (engrenages,
-#: vis, courroie…) attendent le lâcher.
+#: Liaisons natives que la fenêtre sait tenir.
 _DRIVEN = frozenset({"Fixed", "Revolute", "Cylindrical", "Slider", "Ball",
                      "Parallel", "Perpendicular", "Angle"})
+#: Celles qui couplent deux mouvements, avec leurs rayons ou leur pas. Le
+#: solveur natif les mesure depuis la position de départ de chaque
+#: résolution : il n'entraîne rien, seule la fenêtre le fait.
+_COUPLED = frozenset({"Gears", "Belt", "RackPinion", "Screw"})
 _TURNING = frozenset({"Revolute", "Cylindrical"})
 _SLIDING = frozenset({"Slider", "Cylindrical"})
 _TOL_LIMIT_MM = 1e-3
@@ -110,8 +113,14 @@ class JointDriveMixin:
             shape = self._distance_shape(joint)
             if shape is None:
                 return None
-        elif native not in _DRIVEN:
+        elif native not in _DRIVEN | _COUPLED:
             return None
+        ratio = None
+        if native in _COUPLED:
+            # Seuls les engrenages et la courroie ont un second rayon.
+            ratio = [abs(float(joint.Distance)), abs(float(joint.Distance2))]
+            if not ratio[0] or (native in ("Gears", "Belt") and not ratio[1]):
+                return None
         frames = self._joint_frames(joint)
         if frames is None or self._mate_unmet(joint, limits=False):
             return None
@@ -124,7 +133,7 @@ class JointDriveMixin:
                 "x": list(frame.Rotation.multVec(Vector(1, 0, 0))),
                 "z": list(frame.Rotation.multVec(Vector(0, 0, 1)))})
         return {"kind": shape or native.lower(), "ends": ends,
-                "turning": turning, "sliding": sliding}
+                "turning": turning, "sliding": sliding, "ratio": ratio}
 
     def _distance_shape(self, joint):
         """Une distance selon ses deux faces : « planes », « plane-axis »,
