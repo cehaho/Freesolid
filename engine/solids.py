@@ -492,7 +492,7 @@ class SolidsMixin:
 
     def add_pad(self, length=None, sketch=None, reversed=False,
                 midplane=False, thin=None, merge=True, body=None,
-                bodies=None, axis=None, **conditions):
+                bodies=None, axis=None, zones=None, **conditions):
         """Extrusion. ``conditions`` : voir ``engine.extrude`` —
         cond, face, offset, taper, cond2, length2, face2, offset2, taper2 ;
         ``vertex``, ``to_body``, ``start``, ``start_offset``,
@@ -500,6 +500,7 @@ class SolidsMixin:
         ``axis`` : la direction, une arête droite du corps actif ou un axe
         (``engine.extrudeaxis``) ; sans elle, la normale de l'esquisse.
         ``thin`` : paroi mince, voir ``engine.extrude.thin_settings``.
+        ``zones`` : des zones de l'esquisse (``engine.sketchzones``).
         ``merge`` faux : un nouveau corps ; ``body`` : le corps où
         fusionner, le corps actif par défaut ; ``bodies`` : d'autres corps
         qui s'y fondent — sans ``body`` ni ``bodies``, ceux qu'elle touche
@@ -517,7 +518,7 @@ class SolidsMixin:
         pad = None
         try:
             spec, helpers = self._thin_profile(body, profile, thin)
-            helpers += self._profile_helpers(body, profile, helpers)
+            helpers += self._profile_helpers(body, profile, helpers, zones)
             pad = body.newObject("PartDesign::Pad", "Pad")
             self._link_profile(pad, profile, helpers)
             helpers += self._set_pull(pad, tip if body is active else None,
@@ -542,7 +543,7 @@ class SolidsMixin:
         self._body = body
         return self.get_tree()
 
-    def _profile_helpers(self, body, profile, helpers):
+    def _profile_helpers(self, body, profile, helpers, zones=None):
         """Objets cachés d'un profil rangé hors de son esquisse :
 
         - une esquisse d'un autre corps entre par un liant (l'esquisse
@@ -551,20 +552,32 @@ class SolidsMixin:
           sur un axe qui suit la normale de l'esquisse : FreeCAD prendrait
           celle du plan du liant, parfois à l'opposé.
 
-        ``helpers`` : les liants de paroi mince déjà faits."""
+        ``helpers`` : les liants de paroi mince déjà faits ; ``zones`` :
+        celles choisies dans l'esquisse, un profil caché."""
+        from engine.kernel import KernelError
         made = []
-        copy = None if helpers else self._profile_copy(body, profile)
+        if zones and helpers:
+            raise KernelError(self.ZONES_NO_THIN)
+        if zones:
+            copy = self._new_zone_frame(body, profile,
+                                        self._zones_spec(profile, zones))
+        else:
+            copy = None if helpers else self._profile_copy(body, profile)
         if copy is not None:
             made.append(copy)
         if helpers or made:
-            axis = self._new_thin_helper(body, "PartDesign::Line",
-                                         "SketchNormal",
-                                         "Normale de l'esquisse")
-            axis.AttachmentSupport = [(profile, "")]
-            axis.MapMode = "ObjectZ"
-            axis.Visibility = False
-            made.insert(0, axis)
+            made.insert(0, self._new_normal_axis(body, profile))
         return made
+
+    def _new_normal_axis(self, body, sketch):
+        """L'axe caché qui suit la normale de ``sketch``."""
+        axis = self._new_thin_helper(body, "PartDesign::Line",
+                                     "SketchNormal",
+                                     "Normale de l'esquisse")
+        axis.AttachmentSupport = [(sketch, "")]
+        axis.MapMode = "ObjectZ"
+        axis.Visibility = False
+        return axis
 
     def _profile_copy(self, body, sketch, label="Profil lié"):
         """Le liant caché qui fait entrer dans ``body`` une esquisse d'un
@@ -595,9 +608,13 @@ class SolidsMixin:
     def _first_profile(self, feature):
         """Le lien ``Profile`` ; pour un lissage relié à rebours, celui du
         premier profil choisi ; pour un enlèvement qui garde l'intérieur,
-        celui que son profil caché entoure."""
+        celui que son profil caché entoure ; pour des zones choisies, leur
+        esquisse."""
         if getattr(feature, self._LOFT_TURNED, False):
             return self._loft_links(feature)[0]
+        zones = self._zone_frame(feature)
+        if zones is not None:
+            return getattr(zones, self._ZONES_OF)
         frame = self._inside_profile(feature)
         if frame is not None:
             return getattr(frame, self._INSIDE)
@@ -935,6 +952,8 @@ class SolidsMixin:
         chain, root = self._thin_chain(obj)
         if not chain:
             root, subs = self._profile_of(obj)
+            if thin and self._zone_frame(obj) is not None:
+                raise KernelError(self.ZONES_NO_THIN)
             if thin and self._inside_profile(obj) is not None:
                 raise KernelError(keep_inside_problem(None, thin=True))
             if thin and subs:
@@ -977,12 +996,7 @@ class SolidsMixin:
         sketch = sketch[0][0] if sketch else root
         spec, helpers = self._thin_profile(body, sketch, thin)
         if axis is None and not revolved:
-            axis = self._new_thin_helper(body, "PartDesign::Line",
-                                         "SketchNormal",
-                                         "Normale de l'esquisse")
-            axis.AttachmentSupport = [(sketch, "")]
-            axis.MapMode = "ObjectZ"
-            axis.Visibility = False
+            axis = self._new_normal_axis(body, sketch)
             helpers.insert(0, axis)
         self._own_thin_helpers(obj, helpers)
         if revolved:
@@ -1320,7 +1334,8 @@ class SolidsMixin:
 
     def add_pocket(self, length=None, through=False, reversed=False,
                    sketch=None, midplane=False, cond=None, thin=None,
-                   bodies=None, axis=None, keep_inside=False, **conditions):
+                   bodies=None, axis=None, keep_inside=False, zones=None,
+                   **conditions):
         """Enlèvement extrudé de la dernière esquisse.
 
         Sans longueur (ou ``through``) : « À travers tout », l'option
@@ -1329,7 +1344,7 @@ class SolidsMixin:
         creuse, sans liste ceux qu'il traverse (``_cut_others``).
         ``axis`` : sa direction, comme l'extrusion. ``keep_inside`` : il
         garde ce que le profil entoure et ôte le reste ; sans ``bodies``,
-        du corps actif seulement.
+        du corps actif seulement. ``zones`` : des zones de l'esquisse.
         """
         from engine.kernel import KernelError
         from engine.extrudeaxis import keep_inside_problem
@@ -1351,7 +1366,7 @@ class SolidsMixin:
                 "extrémités fermées : réservées à l'extrusion")
         spec, helpers = self._thin_profile(body, profile, thin)
         try:
-            helpers += self._profile_helpers(body, profile, helpers)
+            helpers += self._profile_helpers(body, profile, helpers, zones)
         except Exception:
             self._remove_all(helpers)
             raise
@@ -2086,6 +2101,8 @@ class SolidsMixin:
         # Une paroi mince : le profil est un liant, et FreeCAD 1.1 ne
         # trouve plus les axes de l'esquisse ; même détour.
         linked = (thin or profile.getParentGeoFeatureGroup() is not body
+                  or (feature is not None
+                      and self._zone_frame(feature) is not None)
                   or (feature is not None and bool(self._thin_chain(feature)[0])
                       and self._thin_spec(feature) is not None))
         token = str(axis or "vertical").strip() or "vertical"
@@ -2573,7 +2590,7 @@ class SolidsMixin:
     def _revolved(self, type_id, angle, sketch, axis=None,
                   reversed=False, midplane=False, merge=True, body=None,
                   bodies=None, angle2=None, cond=None, face=None,
-                  thin=None):
+                  thin=None, zones=None):
         """Révolution ou gorge : même axe, ajout ou enlèvement.
 
         Sans axe, l'axe vertical de l'esquisse — le profil se dessine à
@@ -2586,7 +2603,8 @@ class SolidsMixin:
         dépasse pas un tour). ``axis`` peut aussi être ``edge:<n>``, une
         arête droite de la pièce. ``cond`` « face » : elle s'arrête sur
         ``face``, une face de la pièce, au lieu d'un angle. ``thin`` :
-        paroi mince, voir ``engine.extrude.thin_settings``.
+        paroi mince, voir ``engine.extrude.thin_settings``. ``zones`` : des
+        zones de l'esquisse (``engine.sketchzones``).
         """
         from engine.kernel import KernelError, label_for_type
         from engine.revolvesides import (
@@ -2614,13 +2632,20 @@ class SolidsMixin:
         feature = None
         try:
             spec, helpers = self._thin_profile(body, profile, thin)
-            copy = helpers[-1] if helpers else self._profile_copy(body,
-                                                                  profile)
+            if zones and helpers:
+                raise KernelError(self.ZONES_NO_THIN)
+            if zones:
+                copy = self._new_zone_frame(
+                    body, profile, self._zones_spec(profile, zones))
+            else:
+                copy = (helpers[-1] if helpers
+                        else self._profile_copy(body, profile))
             if copy is not None and copy not in helpers:
                 helpers.append(copy)
             reference = self._revolution_reference(profile, axis, body,
                                                    made=helpers,
-                                                   thin=spec is not None)
+                                                   thin=spec is not None
+                                                   or bool(zones))
             feature = body.newObject(type_id, type_id.split("::")[-1])
             feature.Profile = copy or profile
             feature.ReferenceAxis = reference
@@ -2698,7 +2723,7 @@ class SolidsMixin:
     def add_revolution(self, angle=360.0, sketch=None, axis=None,
                        reversed=False, midplane=False, merge=True,
                        body=None, bodies=None, angle2=None, cond=None,
-                       face=None, thin=None):
+                       face=None, thin=None, zones=None):
         """Révolution. ``merge`` faux : un nouveau corps ; ``body`` : le
         corps où fusionner ; ``bodies`` : d'autres corps qui s'y fondent ;
         ``angle2`` : deux directions ; ``cond`` « face » et ``face`` :
@@ -2706,17 +2731,18 @@ class SolidsMixin:
         return self._revolved(
             "PartDesign::Revolution", angle, sketch, axis=axis,
             reversed=reversed, midplane=midplane, merge=merge, body=body,
-            bodies=bodies, angle2=angle2, cond=cond, face=face, thin=thin)
+            bodies=bodies, angle2=angle2, cond=cond, face=face, thin=thin,
+            zones=zones)
 
     def add_groove(self, angle=360.0, sketch=None, axis=None,
                    reversed=False, midplane=False, bodies=None, angle2=None,
-                   cond=None, face=None, thin=None):
+                   cond=None, face=None, thin=None, zones=None):
         """Enlèvement par révolution. ``bodies`` : les autres corps qu'il
         creuse, sans liste ceux qu'il traverse (``_cut_others``)."""
         return self._revolved(
             "PartDesign::Groove", angle, sketch, axis=axis,
             reversed=reversed, midplane=midplane, bodies=bodies,
-            angle2=angle2, cond=cond, face=face, thin=thin)
+            angle2=angle2, cond=cond, face=face, thin=thin, zones=zones)
 
     def _last_solid_feature(self):
         """The feature a pattern/mirror duplicates: the latest one that

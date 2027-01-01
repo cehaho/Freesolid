@@ -154,6 +154,13 @@ class TreeMixin:
         représente, l'histoire ne la montre pas."""
         return bool(getattr(obj, "FreeSolidPatternOf", ""))
 
+    def _shown_profile(self, obj):
+        """Le profil de ``obj`` ; sa propre esquisse quand un profil caché
+        la remplace (zones choisies, intérieur gardé)."""
+        if obj.TypeId in self._ZONE_TYPES:
+            return self._first_profile(obj)
+        return getattr(obj, "Profile", None)
+
     def _consumed_sketches(self):
         """Esquisse → nom du parent (fonction PartDesign ou surface), dans
         tous les corps."""
@@ -166,7 +173,7 @@ class TreeMixin:
                 # la cavité (un enlèvement) ne consomme pas l'esquisse.
                 consumed[obj.Name] = owner
                 continue
-            profile = getattr(obj, "Profile", None)
+            profile = self._shown_profile(obj)
             linked = profile[0] if isinstance(profile, tuple) else profile
             chain, source = self._thin_chain(obj)
             for helper in chain:   # voyagent avec la fonction (réordonner)
@@ -498,7 +505,7 @@ class TreeMixin:
         # Toutes les fonctions de la pièce : une esquisse prise par un
         # liant (paroi mince, fonction rangée dans un autre corps) compte.
         for obj in [o for b in self._history_bodies() for o in b.Group]:
-            profile = getattr(obj, "Profile", None)
+            profile = self._shown_profile(obj)
             linked = profile[0] if isinstance(profile, tuple) else profile
             _, source = self._thin_chain(obj)
             for named in (linked, source):
@@ -1144,8 +1151,10 @@ class TreeMixin:
             self._repeat_source, getattr(obj, "OutList", None) or ())
             if o is not None]
         _, source = self._thin_chain(obj)
+        if source is None and self._refreshed_profile(obj):
+            source = self._profile_sketch(obj)
         if source is not None:
-            # Paroi mince : l'arête va à l'esquisse, pas au profil caché.
+            # Paroi mince, zones : l'arête va à l'esquisse, pas au profil caché.
             outs = [source.Name] + outs
         deps = visible_deps(outs + self._repeat_source_names(obj),
                             known_names)
@@ -1351,7 +1360,8 @@ class TreeMixin:
                 "type": obj.TypeId,
                 "type_key": type_key_for(obj.TypeId),
                 "error": ("Invalid" in (obj.State or ())
-                          or self._frozen_failed(obj)),
+                          or self._frozen_failed(obj)
+                          or self._zones_lost(obj)),
                 "order": order_of.get(obj.Name, -1),
                 "has_params": self._has_params(obj),
                 "suppressible": self._is_suppressible(obj),
@@ -1420,6 +1430,10 @@ class TreeMixin:
                     # Plusieurs contours : une fonction peut n'en prendre
                     # qu'une partie.
                     item["contours"] = [w["size"] for w in wires]
+                loose = [i for i, w in enumerate(wires) if not w["closed"]]
+                if loose:
+                    # Pas un profil : une zone, ou une paroi mince.
+                    item["open"] = loose
                 lines = self._sketch_line_axes(obj)
                 if lines:
                     item["lines"] = lines

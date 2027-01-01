@@ -17,6 +17,7 @@ import {
   bodyZoneValue,
   zoneNames,
 } from "./commun.js";
+import { zoneGroup, zoneProblem, zonesOf } from "../sketchzones.js";
 import { axisOfPick, isDatumAxis, pickOfAxis } from "../refpicks.js";
 
 /** Perçage : les centres cliqués (sélection « point ») → { face, points }
@@ -157,6 +158,11 @@ export function contourRows(sizes, used = null) {
     value: used ? used.includes(i) : true }));
 }
 
+/** Leur groupe ; des zones choisies l'emportent sur lui. */
+export const contourGroup = (sizes, used = null) => ({
+  label: "Contours", rows: contourRows(sizes, used),
+  showIf: (v) => !zonesOf(v).length });
+
 /** Contours cochés → liste d'index, `null` si tous (le profil entier),
  *  `[]` si aucun. */
 export function checkedContours(v, count) {
@@ -221,9 +227,22 @@ export function ribEditValues(v, rib) {
   return values;
 }
 
+/** Un contour coché ne se ferme pas (`open` : leurs numéros). */
+function openChosen(v, sketch) {
+  const chosen = sketch?.contours
+    ? checkedContours(v, sketch.contours.length) : null;
+  return (sketch?.open ?? []).some((i) => !chosen || chosen.includes(i));
+}
+
+/** Fonctions qui prennent des zones de l'esquisse. */
+const ZONE_OPS = ["add_pad", "add_pocket", "add_revolution", "add_groove"];
+
 /** Fonctions à profil d'esquisse : ligne « Profil : … », params.sketch
  *  si présélection, garde si aucune esquisse disponible. */
 export function withSketchProfile(entry) {
+  const zoned = ZONE_OPS.includes(entry.op);
+  const problem = (v, ctx) => (zoned
+    ? zoneProblem(v, openChosen(v, profileSketchEntry(ctx))) : null);
   return {
     ...entry,
     sketchProfile: true,
@@ -237,18 +256,21 @@ export function withSketchProfile(entry) {
           rows: [{ type: "note",
             text: t("Profil : {p}", { p: profile ? profile.label : "—" }) }] },
         ...(sizes?.length > 1
-          ? [{ label: "Contours", rows: contourRows(sizes) }] : []),
+          ? [contourGroup(sizes)] : []),
+        ...(profile && zoned ? [zoneGroup(profile.name)] : []),
         ...groups,
       ];
     },
     build: (v, ctx) => {
       const built = entry.build(v, ctx);
-      if (!built) return null;
+      if (!built || problem(v, ctx)) return null;
       if (ctx.selectedSketch?.name) {
         built.params = { ...built.params, sketch: ctx.selectedSketch.name };
       }
       const sizes = profileSketchEntry(ctx)?.contours;
-      if (sizes?.length > 1) {
+      if (zoned && zonesOf(v).length) {
+        built.params = { ...built.params, zones: zonesOf(v) };
+      } else if (sizes?.length > 1) {
         const contours = checkedContours(v, sizes.length);
         if (contours && !contours.length) return null;
         if (contours) built.params = { ...built.params, contours };
@@ -262,6 +284,8 @@ export function withSketchProfile(entry) {
     },
     invalid: (v, ctx) => {
       if (!resolveProfileSketch(ctx)) return NO_SKETCH_AVAILABLE;
+      const zones = problem(v, ctx);
+      if (zones) return zones;
       return typeof entry.invalid === "function"
         ? entry.invalid(v, ctx) : (entry.invalid ?? "Valeurs invalides");
     },

@@ -110,6 +110,7 @@ Un outil est **fait** quand :
 | Calques d'esquisse : nom, couleur, visibilité, entités rangées (suivent les suppressions et les renommages) | ✅ | `sketch_layers`, `sketch_set_layer` | `p52_calques`, `test_sketchlayers`, `sketchtools` |
 | Esquisse partagée entre plusieurs fonctions (affichée sous chacune, modifiée une fois) | ✅ | profil commun (`sketch` des fonctions à profil) | `p52_esquisse_partagee` |
 | Contours choisis : une fonction ne prend qu'une partie des contours, à la création et en réédition | ✅ | `contours`, `set_profile_contours`, `sketch_contours` | `p52_esquisse_partagee`, `contours` |
+| Zones : une fonction ne prend que des régions cliquées entre des traits qui se croisent ; elles suivent les cotes | ✅ | `zones`, `set_profile_zones`, `sketch_zones` | `p530` à `p533`, `sketchzones` |
 
 ## Comportements à connaître
 

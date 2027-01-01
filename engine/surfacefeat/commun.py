@@ -447,7 +447,8 @@ class SurfaceCommonMixin:
         for obj in doc.Objects:
             if not (getattr(obj, "FreeSolidMirspec", "")
                     or getattr(obj, "FreeSolidMovespec", "")
-                    or AXIS_WALL in obj.PropertiesList):
+                    or AXIS_WALL in obj.PropertiesList
+                    or self._refreshed_profile(obj)):
                 failures.pop(obj.Name, None)  # la dernière passe décide
             if self._is_rib_feature(obj) or self._is_wrap(obj):
                 try:

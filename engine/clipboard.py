@@ -7,6 +7,8 @@ place par rapport à lui. La copie est indépendante : changer l'une ne
 change pas l'autre. Les imports FreeCAD restent dans les méthodes.
 """
 
+import json
+
 from engine.revolvesides import stops_at_face
 
 
@@ -90,6 +92,11 @@ class ClipboardMixin:
                 elif axis is not None and axis[0] is sketch:
                     # Un axe de l'esquisse : celui de la copie.
                     twin.ReferenceAxis = (copy, list(axis[1]))
+                zones = self._zone_frame(source)
+                if zones is not None:
+                    copy.recompute()   # ses traits prennent leur nom
+                    self._put_zones(twin, copy, json.loads(
+                        getattr(zones, self._ZONES_SPEC)))
                 self._paste_pull(twin, source)
             self._recompute()
             if solid is not None:

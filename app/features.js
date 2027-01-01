@@ -31,6 +31,7 @@ export {
   bodyChoiceGroups,
   bodyChoiceValues,
   checkedContours,
+  contourGroup,
   contourLabel,
   contourRows,
   cutGroups,

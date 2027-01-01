@@ -230,11 +230,11 @@ export function movePosition(items, index, axis, value) {
 }
 
 /** Une zone d'objets entiers : des corps, des surfaces, des occurrences, les
- *  composants d'un assemblage. */
+ *  composants d'un assemblage, les zones d'une esquisse. */
 export function objectZone(row) {
   return (row.accepts ?? ["face"]).every(
     (kind) => kind === "body" || kind === "surface"
-      || kind === "occurrence" || kind === "component");
+      || kind === "occurrence" || kind === "component" || kind === "zone");
 }
 
 /** La vue vise-t-elle des corps entiers ? Oui quand une zone de corps est
@@ -639,7 +639,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
         if (row.type !== "selection") continue;
         if (!selectionFilled(active.values[row.key])) continue;
         // Un corps, une surface gardent leur nom quand la géométrie change.
-        if (objectZone(row)) continue;
+        // Une zone d'esquisse n'a qu'un numéro.
+        if (objectZone(row) && !row.accepts?.includes("zone")) continue;
         active.values[row.key] = row.multiple ? { items: [] } : null;
         cleared++;
       }
@@ -1294,6 +1295,14 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     /** La vue vise des corps entiers (`bodyPicking`). */
     pickingBodies: () => active !== null
       && bodyPicking(shownZones(), active.focus),
+    /** La case de zones d'esquisse visible : son esquisse, et si elle
+     *  prend les clics (aucune autre case n'est active). Null sans. */
+    sketchZoneRow: () => {
+      const row = shownZones().find((r) => r.accepts?.includes("zone"));
+      return row ? { sketch: row.sketch,
+                     focused: !active.focus || active.focus === row.key }
+        : null;
+    },
     /** … et un solide d'un corps qui en garde plusieurs. */
     pickingSolids: () => active !== null
       && selectionRows("body").some((row) => row.solids),

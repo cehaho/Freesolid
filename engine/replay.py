@@ -448,6 +448,10 @@ def _profile_name(kernel, obj):
         raise KernelError("capture refusée : {} suit une arête ou un axe, ou "
                           "garde l'intérieur de son profil"
                           .format(obj.Label))
+    if kernel._zone_frame(obj) is not None:
+        # Son rejeu prendrait toute l'esquisse.
+        raise KernelError("capture refusée : {} n'extrude que des zones de "
+                          "son esquisse".format(obj.Label))
     if (obj.TypeId in ("PartDesign::Revolution", "PartDesign::Groove")
             and stops_at_face(obj)):
         # Son rejeu tournerait de son angle, sans s'arrêter.

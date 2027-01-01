@@ -123,6 +123,7 @@ OPS = (
     # bodies : d'autres corps qui s'y fondent. Sans body ni bodies : ceux
     # qu'il touche.
     Op("add_pad", Req(optional={"length": float, "contours": list,
+                                "zones": list,
                                 "merge": bool, "body": str, "bodies": list,
                                 **_EXTRUDE_OPTIONAL}),
        undo=True, preview=True, creates="PartDesign::Pad",
@@ -131,7 +132,8 @@ OPS = (
     # bodies : les autres corps qu'il creuse — absent, ceux qu'il traverse.
     # keep_inside : ôte ce qui entoure le profil, et garde l'intérieur.
     Op("add_pocket", Req(optional={"length": float, "through": bool,
-                                   "contours": list, "bodies": list,
+                                   "contours": list, "zones": list,
+                                   "bodies": list,
                                    "keep_inside": bool,
                                    **_EXTRUDE_OPTIONAL}),
        undo=True, preview=True, creates="PartDesign::Pocket",
@@ -148,6 +150,7 @@ OPS = (
         "face": int,             # la face d'arrivée (cond « face »)
         "thin": dict,            # paroi mince, comme l'extrusion
         "contours": list,        # index des contours de l'esquisse pris
+        "zones": list,           # ou des zones, numéros de sketch_zones
         "merge": bool,           # faux : un nouveau corps
         "body": str,             # le corps où fusionner (défaut : l'actif)
         "bodies": list,          # corps à y fondre (sans body ni bodies :
@@ -165,12 +168,16 @@ OPS = (
         "face": int,             # la face d'arrivée (cond « face »)
         "thin": dict,            # paroi mince, comme l'extrusion
         "contours": list,
+        "zones": list,
         "bodies": list,          # corps creusés (absent : ceux traversés)
     }),
        undo=True, preview=True, creates="PartDesign::Groove",
        replay=_rejouer_enlevement_revolution),
     Op("set_profile_contours", Req(("feature", str), ("contours", list)),
        undo=True),
+                                       # [] : toute l'esquisse
+    Op("set_profile_zones", Req(("feature", str), ("zones", list)),
+       undo=True, preview=True),
                                        # [] : toute l'esquisse
     Op("add_loft", Req(("sketches", list),
                        optional={"merge": bool, "body": str,

@@ -168,6 +168,8 @@ export function installDebug(ctx) {
     get sketch3dScreen() { return ctx.sketch3dTool?.screen() ?? null; },
     refresh: () => refresh(call("get_tree")),
     /** Points des occurrences d'une répétition en cours d'édition. */
+    /** Zones d'esquisse à cliquer : numéro, choisie, un point dedans. */
+    get sketchZones() { return ctx.sketchZones.shown(); },
     get occurrenceScreenPoints() { return ctx.occurrences.screen(); },
     get graphFeatureActive() { return ctx.graphFn.active; },
     get graphFeatureKind() { return ctx.graphFn.kind; },

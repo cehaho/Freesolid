@@ -77,6 +77,7 @@ def _etapes():
         repetitions,
         revolution,
         surfaces,
+        zones,
     )
     return (
         document.ping,
@@ -424,6 +425,10 @@ def _etapes():
         corps_partout.p482_repeter_des_corps_courbe,
         corps_partout.p483_remplir_de_corps,
         corps_partout.p484_enregistrer_les_corps,
+        zones.p530_zones_d_esquisse,
+        zones.p531_zones_suivent_l_esquisse,
+        zones.p532_zones_des_autres_fonctions,
+        zones.p533_zones_gardees,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

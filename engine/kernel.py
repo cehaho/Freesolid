@@ -63,6 +63,7 @@ from engine.sketchedit import SketchEditMixin
 from engine.sketchref import SketchRefMixin
 from engine.sketchmore import SketchMoreMixin
 from engine.sketchshare import SketchShareMixin
+from engine.sketchzones import SketchZonesMixin
 from engine.sketchlayers import SketchLayersMixin
 from engine.docprops import DocPropsMixin
 from engine.vertexchamfer import VertexChamferMixin
@@ -356,7 +357,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchZonesMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -586,6 +587,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         for _ in range(8):
             changed = self._refresh_loft_sense(turned)
             changed = self._refresh_edge_axes() or changed
+            changed = self._refresh_zones() or changed
             changed = self._refresh_extrude_axes() or changed
             changed = self._refresh_circle_offsets() or changed
             changed = self._refresh_face_offsets() or changed
@@ -645,6 +647,10 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             return ("{} : Le profil est déjà dans le plan de la face "
                     "d'arrivée. Choisissez « Une direction » et un angle de "
                     "180°.".format(obj.Label))
+        if frozen == self.ZONE_LOST:
+            return ("{} : La zone choisie n'existe plus dans l'esquisse. "
+                    "Modifiez la fonction et choisissez-la de nouveau."
+                    .format(obj.Label))
         if frozen is not None and stops_at_face(obj):
             return ("{} : En tournant, une partie du profil ne rencontre "
                     "pas la face d'arrivée. Choisissez une face plus grande "
@@ -1344,7 +1350,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
         references = {o.Name for o in doc.Objects
                       if o.TypeId in REFERENCE_TYPES}
         try:
-            if (op == "set_params"
+            if (op in _EDIT_PREVIEWS
                     and getattr(self, "_rank_view", None) is not None):
                 # Réédition au rang : la fonction se montre rééditée, la
                 # pièce d'après non ; l'annulation rend la vue au rang.
@@ -1390,7 +1396,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
                     self._body_pattern_hosts()[-1])
                 return mesh
             edited = (doc.getObject(str(params.get("feature") or ""))
-                      if op == "set_params" else None)
+                      if op in _EDIT_PREVIEWS else None)
             if getattr(edited, "TypeId", "") == "PartDesign::Plane":
                 # Réédition d'un plan : où il se pose, comme à la création.
                 return {"plane": list(edited.Placement.Matrix.A)}
@@ -1409,7 +1415,7 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             if edited is not None and self._is_surface_obj(edited):
                 # Réédition d'une surface : elle-même, rééditée.
                 return self._bodies_mesh([edited])
-            pattern = (edited if op == "set_params"
+            pattern = (edited if op in _EDIT_PREVIEWS
                        else self._body.Tip if op in _PATTERN_PREVIEWS
                        else None)
             mesh = self.tessellate()
@@ -1469,6 +1475,9 @@ _DIRTY_OPS = frozenset({"undo", "redo", "sketch_move",
                         "set_document_properties", "set_hidden"})
 
 
+#: Les aperçus d'une réédition : la fonction se montre à son rang.
+_EDIT_PREVIEWS = ("set_params", "set_profile_zones")
+
 #: Lectures qui gardent la vue au rang d'une fonction (``rank_view``) :
 #: celles que le panneau de réédition et la vue font pendant qu'il est
 #: ouvert. Toute autre opération rend d'abord la barre où elle était.
@@ -1480,16 +1489,18 @@ _RANK_VIEW_READS = frozenset({
     "tessellate_edges", "remove_bodies_info", "get_params", "progress",
     "document_status", "undo_history", "material_library", "list_variables",
     "preview", "edge_chain", "feature_drag_info", "face_drag_info",
-    "pattern_frame", "face_frame", "sketch_frame", "measure",
+    "pattern_frame", "face_frame", "sketch_frame", "sketch_zones",
+    "measure",
 })
 
 
 def _keeps_rank_view(op, params):
     """L'opération garde-t-elle la vue au rang ? Une lecture de
     ``_RANK_VIEW_READS`` ; l'aperçu, seulement celui d'une réédition
-    (``set_params``) — celui d'une création voit la pièce d'aujourd'hui."""
+    (``_EDIT_PREVIEWS``) — celui d'une création voit la pièce d'aujourd'hui."""
     if op == "preview":
-        return isinstance(params, dict) and params.get("op") == "set_params"
+        return (isinstance(params, dict)
+                and params.get("op") in _EDIT_PREVIEWS)
     return op in _RANK_VIEW_READS
 
 
