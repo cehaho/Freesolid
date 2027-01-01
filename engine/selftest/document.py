@@ -1227,3 +1227,48 @@ def p155_feuille_de_mise_en_plan(self, mark, report, etat):
     with open(out["path"], encoding="cp1252") as handle:
         text = handle.read()
     report["p155_dxf_ecrit"] = "AC1009" in text and "Pièce" in text
+
+
+def p520_copie_de_secours(self, mark, report, etat):
+    mark("p520: copie de secours — une pièce reprise après un arrêt")
+    from engine.recovery import Slot
+    kept = os.environ.get("FREESOLID_DATA_DIR")
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-secours-")
+    os.environ["FREESOLID_DATA_DIR"] = folder
+    try:
+        self._forget_copies()
+        self.new_part("Secours")
+        self.add_rect_sketch(20, 10)
+        dispatch(self, "add_pad", {"length": 5.0})
+        written = self.autosave(force=True)
+        undone = dispatch(self, "undo", {})["ok"]
+        redone = dispatch(self, "redo", {})["ok"]
+        report["p520_copie_sans_toucher_a_l_historique"] = (
+            written == ["document"] and undone and redone
+            and abs(self._require_body().Shape.Volume - 1000) < 1e-6
+            and not self.document_status()["path"])
+        # Le moteur meurt : son verrou tombe, son dossier reste.
+        alone = self.recovery_list()["copies"] == []
+        self._recovery_slot._lock.close()
+        self._recovery_slot = Slot()
+        self._recovery_done = {}
+        self.new_part("Autre")
+        (copy,) = self.recovery_list()["copies"]
+        tree = self.recovery_open(copy["id"])
+        report["p520_piece_reprise"] = (
+            alone and abs(self._require_body().Shape.Volume - 1000) < 1e-6
+            and self.document_status()["modified"]
+            and not tree["recovered"]["detached"]
+            and self.recovery_list()["copies"] == [])
+        path = os.path.join(folder, "reprise.FCStd")
+        dispatch(self, "save_part", {"path": path})
+        report["p520_enregistrer_efface_la_copie"] = (
+            os.path.isfile(path)
+            and os.listdir(os.path.join(folder, "Copies de secours")) == [])
+    finally:
+        self._forget_copies()
+        if kept is None:
+            del os.environ["FREESOLID_DATA_DIR"]
+        else:
+            os.environ["FREESOLID_DATA_DIR"] = kept
+        shutil.rmtree(folder, ignore_errors=True)

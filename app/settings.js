@@ -384,10 +384,12 @@ export function pageTree(pages, tab) {
  * règle, chacun `{ read, apply }` : ribbonLabels, reverseWheel,
  * zoomToCursor, sketchSnaps, sketchPrefs, display, selectFilter,
  * flatTree, docOptions (null sans document : l'onglet est grisé) ;
- * `openShortcuts` ouvre le panneau des raccourcis clavier.
+ * `openShortcuts` ouvre le panneau des raccourcis clavier ; `mayQuit`
+ * (closing.js) demande quoi faire du document avant une relance.
  */
 export function createSettingsDialog({
   root, doc, win, call, stores: given = {}, openShortcuts, storage, navigatorLang,
+  mayQuit,
 }) {
   const bridge = desktopBridge(win);
   const stores = {
@@ -661,6 +663,8 @@ export function createSettingsDialog({
 
   async function installUpdate() {
     if (!pendingUpdate) return;
+    // La mise à jour relance l'application : enregistrer d'abord.
+    if (mayQuit && !(await mayQuit({ forget: false }))) return;
     const installBtn = root.querySelector('[data-action="install-update"]');
     if (installBtn) installBtn.disabled = true;
     let total = 0, done = 0;

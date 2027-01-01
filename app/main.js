@@ -61,6 +61,7 @@ import { installOccurrences } from "./occurrences.js";
 import { installCommandSearch, installShortcutBar } from "./shortcutbar.js";
 import { installFileDialog, nativeFileDialog } from "./filedialog.js";
 import { rememberRecent } from "./welcome.js";
+import { installClosing } from "./closing.js";
 import {
   SELECT_KINDS, filterActive,
   nudgeView, readReverseWheel, readSelectFilter, readZoomToCursor,
@@ -1714,6 +1715,7 @@ const settingsDialog = createSettingsDialog({
   doc: document,
   win: window,
   call,
+  mayQuit: (options) => ctx.mayQuit(options),
   stores: {
     ribbonLabels: { read: readRibbonLabels, apply: applyRibbonLabels },
     reverseWheel: { read: () => readReverseWheel(localStore), apply: setReverseWheel },
@@ -2655,9 +2657,18 @@ document.getElementById("btn-save-bodies").addEventListener("click", () =>
 async function openDocument(path) {
   if (!path) return;
   if (!(await mayDiscard())) return;
+  await adoptDocument(call("open_part", { path }), (tree, opened) => {
+    rememberRecent(localStore, path);
+    return opened;
+  });
+}
+
+/** Affiche le document que le moteur vient d'ouvrir (`opening`, son arbre).
+ *  `describe(arbre, texte)` donne le message, à partir du texte habituel. */
+async function adoptDocument(opening, describe) {
   const gen = ++viewGen;
   try {
-    const tree = await call("open_part", { path });
+    const tree = await opening;
     if (gen !== viewGen) return;
     if (tree.assembly) {
       assemblyState = tree;
@@ -2675,9 +2686,8 @@ async function openDocument(path) {
           { n: tree.relinked })
         : "";
       const broken = returnProblems({ broken: tree.broken });
-      say([t("Assemblage ouvert.") + found + lost, broken]
+      say([describe(tree, t("Assemblage ouvert.")) + found + lost, broken]
         .filter(Boolean).join(" "), Boolean(lost || broken));
-      rememberRecent(localStore, path);
       return;
     }
     // Les pièces insérées dont le fichier a changé se relisent d'abord.
@@ -2686,7 +2696,6 @@ async function openDocument(path) {
     renderTree(followed.tree);
     await updateViewport(gen);
     if (gen !== viewGen) return;
-    rememberRecent(localStore, path);
     const opened = tree.imported_solids > 1
       ? t("Importé — {n} solides, chacun base de son propre corps.",
         { n: tree.imported_solids })
@@ -2707,7 +2716,7 @@ async function openDocument(path) {
     const inserts = followMessage(followed, t);
     // Le fichier relu a pu ôter des arêtes à une fonction : on le dit.
     const lost = newTreeProblem(tree, followed.tree);
-    const said = [opened + skipped + fromPart, inserts.text, lost]
+    const said = [describe(tree, opened) + skipped + fromPart, inserts.text, lost]
       .filter(Boolean).join(" ");
     if (lost) sayUntilAck(said);
     else say(said, inserts.problem);
@@ -2852,12 +2861,17 @@ Object.assign(ctx, {
 });
 installPluginHost(ctx);
 
+// Fermer la fenêtre de bureau : enregistrer d'abord, si on le veut.
+ctx.mayQuit = installClosing({
+  doc: document, win: window, call, save: () => saveDocument(),
+});
+
 // ---------- boot ----------
 // Le corps est dans main/boot.js.
 Object.assign(ctx, {
   call, say, localStore, refresh, updateViewport, renderTree, clearFeatureDims,
   openDocument, showTab, bindFeature, showAssemblyMeshes, renderAssemblyTree,
-  mayDiscard,
+  mayDiscard, adoptDocument,
 });
 // Ouvrir la pièce d'un composant : le corps est dans opencomponent.js.
 Object.assign(ctx, { cameraState, applyCameraState });

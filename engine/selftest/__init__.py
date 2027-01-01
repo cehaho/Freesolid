@@ -424,6 +424,7 @@ def _etapes():
         corps_partout.p482_repeter_des_corps_courbe,
         corps_partout.p483_remplir_de_corps,
         corps_partout.p484_enregistrer_les_corps,
+        document.p520_copie_de_secours,
         _etapes_des_plugins,
         document.bilan,
         document.n4e_evaluer_apres_ouverture,

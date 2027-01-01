@@ -2,7 +2,7 @@
 
 Méthodes : kernel.py et les mixins files, equations, configs,
 templates, docprops, materials, treeorg, tree, clipboard, drawing,
-selectchain, selftest.
+selectchain, recovery, selftest.
 """
 
 from engine.ops._base import Op, Req
@@ -97,6 +97,11 @@ OPS = (
                               optional={"after": bool}), undo=True),
     Op("save_part", Req(("path", str))),
     Op("open_part", Req(("path", str))),
+    # Copies de secours d'une session interrompue (recovery.py).
+    Op("recovery_list"),               # lecture : ce qui n'a pas été enregistré
+    Op("recovery_open", Req(("copy", str))),
+    Op("recovery_delete", Req(("copy", str))),
+    Op("recovery_forget"),             # quitter sans enregistrer
     Op("list_dir", Req(optional={"path": str})),
                                        # dossier ; absent = dossier personnel
     Op("get_tree"),

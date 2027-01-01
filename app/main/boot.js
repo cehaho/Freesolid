@@ -5,12 +5,13 @@ import { FEATURES } from "../features.js";
 import { loadClientPlugins } from "../plugins.js";
 import { installWelcome } from "../welcome.js";
 import { t } from "../i18n.js";
+import { installRecovery, recoveredMessage } from "../recovery.js";
 
 export function installBoot(ctx) {
   const {
     call, say, localStore, refresh, updateViewport, renderTree,
     clearFeatureDims, openDocument, showTab, bindFeature, showAssemblyMeshes,
-    renderAssemblyTree, mayDiscard,
+    renderAssemblyTree, mayDiscard, adoptDocument,
   } = ctx;
 
   // Nouvelle pièce depuis un gabarit (accueil, volet de ressources).
@@ -20,6 +21,17 @@ export function installBoot(ctx) {
     refresh(call("new_from_template", { name }));
   };
 
+  // Un document récupéré remplace celui qui est ouvert, comme « Ouvrir ».
+  const renderRecovery = installRecovery(document, {
+    call, say, confirm: (text) => window.confirm(t(text)),
+    onRecover: async (copy) => {
+      if (!(await mayDiscard())) return;
+      await adoptDocument(call("recovery_open", { copy: copy.id }),
+        (tree) => recoveredMessage(tree.recovered));
+      renderRecovery();
+    },
+  });
+
   ctx.welcomeApi = installWelcome(document, {
     storage: localStore,
     hasDocument: () => Boolean(ctx.lastTree || ctx.assemblyState),
@@ -27,6 +39,7 @@ export function installBoot(ctx) {
     onAssembly: () => document.getElementById("btn-newasm").click(),
     onOpen: () => document.getElementById("btn-open").click(),
     onRecent: (path) => openDocument(path),
+    renderRecovery,
     listTemplates: () => call("list_templates").then((r) => r.templates),
     onTemplate: (name) => ctx.openTemplate(name),
   });

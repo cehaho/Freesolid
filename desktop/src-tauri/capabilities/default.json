@@ -11,6 +11,7 @@
     "core:app:allow-version",
     "core:app:allow-name",
     "core:window:allow-set-title",
+    "core:window:allow-destroy",
     "updater:default",
     "process:allow-restart",
     "dialog:allow-open",
