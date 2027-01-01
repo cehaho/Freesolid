@@ -8,6 +8,7 @@ import {
   filletRadiusLabel,
 } from "./dims.js";
 import { createPropertyPanel, pickedElements } from "./panel.js";
+import { creationEquations, equationSource } from "./equations.js";
 import { displayDecimals, num, setDisplayDecimals } from "./num.js";
 import { insertPartEntry } from "./insertpart.js";
 import {
@@ -2589,25 +2590,36 @@ document.getElementById("btn-body").addEventListener("click", () =>
   }));
 
 document.getElementById("btn-datum").addEventListener("click", () =>
-  featureCommand(() => panel.open({
+  featureCommand(() => openDatumPlane()));
+
+/** `typed` : la saisie que le moteur vient de refuser. */
+function openDatumPlane(typed) {
+  const groups = datumPlaneGroups({ face: currentSelection(["face"]),
+    middle: ctx.engineInfo?.plane_middle !== false });
+  const { build, plain } = creationEquations(groups, datumPlaneBuild,
+    equationSource(call, panel));
+  panel.open({
     icon: "PartDesign_Plane",
     title: t("Plan de référence"),
-    groups: datumPlaneGroups({ face: currentSelection(["face"]),
-      middle: ctx.engineInfo?.plane_middle !== false }),
-    hint: (v) => (datumPlaneBuild(v) ? null : datumPlaneProblem(v)),
+    groups,
+    hint: (v) => (build(v) ? null : datumPlaneProblem(plain(v))),
     // Aperçu : le plan se dessine là où il se posera.
-    onChange: (v) => schedulePreview(datumPlaneBuild(v)),
-    onPreview: (on, v) => schedulePreview(on ? datumPlaneBuild(v) : null),
+    onChange: (v) => schedulePreview(build(v)),
+    onPreview: (on, v) => schedulePreview(on ? build(v) : null),
     onApply: (v) => {
       clearGhost();
-      const built = datumPlaneBuild(v);
+      const built = build(v);
       if (!built) {
-        say(t(datumPlaneProblem(v)), true);
+        say(t(datumPlaneProblem(plain(v))), true);
         return;
       }
-      refresh(call(built.op, built.params));
+      const made = call(built.op, built.params);
+      made.catch(() => { if (!panel.active) openDatumPlane(v); });
+      refresh(made);
     },
-  })));
+  });
+  if (typed) panel.restore(typed);
+}
 
 const pickFile = installFileDialog(document, {
   listDir: (path) => call("list_dir", path ? { path } : {}),

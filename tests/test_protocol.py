@@ -602,6 +602,7 @@ def test_ops_snapshot_keys():
             "edit_surface_trim",
             "edit_text",
             "edit_vertex_chamfer",
+            "equation_value",
             "export_part",
             "face_drag_info",
             "face_frame",

@@ -81,6 +81,7 @@ OPS = (
                                        # valeur numérique OU expression
     # Paramétrique — variables globales (App::VarSet) et équations.
     Op("list_variables"),
+    Op("equation_value", Req(("text", str))),
     Op("set_variable", Req(("name", str), "value"), undo=True),
     Op("delete_variable", Req(("name", str)), undo=True),
     Op("rename", Req(("feature", str), ("label", str), optional={"solid": int}),

@@ -201,6 +201,8 @@
  "esquisse vide : {}": "empty sketch: {}",
  "expression refusée — caractère non autorisé : «{}»": "expression refused — disallowed character: \"{}\"",
  "expression refusée — trop longue (max. {} caractères)": "expression refused — too long (max. {} characters)",
+ "équation : cette cote ne la garde pas — tapez un nombre": "equation: this dimension does not keep one — type a number",
+ "équation : elle se tape dans une pièce": "equation: type it in a part",
  "expression refusée — vide": "expression refused — empty",
  "extension non autorisée : (aucune)": "extension not allowed: (none)",
  "extension non autorisée : {}": "extension not allowed: {}",

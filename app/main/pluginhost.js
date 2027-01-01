@@ -26,6 +26,8 @@ export function installPluginHost(ctx) {
   }
 
   function addPluginFeature(entry) {
+    // L'op d'un plugin ne sait pas lire une équation.
+    entry.numbersOnly = true;
     FEATURES.push(entry);
     bindFeature(entry);
   }

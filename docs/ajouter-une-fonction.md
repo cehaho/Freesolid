@@ -144,6 +144,11 @@ correspond ; `app/features.js` rassemble les familles.
     fonction ne reçoit que des nombres. Au panneau, `editAtRank` fait le
     reste pour toute rangée `type: "number"` ; le libellé du chemin va
     dans `PARAM_LABELS` ou `pathLabel` ;
+  - à la création, une équation va d'elle-même au réglage de même nom ;
+    un paramètre qui s'appelle autrement dans `set_params` prend une ligne
+    dans `_RENAMED` (`engine/drivencreation.py`). `build` du panneau rend
+    le nombre tapé tel quel ou son opposé, sans arrondi : un test essaie
+    chaque rangée de `FEATURES` ;
   - une option de la création (case, liste) revient aussi à la
     réédition : sa clé du formulaire dans `PARAM_KEYS`, une branche de
     `set_params` qui traduit la valeur du formulaire en propriété, et

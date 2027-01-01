@@ -85,6 +85,7 @@
 
 import { t } from "./i18n.js";
 import { isEquation } from "./equations.js";
+import { plainNumber } from "./num.js";
 import { iconSrc } from "./icons.js";
 
 /** Que fait Entrée dans le panneau ? Une valeur tout juste tapée dans un
@@ -99,6 +100,18 @@ export function enterAction({ tag, edited, noApply, enterApplies }) {
     return "commit";
   }
   return noApply ? "none" : "apply";
+}
+
+/** Le nombre d'une rangée après une flèche du clavier (un pas de plus ou de
+ *  moins, pas sous `min`) ; null si la touche ou la valeur ne s'y prête pas. */
+export function stepped(value, key, { step, min } = {}) {
+  const way = { ArrowUp: 1, ArrowDown: -1 }[key];
+  const number = plainNumber(value);
+  if (!way || number === null) return null;
+  const size = typeof step === "number" ? step : 1;
+  // Douze chiffres : 0,1 + 0,2 reste 0,3.
+  const next = Number((number + way * size).toPrecision(12));
+  return min !== undefined && next < min ? null : String(next);
 }
 
 /** La zone d'arêtes d'un congé ou d'un chanfrein (`edgeSet`) après un
@@ -949,9 +962,17 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       input.value = values[row.key];
       input.dataset.key = row.key;
       if (row.equation) {
-        // À la réédition, un nombre ou une équation (equations.js).
+        // Un nombre ou une équation (equations.js) ; les flèches du
+        // clavier changent le nombre, comme dans un champ numérique.
         input.title = t("Un nombre, ou une équation : 2*Variables.Largeur");
         input.classList.add("equation");
+        input.addEventListener("keydown", (event) => {
+          const next = stepped(input.value, event.key, row);
+          if (next === null) return;
+          event.preventDefault();
+          input.value = next;
+          input.dispatchEvent(new Event(row.lazy ? "change" : "input"));
+        });
       } else {
         input.step = row.step ?? "any";
         if (row.min !== undefined) input.min = row.min;

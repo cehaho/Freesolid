@@ -3,6 +3,7 @@
 // montrent au survol de l'arbre).
 
 import { t } from "./i18n.js";
+import { creationEquations, equationSource } from "./equations.js";
 import { num } from "./num.js";
 import { nearestReference, referencePick } from "./refpicks.js";
 
@@ -554,30 +555,40 @@ export function installRefGeometry(ctx) {
     paint();
   }
 
-  function open(kind) {
+  /** `typed` : la saisie que le moteur vient de refuser. */
+  function open(kind, typed) {
     const edges = ctx.currentSelection(["edges"]);
     const face = ctx.currentSelection(["face"]);
     const titles = { axis: "Axe de référence", point: "Point de référence",
                      cs: "Repère" };
-    ctx.featureCommand(() => ctx.panel.open({
+    const groups = referenceGroups(kind, kind === "axis" ? { edge: edges }
+      : kind === "point" && face ? { by: "face", face } : {});
+    const { build } = creationEquations(
+      groups, (v) => referenceBuild(kind, v),
+      equationSource(ctx.call, ctx.panel));
+    const show = () => ctx.panel.open({
       icon: REFERENCE_ICONS[kind],
       title: t(titles[kind]),
-      groups: referenceGroups(kind, kind === "axis" ? { edge: edges }
-        : kind === "point" && face ? { by: "face", face } : {}),
+      groups,
       // Aperçu : l'élément se dessine là où il se posera.
-      onChange: (v) => ctx.schedulePreview(referenceBuild(kind, v)),
-      onPreview: (on, v) => ctx.schedulePreview(
-        on ? referenceBuild(kind, v) : null),
+      onChange: (v) => ctx.schedulePreview(build(v)),
+      onPreview: (on, v) => ctx.schedulePreview(on ? build(v) : null),
       onApply: (v) => {
         ctx.clearGhost();
-        const built = referenceBuild(kind, v);
+        const built = build(v);
         if (!built) {
           ctx.say(t("Choisissez d'abord ce qui porte l'élément"), true);
           return;
         }
-        ctx.refresh(ctx.call(built.op, built.params));
+        const made = ctx.call(built.op, built.params);
+        made.catch(() => { if (!ctx.panel.active) open(kind, v); });
+        ctx.refresh(made);
       },
-    }));
+    });
+    ctx.featureCommand(() => {
+      show();
+      if (typed) ctx.panel.restore(typed);
+    });
   }
 
   for (const [id, kind] of [["btn-datum-axis", "axis"],
