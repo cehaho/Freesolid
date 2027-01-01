@@ -51,6 +51,7 @@ from engine.jointdrive import JointDriveMixin
 from engine.mates import MatesMixin
 from engine.opencomponent import OpenComponentMixin
 from engine.recovery import RecoveryMixin
+from engine.extensions import ExtensionsMixin
 from engine.savebodies import SaveBodiesMixin
 from engine.partbodies import PartBodiesMixin
 from engine.surfacefeat import SurfaceMixin
@@ -359,7 +360,7 @@ def _format_mm(value):
     return text.replace(".", ",") or "0"
 
 
-class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchZonesMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, DrivenCreationMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, RecoveryMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
+class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, SolidsMixin, HoleStandardMixin, ThreadLinesMixin, BodyFuseMixin, BodyScopeMixin, BodyPatternMixin, BodyMirrorMixin, MoveFaceMixin, FullRoundMixin, SkipInstancesMixin, RepeatPatternMixin, LoftEndsMixin, LoftGuidesMixin, SweepShapeMixin, LostMatterMixin, DressCopiesMixin, BodyOpsMixin, SaveBodiesMixin, BodySolidsMixin, RemoveBodiesMixin, SketchMixin, SketchDrawMixin, SketchEditMixin, SketchRefMixin, SketchMoreMixin, SketchZonesMixin, SketchLayersMixin, DocPropsMixin, VertexChamferMixin, RibMixin, WrapMixin, PickRepairMixin, SketchPatternMixin, CurvePatternMixin, FillPatternMixin, SelectChainMixin, MaterialsMixin, RefGeomMixin, RefPlaneMixin, ExtrudeEndsMixin, ExtrudeAxisMixin, ClipboardMixin, TemplatesMixin, TreeOrgMixin, DirectEditMixin, ConfigsMixin, SplineEditMixin, Sketch3dMixin, DrivenMixin, DrivenCreationMixin, EquationsMixin, FilesMixin, GraphMixin, SurfaceMixin, AssemblyMixin, ComponentPatternMixin, MatesMixin, JointDriveMixin, OpenComponentMixin, RecoveryMixin, ExtensionsMixin, PartBodiesMixin, TextMixin, DrawingMixin, SelftestMixin):
     """Owns one FreeCAD document and executes protocol operations."""
 
     def __init__(self):
@@ -1036,6 +1037,8 @@ class Kernel(MultiShellMixin, MultiFilletMixin, SketchShareMixin, TreeMixin, Sol
             "freecadcmd": sys.executable or "",
             "freesolid": freesolid_version(),
             "platform": sys.platform,
+            # Sans plugin, aucun calcul long à suivre (app/jobs.js).
+            "plugins": bool(self._plugins.manifests),
             # Ce que cette version de FreeCAD ne sait pas faire, l'interface
             # le grise : le départ d'une extrusion et le plan à mi-distance
             # datent de la 26.3.
@@ -1512,7 +1515,8 @@ _RANK_VIEW_READS = frozenset({
     "equation_value",
     "preview", "edge_chain", "feature_drag_info", "face_drag_info",
     "pattern_frame", "face_frame", "sketch_frame", "sketch_zones",
-    "measure",
+    "measure", "list_extensions", "install_extension",
+    "set_extension_enabled", "remove_extension",
 })
 
 

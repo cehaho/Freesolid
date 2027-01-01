@@ -47,8 +47,16 @@ export function installPluginHost(ctx) {
     else document.getElementById("viewport")?.appendChild(node);
   }
 
+  /** Une opération qui lance un calcul long rend `{ job }` : sa carte
+   *  apparaît tout de suite. */
+  async function pluginCall(...args) {
+    const result = await call(...args);
+    if (result?.job) ctx.jobs?.watch();
+    return result;
+  }
+
   ctx.pluginRuntime = createPluginApi({
-    call, refresh, say,
+    call: pluginCall, refresh, say,
     tree: () => ctx.lastTree,
     scene, camera, controls, renderer,
     addRibbon: addPluginRibbon,

@@ -754,6 +754,27 @@
     box-shadow: 0 2px 6px rgba(29, 39, 51, 0.12);
   }
   #measure-box[hidden] { display: none; }
+
+  /* Calculs longs d'une extension : en bas à droite de la vue. */
+  #jobs-box {
+    position: absolute; right: 12px; bottom: 12px; z-index: 5; width: 290px;
+    max-height: 50%; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius-l); padding: var(--space-2);
+    font-size: var(--text-s);
+    box-shadow: 0 2px 6px rgba(29, 39, 51, 0.12);
+  }
+  #jobs-box[hidden] { display: none; }
+  .job-row { display: grid; gap: var(--space-1); }
+  .job-row + .job-row { border-top: 1px solid var(--line); margin-top: var(--space-2); padding-top: var(--space-2); }
+  .job-status { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .job-row progress { width: 100%; accent-color: var(--accent); }
+  .job-error {
+    margin: 0; max-height: 120px; overflow: auto; white-space: pre-wrap;
+    overflow-wrap: anywhere; color: var(--error); font-size: var(--text-xs);
+    user-select: text;
+  }
+  .job-actions { display: flex; gap: var(--space-1); justify-content: flex-end; }
   .measure-head {
     display: flex; justify-content: space-between; align-items: center;
     font-weight: 600;
@@ -1670,6 +1691,18 @@
   .settings-note { color: var(--ink-2); font-size: var(--text-xs); }
   /* Une liste de cases à droite du libellé, qui passe à la ligne sous elle-même. */
   .settings-choices { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); flex: 1; min-width: 0; }
+  .ext-row { padding: var(--space-2) 0; }
+  .ext-row + .ext-row { border-top: 1px solid var(--line); }
+  .ext-name { display: flex; gap: var(--space-2); align-items: baseline; }
+  .ext-name span, .ext-status { color: var(--ink-2); }
+  .ext-error { margin: var(--space-1) 0; color: var(--error); overflow-wrap: anywhere; user-select: text; }
+  .ext-error:empty { display: none; }
+  .ext-actions { display: flex; gap: var(--space-1); margin-top: var(--space-1); }
+  .ext-restart {
+    display: flex; gap: var(--space-2); align-items: center; justify-content: space-between;
+    margin-top: var(--space-2); padding: var(--space-2);
+    background: var(--accent-wash); border-radius: var(--radius-m);
+  }
   .settings-actions { justify-content: flex-end; margin-top: var(--space-3); }
   .settings-actions .primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   .settings-reset { margin-right: auto; position: relative; }
@@ -1930,6 +1963,8 @@
   </aside>
 
   <main id="viewport">
+    <!-- Calculs longs des extensions : jobs.js. -->
+    <div id="jobs-box" hidden role="region" aria-label="Calculs en cours"></div>
     <div id="tree-flyout" hidden>
       <button id="tree-flyout-toggle" title="Afficher ou replier l'arbre">Arbre de création</button>
       <div id="tree-flyout-body"></div>

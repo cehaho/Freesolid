@@ -19,9 +19,11 @@ export function pluginEntryUrl(nom, entree) {
  * @param {(op: string, params?: object) => Promise<object>} call
  * @param {object} api
  * @param {(url: string) => Promise<object>} [importer]
+ * @param {(nom: string, error: unknown) => void} [onError]
  * @returns {Promise<string[]>} noms effectivement enregistrés
  */
-export async function loadClientPlugins(call, api, importer = (url) => import(url)) {
+export async function loadClientPlugins(call, api, importer = (url) => import(url),
+  onError = () => {}) {
   let listed;
   try {
     listed = await call("list_plugins");
@@ -38,8 +40,10 @@ export async function loadClientPlugins(call, api, importer = (url) => import(ur
         mod.register(api);
         loaded.push(item.nom);
       }
-    } catch {
-      // Un plugin JS cassé n'empêche pas les autres, comme côté moteur.
+    } catch (error) {
+      // Un plugin JS cassé n'empêche pas les autres, comme côté moteur ;
+      // l'écran « Extensions » dit pourquoi.
+      onError(item.nom, error);
     }
   }
   return loaded;
@@ -83,6 +87,7 @@ export function createPluginApi(host) {
   const viewports = [];
   const pointers = [];
   const progressWatchers = [];
+  const jobWatchers = [];
   let viewportObjects = [];
 
   const api = {
@@ -117,6 +122,10 @@ export function createPluginApi(host) {
     progress(handler) {
       if (typeof handler === "function") progressWatchers.push(handler);
     },
+    /** Appelé à chaque regard sur les calculs longs, avec leur liste. */
+    jobs(handler) {
+      if (typeof handler === "function") jobWatchers.push(handler);
+    },
     hud(node) {
       if (node) host.addHud?.(node);
     },
@@ -142,6 +151,11 @@ export function createPluginApi(host) {
     dispatchProgress(progress, nowSeconds) {
       for (const handler of progressWatchers) {
         try { handler(progress, nowSeconds); } catch { /* un plugin cassé n'empêche pas */ }
+      }
+    },
+    dispatchJobs(jobs) {
+      for (const handler of jobWatchers) {
+        try { handler(jobs); } catch { /* un plugin cassé n'empêche pas */ }
       }
     },
     dispatchKey(event) {

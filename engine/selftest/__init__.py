@@ -432,6 +432,7 @@ def _etapes():
         corps_partout.p483_remplir_de_corps,
         corps_partout.p484_enregistrer_les_corps,
         document.p520_copie_de_secours,
+        document.p570_extension_et_calcul_long,
         zones.p530_zones_d_esquisse,
         zones.p531_zones_suivent_l_esquisse,
         zones.p532_zones_des_autres_fonctions,

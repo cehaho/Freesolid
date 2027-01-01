@@ -40,7 +40,9 @@ import { installPluginHost } from "./main/pluginhost.js";
 import {
   coordsText, editModeText, measureText, sketchEntityLength,
 } from "./statusbar.js";
-import { createSettingsDialog, ISSUES_URL, readLang } from "./settings.js";
+import { createSettingsDialog, desktopBridge, ISSUES_URL, readLang } from "./settings.js";
+import { createExtensionsPage } from "./extensions.js";
+import { installJobs } from "./jobs.js";
 import { insertionItems, installMenuBar, menuBarModel } from "./menubar.js";
 import {
   assignShortcut, comboLabel, comboOf, installRichTips, readShortcuts,
@@ -1718,12 +1720,27 @@ async function sendDocOptions() {
   }
 }
 
+ctx.pluginErrors = new Map(); // nom → erreur au chargement du JavaScript
+/** Relance l'application de bureau, le document enregistré d'abord ; null
+ *  dans un navigateur, où le moteur se relance à la main. */
+const desktop = desktopBridge(window);
+const restartApp = desktop && (async () => {
+  if (await ctx.mayQuit({ forget: false })) await desktop.relaunch();
+});
+
 const settingsDialog = createSettingsDialog({
   root: document.getElementById("settings-dialog"),
   doc: document,
   win: window,
   call,
   mayQuit: (options) => ctx.mayQuit(options),
+  mountExtensions: createExtensionsPage({
+    call,
+    pickFile: (mode) => ctx.pickFile(mode),
+    confirm: (text) => window.confirm(text),
+    restart: restartApp,
+    clientErrors: ctx.pluginErrors,
+  }),
   stores: {
     ribbonLabels: { read: readRibbonLabels, apply: applyRibbonLabels },
     reverseWheel: { read: () => readReverseWheel(localStore), apply: setReverseWheel },
@@ -2880,9 +2897,15 @@ Object.assign(ctx, {
 });
 installPluginHost(ctx);
 
+// Les calculs longs des extensions (boot.js commence à les suivre).
+ctx.jobs = installJobs(document, {
+  call, say, open: (path) => openDocument(path),
+  notify: (jobs) => ctx.pluginRuntime.dispatchJobs(jobs),
+});
+
 // Fermer la fenêtre de bureau : enregistrer d'abord, si on le veut.
 ctx.mayQuit = installClosing({
-  doc: document, win: window, call, save: () => saveDocument(),
+  doc: document, win: window, call, save: () => saveDocument(), jobs: ctx.jobs,
 });
 
 // ---------- boot ----------

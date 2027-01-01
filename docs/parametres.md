@@ -23,6 +23,11 @@ des pages à gauche, la page choisie à droite.
 
 ## Les pages
 
+La page **Extensions** n'a pas d'options : elle installe, désactive et
+supprime des plugins (`app/extensions.js`, `engine/extensions.py`). Ses
+boutons agissent sans attendre OK, et l'effet vient au redémarrage. Voir
+`plugins/README.md`.
+
 | Page | Options | Gardé dans |
 |---|---|---|
 | Général | langue, libellés du ruban ; lien vers les raccourcis clavier | `freesolid.lang`, `freesolid.ribbonLabels` |

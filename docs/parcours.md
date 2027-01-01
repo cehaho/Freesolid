@@ -430,3 +430,17 @@ Restent : les dernières secondes avant un plantage peuvent manquer ; l'historiq
 d'annulation ne revient pas. L'application ne relance pas seule un moteur
 arrêté. Sur Mac, Cmd+Q quitte sans question : la copie de secours est alors
 proposée au retour.
+
+## 22. Extensions et calcul long
+
+Essai à la souris, dans un navigateur, avec une extension de démonstration
+qui fabrique un STEP en six secondes : installer le `.zip`, redémarrer le
+moteur, lancer le calcul, créer une pièce pendant qu'il tourne, ouvrir le
+résultat, arrêter un second calcul, supprimer l'extension.
+
+- Le dialogue de fichiers ne montrait pas les `.zip` : le moteur filtre la
+  liste (`_LIST_EXTENSIONS`). Corrigé.
+- Un script qui importe FreeCAD après `json` perd `json` : le chargement de
+  FreeCAD efface des noms du script. Écrit dans `plugins/README.md`.
+- Pas essayé : l'application de bureau (bouton « Redémarrer », question à la
+  fermeture) et Windows.

@@ -36,6 +36,7 @@ if _REPO_ROOT not in sys.path:
 from engine import kernel as kernel_mod          # noqa: E402
 from engine import protocol                      # noqa: E402
 from engine.i18n import translate                # noqa: E402
+from engine.jobs import MANAGER                  # noqa: E402
 
 
 
@@ -72,6 +73,11 @@ _PROGRESS = {
     "total": 0,
     "depuis": 0.0,
 }
+
+
+#: Les calculs d'une extension (jobs.py) tournent hors du noyau : on les
+#: suit et on les arrête même pendant une opération longue.
+_WITHOUT_LOCK = frozenset({"list_jobs", "stop_job", "close_job"})
 
 
 def _idle_progress():
@@ -124,6 +130,8 @@ def run_op(op, params, lang="fr", confirmed=False):
     """
     if op == "progress":
         return protocol.ok(_progress_snapshot())
+    if op in _WITHOUT_LOCK:
+        return protocol.ok(getattr(_KERNEL, op)(**params))
     with _KERNEL_LOCK:
         _set_progress(
             op=op, phase="", fait=0, total=0, depuis=time.time())
@@ -386,6 +394,8 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        MANAGER.stop_all()
 
 
 def _watch_parent(pid):
@@ -407,6 +417,7 @@ def _watch_parent(pid):
         else:
             while os.getppid() == pid:
                 time.sleep(2)
+        MANAGER.stop_all()
         os._exit(0)
 
     threading.Thread(target=wait_then_exit, name="parent-watchdog",

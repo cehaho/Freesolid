@@ -58,6 +58,16 @@ const FILE_MODES = {
       { label: "Pièce (.FCStd)", extensions: [".FCStd"] },
     ],
   },
+  extension: {
+    title: "Installer une extension",
+    accept: "Installer",
+    mustExist: true,
+    overwrite: false,
+    defaultName: "",
+    filters: [
+      { label: "Extension (.zip)", extensions: [".zip"] },
+    ],
+  },
   drawing: {
     title: "Mise en plan",
     accept: "Exporter",
