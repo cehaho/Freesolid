@@ -5,7 +5,8 @@ Une configuration est un relevé de l'état : la valeur de chaque cote
 modifiable (celles sans équation), l'état désactivé de chaque fonction et
 la valeur de chaque variable. Une cote est une propriété FreeCAD
 (``prop:Pad.Length``) ou un réglage rangé ailleurs (``set:Plan.offset``,
-``set:Congé.radii.e3.radius`` ; driven.py). Passer à une autre configuration enregistre
+``set:Congé.radii.e3.radius`` ; driven.py), ou une cote d'esquisse
+(``dim:Sketch.largeur`` ; sketchconfig.py). Passer à une autre configuration enregistre
 d'abord l'état courant dans la configuration active, puis applique
 l'autre : ce qu'on modifie pendant qu'une configuration est active lui
 appartient. Une fonction ajoutée plus tard existe dans toutes, telle
@@ -18,6 +19,7 @@ FreeCAD restent dans les méthodes ; ``clean_config_name`` et
 
 import json
 
+from engine import sketchconfig
 from engine.driven import WANTED_PROP, complete, is_quiet
 
 
@@ -57,7 +59,7 @@ def apply_order(snapshot):
     (les cotes calculées en dépendent), puis les cotes, puis les états
     désactivés."""
     variables = sorted(k for k in snapshot if k.startswith("var:"))
-    values = sorted(k for k in snapshot if k.startswith(("prop:", "set:")))
+    values = sorted(k for k in snapshot if k.startswith(("dim:", "prop:", "set:")))
     flags = sorted(k for k in snapshot if k.startswith("suppressed:"))
     return variables + values + flags
 
@@ -103,6 +105,52 @@ class ConfigsMixin:
                            for name, snap in data["configs"].items()}
         self._store_configs(data)
 
+    def _config_sketch(self, obj):
+        """Une esquisse dont les configurations retiennent les cotes (un
+        bloc enregistré n'est pas dans la pièce)."""
+        return (obj.TypeId == "Sketcher::SketchObject"
+                and self._is_configurable(obj)
+                and not getattr(obj, "FreeSolidBlock", ""))
+
+    def _name_config_dims(self, data):
+        """Avant d'enregistrer un relevé : chaque cote d'esquisse a un nom
+        qui tiendra. ``{clé d'avant: clé}`` des cotes nommées ici."""
+        fresh = {}
+        for obj in self._require_doc().Objects:
+            if not self._config_sketch(obj):
+                continue
+            head = "dim:%s." % obj.Name
+            taken = {key[len(head):] for snap in data["configs"].values()
+                     for key in snap if key.startswith(head)}
+            fresh.update((head + old, head + new) for old, new
+                         in sketchconfig.name_dims(obj, taken).items())
+        return fresh
+
+    def _config_dim_name(self, sk, old, new):
+        """Une cote passe de ``old`` à ``new`` : le nom à lui donner, une
+        fois les relevés mis à jour. Effacé, le nom d'une cote qu'ils
+        retiennent devient interne."""
+        if not old or old == new or not any(
+                getattr(o, "FreeSolidConfigs", "")
+                for o in self._require_doc().Objects):
+            return new
+        data = self._config_data()
+        head = "dim:%s." % sk.Name
+        names = {key[len(head):] for snap in data["configs"].values()
+                 for key in snap if key.startswith(head)}
+        if old not in names:
+            return new
+        if not new:
+            if sketchconfig.is_internal_name(old):
+                return old
+            new = sketchconfig.next_name(
+                names | {c.Name for c in sk.Constraints if c.Name})
+        data["configs"] = {
+            name: sketchconfig.renamed_dims(snap, sk.Name, old, new)
+            for name, snap in data["configs"].items()}
+        self._store_configs(data)
+        return new
+
     def _snapshot(self):
         """Relevé de l'état courant (voir le docstring du module)."""
         from engine.vocab import param_key_for, param_prop_for, type_key_for
@@ -119,6 +167,9 @@ class ConfigsMixin:
         for obj in doc.Objects:
             if not self._is_configurable(obj):
                 continue
+            if self._config_sketch(obj):
+                for name, (_, _, value) in sketchconfig.dims_of(obj).items():
+                    snap["dim:%s.%s" % (obj.Name, name)] = value
             table = self._setting_table(obj)
             settings = self._setting_numbers(obj, named.get(obj.Name, ()))
             # Ce qu'elle attend encore, désactivée ou sous la barre.
@@ -165,7 +216,7 @@ class ConfigsMixin:
         doc = self._require_doc()
         varset = self._varset()
         snap = complete(snap, self._config_data()["configs"].values())
-        wanted = {}
+        wanted, dims = {}, {}
         for key in apply_order(snap):
             value = snap[key]
             if key.startswith("var:"):
@@ -185,6 +236,9 @@ class ConfigsMixin:
             obj = doc.getObject(name)
             if obj is None:
                 continue
+            if kind == "dim":
+                dims.setdefault(name, {})[prop] = float(value)
+                continue
             param = (prop if kind == "set"
                      else param_key_for(type_key_for(obj.TypeId), prop))
             if kind == "set" or param in self._settings(obj)[2]:
@@ -202,6 +256,8 @@ class ConfigsMixin:
                 setattr(obj, prop, int(round(value)))
             else:
                 setattr(obj, prop, float(value))
+        for name, values in dims.items():
+            sketchconfig.put_dims(doc.getObject(name), values)
         for obj in doc.Objects:
             if obj.Name in wanted or getattr(obj, WANTED_PROP, ""):
                 self._store_settings(obj, wanted.get(obj.Name, {}),
@@ -222,6 +278,7 @@ class ConfigsMixin:
         if clean in data["configs"]:
             raise KernelError("la configuration « {} » existe déjà".format(
                 clean))
+        self._name_config_dims(data)
         snap = self._snapshot()
         if data["active"] in data["configs"]:
             data["configs"][data["active"]] = snap
@@ -238,6 +295,7 @@ class ConfigsMixin:
         data = self._config_data()
         if name not in data["configs"]:
             raise KernelError("configuration inconnue : {}".format(name))
+        self._name_config_dims(data)
         if data["active"] in data["configs"]:
             data["configs"][data["active"]] = self._snapshot()
         data["active"] = name
@@ -273,7 +331,10 @@ class ConfigsMixin:
         Une cote se nomme par sa clé neutre : ``key`` vaut
         ``prop:Pad.length`` (le relevé enregistré garde ``prop:Pad.Length``),
         ``param`` la clé seule, ``type_key`` le genre de l'objet. ``prop``
-        reste pendant la transition."""
+        reste pendant la transition. Une cote d'esquisse porte ``dim`` :
+        son genre, le nom qu'on lui a donné, son rang dans l'esquisse ; ses
+        angles sont en degrés."""
+        from engine import sketchoffset
         from engine.vocab import param_key_for, type_key_for
         doc = self._require_doc()
         data = self._config_data()
@@ -283,9 +344,9 @@ class ConfigsMixin:
             for key in configs[name]:
                 if not key.startswith("suppressed:") and key not in keys:
                     keys.append(key)
-        rows = []
+        rows, sketches = [], {}
         for key in keys:
-            prop = param = type_key = None
+            prop = param = type_key = dim = None
             shown = key
             if key.startswith("var:"):
                 label = key[4:]
@@ -297,7 +358,19 @@ class ConfigsMixin:
                 label = obj.Label
                 type_key = self._row_type_key(obj)
                 param = prop
-                if kind == "prop":
+                if kind == "dim":
+                    if obj_name not in sketches:
+                        sketches[obj_name] = sketchconfig.dims_of(obj)
+                    shape = sketches[obj_name].get(prop)
+                    if shape is None:
+                        continue  # supprimée, ou tenue par une équation
+                    hidden = (prop.startswith("#")
+                              or sketchconfig.is_internal_name(prop)
+                              or sketchoffset.is_internal_name(prop))
+                    dim = {"kind": sketchconfig.DIM_KINDS[shape[1]],
+                           "name": "" if hidden else prop,
+                           "rank": 1 + list(sketches[obj_name]).index(prop)}
+                elif kind == "prop":
                     if prop not in self._editable_props(obj):
                         continue  # la taille d'affichage d'un plan
                     param = param_key_for(type_key, prop) or prop
@@ -306,10 +379,14 @@ class ConfigsMixin:
                          for n in data["order"]):
                     continue
                 shown = "%s:%s.%s" % (kind, obj_name, param)
+            values = {n: configs[n].get(key) for n in data["order"]}
+            if dim:
+                values = {n: sketchconfig.shown_value(shape[1], value)
+                          for n, value in values.items()}
             rows.append({"key": shown, "label": label, "param": param,
                          "type_key": type_key, "prop": prop,
-                         "values": {n: configs[n].get(key)
-                                    for n in data["order"]}})
+                         **({"dim": dim} if dim else {}),
+                         "values": values})
         return {"names": data["order"], "active": data["active"],
                 "rows": rows}
 
@@ -318,6 +395,7 @@ class ConfigsMixin:
         La configuration active est appliquée tout de suite."""
         from engine.kernel import KernelError
         data = self._config_data()
+        fresh = self._name_config_dims(data)
         if data["active"] in data["configs"]:
             data["configs"][data["active"]] = self._snapshot()
         known = self._config_snapshots(data)
@@ -325,15 +403,34 @@ class ConfigsMixin:
             if name not in data["configs"]:
                 raise KernelError("configuration inconnue : {}".format(name))
             for key, value in (changes or {}).items():
-                stored = self._stored_config_key(key)
+                stored = fresh.get(key) or self._stored_config_key(key)
                 if stored not in known[name]:
                     raise KernelError("cote inconnue : {}".format(key))
-                data["configs"][name][stored] = float(value)
+                value = float(value)
+                if stored.startswith("dim:"):
+                    value = self._dim_datum(stored, value,
+                                            known[name][stored])
+                data["configs"][name][stored] = value
         self._store_configs(data)
         if data["active"] in data["configs"]:
             self._apply_snapshot(data["configs"][data["active"]])
             self._recompute()
         return self._current_tree()
+
+    def _dim_datum(self, key, shown, current):
+        """La valeur à enregistrer pour une cote d'esquisse du tableau."""
+        from engine.kernel import KernelError
+        _, name, dim = split_key(key)
+        sk = self._require_doc().getObject(name)
+        found = sketchconfig.dims_of(sk).get(dim) if sk else None
+        if found is None:
+            raise KernelError("cote inconnue : {}".format(key))
+        datum = sketchconfig.datum_from(found[1], shown, current)
+        if datum is None:
+            raise KernelError(
+                "« {} » : une cote d'esquisse doit être plus grande que "
+                "zéro".format(sk.Label))
+        return datum
 
     def _row_type_key(self, obj):
         """Le genre que l'arbre montre : un congé à plusieurs rayons est un
