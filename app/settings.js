@@ -165,6 +165,7 @@ export const SETTINGS_PAGES = [
   { id: "selection", tab: "system", label: "Sélection" },
   { id: "tree", tab: "system", label: "Arbre de création" },
   { id: "view", tab: "system", label: "Vue" },
+  { id: "extensions", tab: "system", label: "Extensions" },
   { id: "about", tab: "system", label: "À propos" },
   { id: "units", tab: "document", label: "Unités" },
   { id: "grid", tab: "document", label: "Grille" },
@@ -385,11 +386,13 @@ export function pageTree(pages, tab) {
  * zoomToCursor, sketchSnaps, sketchPrefs, display, selectFilter,
  * flatTree, docOptions (null sans document : l'onglet est grisé) ;
  * `openShortcuts` ouvre le panneau des raccourcis clavier ; `mayQuit`
- * (closing.js) demande quoi faire du document avant une relance.
+ * (closing.js) demande quoi faire du document avant une relance ;
+ * `mountExtensions` remplit la page « Extensions » (extensions.js), dont
+ * les boutons agissent tout de suite, sans attendre OK.
  */
 export function createSettingsDialog({
   root, doc, win, call, stores: given = {}, openShortcuts, storage, navigatorLang,
-  mayQuit,
+  mayQuit, mountExtensions,
 }) {
   const bridge = desktopBridge(win);
   const stores = {
@@ -757,6 +760,7 @@ export function createSettingsDialog({
     render();
     renderInfo(null, { engineUrl: win.location?.origin || "" });
     doc.addEventListener("keydown", onKey, true);
+    mountExtensions?.(root.querySelector("#settings-extensions"));
     let ping = null;
     try { ping = await call("ping"); } catch { ping = null; }
     const extra = { engineUrl: win.location?.origin || "" };

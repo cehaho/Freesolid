@@ -12,6 +12,16 @@ OPS = (
     Op("ping"),
     Op("document_status"),             # ouvert, modifié depuis l'enregistrement
     Op("list_plugins"),            # nom + point d'entrée JS de chaque plugin chargé
+    # Écran « Extensions » (extensions.py) ; tout attend le redémarrage.
+    Op("list_extensions"),             # lecture : état de chaque extension
+    Op("install_extension", Req(("path", str))),
+    Op("set_extension_enabled", Req(("extension", str), ("enabled", bool))),
+    Op("remove_extension", Req(("extension", str),
+                               optional={"remove": bool})),
+    # Calculs longs des extensions (jobs.py) — sans le verrou du noyau.
+    Op("list_jobs"),                   # lecture : en cours, finis
+    Op("stop_job", Req(("job", str))),
+    Op("close_job", Req(("job", str))),   # oublie un calcul fini
     # Runs the full flow headless and returns stats — the same
     # paste-me-the-report loop that debugged the Qt addon.
     Op("selftest"),

@@ -152,14 +152,14 @@ def test_registry_tree_rows_get_type_key():
 
 # -- surface plugin (P047 / P048) -----------------------------------------
 
-# Douze membres : neuf du noyau, deux aides de selftest, et ``state``
+# Quatorze membres : neuf du noyau, deux aides de selftest, et trois
 # sur le registre. Épinglés ici parce que les plugins vivent hors du
 # dépôt — la CI publique ne verrait pas un rename les casser.
 _SURFACE_PLUGIN = (
     "_app", "_body", "_doc", "_face_mesh", "_recompute",
     "_report_progress", "_require_body", "_require_doc", "get_tree",
     "_top_face_id", "_side_face_id",
-    "state",
+    "state", "start_job", "python",
 )
 
 
@@ -169,7 +169,8 @@ def test_surface_plugin_reste_disponible():
     kernel = Kernel()
     manquants = []
     for name in _SURFACE_PLUGIN:
-        holder = kernel._plugins if name == "state" else kernel
+        holder = (kernel._plugins if name in ("state", "start_job", "python")
+                  else kernel)
         if not hasattr(holder, name):
             manquants.append(name)
     assert manquants == []

@@ -9,6 +9,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import tempfile
 import types
 
@@ -1341,6 +1342,77 @@ def p520_copie_de_secours(self, mark, report, etat):
             and os.listdir(os.path.join(folder, "Copies de secours")) == [])
     finally:
         self._forget_copies()
+        if kept is None:
+            del os.environ["FREESOLID_DATA_DIR"]
+        else:
+            os.environ["FREESOLID_DATA_DIR"] = kept
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def p570_extension_et_calcul_long(self, mark, report, etat):
+    mark("p570: extension — installée, puis son calcul avec FreeCAD à part")
+    import time
+    import zipfile
+    from engine import plugins
+    from engine.extensions import Store
+    from engine.jobs import MANAGER
+    kept = os.environ.get("FREESOLID_DATA_DIR")
+    folder = tempfile.mkdtemp(prefix="freesolid-selftest-extension-")
+    os.environ["FREESOLID_DATA_DIR"] = folder
+    package = "extension_selftest"
+    try:
+        path = os.path.join(folder, "extension.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(package + "/plugin.json", json.dumps({
+                "nom": package, "version": "1.0", "libelle": "Essai",
+                "module": package + ".plugin"}))
+            archive.writestr(
+                package + "/plugin.py",
+                "def register(registre):\n"
+                "    registre.op('calcul', lambda kernel, **p:"
+                " registre.start_job('Cube', [registre.python(), *p['suite']]))\n")
+            archive.writestr(
+                package + "/travail.py",
+                # FreeCAD d'abord : son chargement efface des noms du script.
+                "import FreeCAD, Part\nimport json, sys\n"
+                "print(json.dumps({'phase': 'Cube', 'fait': 1, 'total': 1}))\n"
+                "Part.makeBox(10, 10, 10).exportStep(sys.argv[1])\n"
+                "print(json.dumps({'resultat': sys.argv[1]}))\n")
+        asked = dispatch(self, "install_extension", {"path": path})
+        listed = dispatch(self, "install_extension", {"path": path},
+                          confirmed=True)["result"]
+        report["p570_installer_demande_puis_attend"] = (
+            bool(asked.get("confirm")) and listed["restart"]
+            and [row["pending"] for row in listed["extensions"]
+                 if row["id"] == package] == ["install"])
+        # Le démarrage suivant, sans toucher au registre de ce noyau.
+        store = Store()
+        store.apply()
+        registry = plugins.load_plugins(root=store.root)
+        report["p570_chargee_au_demarrage"] = [
+            m["nom"] for m in registry.manifests] == [package]
+        step = os.path.join(folder, "cube.step")
+        job = registry.call_op("calcul", self, suite=[
+            os.path.join(store.root, package, "travail.py"), step])
+        limit = time.monotonic() + 120
+        while True:
+            (row,) = [j for j in self.list_jobs()["jobs"] if j["id"] == job]
+            if row["state"] != "running" or time.monotonic() > limit:
+                break
+            time.sleep(0.1)
+        if row["error"]:
+            print(row["error"], flush=True)
+        report["p570_calcul_a_part_avec_freecad"] = (
+            row["state"] == "done" and row["result"] == step
+            and os.path.isfile(step))
+        MANAGER.stop(job)
+        self.close_job(job)
+        if os.path.isfile(step):
+            self.open_part(step)
+            report["p570_resultat_ouvert"] = abs(
+                self._require_body().Shape.Volume - 1000) < 1e-6
+    finally:
+        sys.path[:] = [p for p in sys.path if not p.startswith(folder)]
         if kept is None:
             del os.environ["FREESOLID_DATA_DIR"]
         else:

@@ -61,6 +61,8 @@ _OP_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _KINDS = frozenset({"int", "float", "str", "nom", "list", "dict", "bool"})
 
 _LOADED = None
+#: Ce qui attendait le démarrage (extensions.py) n'est appliqué qu'une fois.
+_APPLIED = None
 
 
 class PluginError(ValueError):
@@ -71,6 +73,29 @@ def plugins_root(root=None) -> str:
     if root is None:
         return _DEFAULT_ROOT
     return os.path.abspath(root)
+
+
+def package_of(module) -> str:
+    """Le dossier d'un module de plugin : ``exemple`` pour
+    ``exemple.plugin``."""
+    return module.split(".")[0]
+
+
+def _roots(root):
+    """``(dossier, désactivés)`` où chercher. Sans ``root`` : ``plugins/``
+    puis les extensions installées, une fois appliqué ce qui attendait."""
+    global _APPLIED
+    if root is not None:
+        return [(plugins_root(root), frozenset())], []
+    from engine.extensions import Store
+    store = Store()
+    if _APPLIED is None:
+        try:
+            _APPLIED = store.apply()
+        except OSError as exc:
+            _APPLIED = [str(exc)]
+    off = frozenset(store.state()["disabled"])
+    return [(_DEFAULT_ROOT, off), (store.root, off)], list(_APPLIED)
 
 
 def _jail_module(value) -> str:
@@ -196,17 +221,22 @@ def discover(root=None, reserved=None):
 
     Un manifeste invalide n'empêche pas les autres de charger : on le
     note et on continue. L'ordre est déterministe : tri par ``nom``.
+    Un plugin désactivé est sauté. ``discover.failures`` dit pourquoi un
+    dossier a été refusé, pour l'écran « Extensions ».
     """
-    base = plugins_root(root)
     found = []
-    notes = []
-    if not os.path.isdir(base):
-        discover.notes = notes
-        return found
-    names = sorted(
-        name for name in os.listdir(base)
-        if os.path.isdir(os.path.join(base, name)))
-    for name in names:
+    failures = {}
+    roots, notes = _roots(root)
+
+    def refuse(directory, message):
+        notes.append(message)
+        failures[os.path.abspath(directory)] = message
+
+    places = [(base, name) for base, off in roots if os.path.isdir(base)
+              for name in sorted(os.listdir(base))
+              if name not in off and not name.startswith(".")
+              and os.path.isdir(os.path.join(base, name))]
+    for base, name in places:
         directory = os.path.join(base, name)
         path = os.path.join(directory, "plugin.json")
         if not os.path.isfile(path):
@@ -214,18 +244,28 @@ def discover(root=None, reserved=None):
         try:
             with open(path, encoding="utf-8") as handle:
                 raw = json.load(handle)
-            found.append(parse_manifest(raw, directory, reserved=reserved))
+            manifest = parse_manifest(raw, directory, reserved=reserved)
+            # Deux fois le même nom, ou le même paquet : Python n'en
+            # importerait qu'un. Le premier trouvé reste.
+            if any(other["nom"] == manifest["nom"]
+                   or package_of(other["module"])
+                   == package_of(manifest["module"]) for other in found):
+                raise PluginError("le plugin « {} » est déjà là".format(
+                    manifest["nom"]))
+            found.append(manifest)
         except PluginError as exc:
-            notes.append(str(exc))
+            refuse(directory, str(exc))
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            notes.append(
-                "manifeste illisible dans « {} » : {}".format(name, exc))
+            refuse(directory,
+                   "manifeste illisible dans « {} » : {}".format(name, exc))
     found.sort(key=lambda item: item["nom"])
     discover.notes = notes
+    discover.failures = failures
     return found
 
 
 discover.notes = []
+discover.failures = {}
 
 
 def _bool_count(report) -> int:
@@ -246,6 +286,8 @@ class Registry:
         self.nom = nom
         self.errors = []
         self.notes = []
+        # Dossier refusé ou non chargé → pourquoi (écran « Extensions »).
+        self.failures = {}
         self.transactional = set()
         self.manifests = []
         # Combien d'indicateurs chaque plugin a ajoutés au rapport de
@@ -304,6 +346,18 @@ class Registry:
         de ``get_tree`` : une arête de dépendance peut y aboutir."""
         self._tree_node.append((self.nom, fn))
 
+    def start_job(self, libelle, commande, dossier=None, env=None):
+        """Lance un calcul long dans un processus à part, sans bloquer
+        FreeSolid ; rend son identifiant. Voir ``engine/jobs.py``."""
+        from engine.jobs import MANAGER
+        return MANAGER.start(self.nom, libelle, commande, folder=dossier,
+                             env=env)
+
+    def python(self):
+        """Le Python livré avec FreeCAD, pour lancer un script du plugin."""
+        from engine.jobs import engine_python
+        return engine_python()
+
     def state(self, nom):
         """Dict d'état pour ce plugin, dans le document courant.
 
@@ -345,6 +399,7 @@ class Registry:
         self.transactional.update(other.transactional)
         self.errors.extend(other.errors)
         self.notes.extend(other.notes)
+        self.failures.update(other.failures)
 
     def run_after_recompute(self, kernel):
         """Un crochet qui lève est noté ; les suivants s'exécutent."""
@@ -504,9 +559,16 @@ def load_plugins(root=None, reserved=None):
     registry = Registry()
     manifests = discover(root=root, reserved=reserved)
     registry.notes.extend(discover.notes)
+    registry.failures.update(discover.failures)
     base = plugins_root(root)
     if base not in sys.path:
         sys.path.insert(0, base)
+    if root is None:
+        from engine.extensions import user_root
+        # En dernier : une extension ne cache aucun module du moteur.
+        if user_root() not in sys.path:
+            sys.path.append(user_root())
+    importlib.invalidate_caches()
     for manifest in manifests:
         sub = Registry(nom=manifest["nom"])
         for name, spec in manifest["ops"].items():
@@ -524,6 +586,8 @@ def load_plugins(root=None, reserved=None):
             registry.notes.append(
                 "plugin « {} » non chargé : {}".format(
                     manifest["nom"], exc))
+            registry.failures[manifest["directory"]] = (
+                str(exc) or type(exc).__name__)
             continue
         registry.extend(sub)
         registry.manifests.append(manifest)

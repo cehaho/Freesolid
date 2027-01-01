@@ -27,6 +27,13 @@ export function closingText(question) {
       save: false, discard: "Fermer sans enregistrer",
     };
   }
+  if (question === "jobs") {
+    return {
+      text: "Un calcul est en cours. Fermer l'arrêtera, et son résultat "
+        + "sera perdu.",
+      save: false, discard: "Arrêter le calcul et fermer",
+    };
+  }
   if (question === "silent") {
     return {
       text: "Le moteur ne répond pas. La dernière copie de secours sera "
@@ -50,9 +57,18 @@ function within(promise, ms) {
 
 /** Peut-on quitter ? Demande s'il le faut, enregistre si on le veut.
  *  `ask(question)` rend "save", "discard" ou "cancel". `forget` à faux :
- *  la fermeture peut encore échouer, la copie de secours reste. */
-export async function mayQuit({ call, ask, save, forget = true,
-                                 wait = STATUS_WAIT_MS }) {
+ *  la fermeture peut encore échouer, la copie de secours reste. `jobs`
+ *  (jobs.js) : les calculs en cours, arrêtés une fois la réponse donnée. */
+export async function mayQuit({ jobs, ...options }) {
+  const busy = Boolean(jobs?.running());
+  if (busy && await options.ask("jobs") !== "discard") return false;
+  if (!(await mayLeaveDocument(options))) return false;
+  if (busy) await within(jobs.stopAll(), options.wait ?? STATUS_WAIT_MS);
+  return true;
+}
+
+async function mayLeaveDocument({ call, ask, save, forget = true,
+                                  wait = STATUS_WAIT_MS }) {
   const question = closingQuestion(await within(call("document_status"), wait));
   if (question === "close") return true;
   const answer = await ask(question);
@@ -100,11 +116,11 @@ function installDialog(doc) {
 
 /** Branche la question sur la fermeture de la fenêtre de bureau. Rend
  *  `mayQuit`, que la mise à jour demande aussi avant de relancer. */
-export function installClosing({ doc, win, call, save }) {
+export function installClosing({ doc, win, call, save, jobs }) {
   const ask = installDialog(doc);
   let asking = null; // un second clic sur la croix attend la même réponse
   const quit = (options) => {
-    asking ??= mayQuit({ call, ask, save, ...options }).finally(() => { asking = null; });
+    asking ??= mayQuit({ call, ask, save, jobs, ...options }).finally(() => { asking = null; });
     return asking;
   };
   const current = win?.__TAURI__?.window?.getCurrentWindow?.();

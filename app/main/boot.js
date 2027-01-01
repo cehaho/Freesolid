@@ -48,7 +48,9 @@ export function installBoot(ctx) {
     .then(async (info) => {
       // Ce que cette version de FreeCAD sait faire (options grisées).
       ctx.engineInfo = info;
-      await loadClientPlugins(call, ctx.pluginRuntime.api);
+      await loadClientPlugins(call, ctx.pluginRuntime.api, undefined,
+        (nom, error) => ctx.pluginErrors.set(nom, String(error?.message ?? error)));
+      if (info.plugins) ctx.jobs.watch();
       for (const entry of FEATURES) bindFeature(entry);
       say(t("Moteur prêt — FreeCAD {v}", { v: info.freecad }));
       // Resynchronise avec le moteur : après un rechargement de la page,
