@@ -325,3 +325,10 @@ coordonnée d'une table. Rouvrir le panneau la montre ; un nombre tapé à sa
 place la retire. Les configurations retiennent les mêmes nombres. Le
 panneau ne s'en occupe pas : `app/equations.js` et `engine/driven.py` s'en
 chargent (« Ajouter une fonction »). Selftests p450 à p455.
+
+Une configuration retient aussi chaque cote pilotante d'une esquisse, sauf
+si une équation la tient. Le tableau la nomme par le nom qu'on lui a donné
+ou par son rang et son type ; les cotes d'une esquisse se posent ensemble
+(`engine/sketchconfig.py`). Une cote ajoutée après une configuration y
+garde sa valeur courante jusqu'à ce qu'on la change. Selftests p550 à
+p552. Les cotes d'une esquisse 3D n'y sont pas.

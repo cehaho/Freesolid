@@ -364,7 +364,7 @@ def test_assembly_ops_declared():
 
 def test_evaluate_and_spike_ops_declared():
     assert protocol.OPS["mass_properties"] == ()
-    assert protocol.OPS["measure"] == ("a_kind", "a_id", "b_kind", "b_id")
+    assert protocol.OPS["measure"] == ("a_kind", "a_id")
     assert protocol.OPS["spike_assembly"] == ()
     protocol.validate_request(
         {"op": "measure",

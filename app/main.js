@@ -24,11 +24,11 @@ import {
   FEATURES, removalCandidates, removalItem, removalMatch,
 } from "./features.js";
 import { installContextMenu } from "./contextmenu.js";
-import { installMeasure } from "./measure.js";
+import { installMeasure, measureKey } from "./measure.js";
 import { VIEW_KEYS, VIEWS, installViewCube, isViewShortcut } from "./viewcube.js";
 import { installAssembly } from "./assembly.js";
 import { installGraphView } from "./graphview.js";
-import { paramLabel, paramLabels, installTree } from "./tree.js";
+import { configRowLabel, paramLabels, installTree } from "./tree.js";
 import { installPicking } from "./picking.js";
 import { installViewport } from "./viewport.js";
 import { installApi } from "./main/api.js";
@@ -165,6 +165,8 @@ const panel = createPropertyPanel({
     ctx.occurrences?.setPicks(items);
   },
   onToggle: () => {
+    // Une commande s'ouvre : les clics de la vue sont pour elle.
+    if (panel.active) ctx.stopMeasure?.();
     updateConfirmCorner();
     updateTreeFlyout();
     ctx.managerTabs?.sync();
@@ -382,6 +384,7 @@ function showThreadLines(data) {
 
 function showMesh(mesh) {
   ctx.handles?.hide(); // la géométrie change : la poignée ne vaut plus
+  ctx.resetMeasure?.();
   detachMesh(partMesh);
   for (const extra of [...othersMeshes, ...othersEdges]) detachMesh(extra);
   othersMeshes = [];
@@ -633,7 +636,8 @@ function repaintEdges() {
   if (!partEdges) return;
   partEdges.geometry.groups.forEach((g, i) => {
     const id = edgeGroups[i].edgeId;
-    g.materialIndex = selectedEdges.has(id) ? 2
+    g.materialIndex = selectedEdges.has(id)
+      || ctx.measuredKeys?.has(measureKey("edge", id)) ? 2
       : (i === hoveredEdgeGroup ? 1 : 0);
   });
 }
@@ -1393,7 +1397,7 @@ document.addEventListener("keydown", (event) => {
     pendingFeature = null;
     cancelPlanePick();
   } else if (event.key === "Escape" && measuring) {
-    cancelMeasure();
+    ctx.stopMeasure();
   } else if (event.key === "Escape"
       && !document.getElementById("script-trust")?.hidden) {
     event.preventDefault();
@@ -1643,6 +1647,7 @@ document.addEventListener("freesolid:sketch-selection", (event) => {
 /** Barre d'état : ce qu'on édite (esquisse, assemblage ou pièce). */
 function updateEditMode() {
   const editing = sketchMode.editing;
+  if (editing || assemblyState) ctx.stopMeasure?.();
   const label = (name) => {
     const items = (lastTree?.features ?? []).flatMap(
       (f) => [f, ...(f.children ?? [])]);
@@ -2294,8 +2299,7 @@ async function openConfigTable() {
     icon: "configurations",
     title: t("Tableau des configurations"),
     groups: table.rows.map((row, i) => ({
-      label: row.param
-        ? `${row.label} · ${t(paramLabel(row.type_key, row.param)[0])}` : row.label,
+      label: configRowLabel(row),
       rows: table.names.map((name) => ({
         type: "number", key: `${i}|${name}`,
         label: name === table.active ? `${name} ✓` : name,
@@ -2532,8 +2536,8 @@ document.getElementById("btn-equations")
 let measuring = false;
 
 Object.assign(ctx, { call, say, panel });
-const { onMeasurePointerUp, cancelMeasure } = installMeasure(ctx);
-ctx.onMeasurePointerUp = onMeasurePointerUp;
+ctx.repaintOtherBodies = repaintOtherBodies;
+Object.assign(ctx, installMeasure(ctx));
 
 document.getElementById("btn-sketch").addEventListener("click", () =>
   featureCommand(async () => {

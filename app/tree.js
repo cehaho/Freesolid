@@ -244,6 +244,23 @@ export function paramLabel(typeKey, key) {
     ?? pathLabel(key) ?? [key, "mm"];
 }
 
+const DIM_LABELS = {
+  distance: "Distance", distance_x: "Distance horizontale",
+  distance_y: "Distance verticale", radius: "Rayon", diameter: "Diamètre",
+  angle: "Angle",
+};
+
+/** Le nom d'une ligne du tableau des configurations. Une cote d'esquisse
+ *  prend le nom qu'on lui a donné, sinon son rang et son type. */
+export function configRowLabel(row) {
+  if (row.dim) {
+    const name = row.dim.name || t("Cote {n}", { n: row.dim.rank });
+    return `${row.label} · ${name} · ${t(DIM_LABELS[row.dim.kind])}`;
+  }
+  return row.param
+    ? `${row.label} · ${t(paramLabel(row.type_key, row.param)[0])}` : row.label;
+}
+
 /** Branche l'arbre. Les fonctions renvoyées sont celles que le reste
  *  de l'application appelle déjà. */
 export function installTree(ctx) {
