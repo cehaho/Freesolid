@@ -225,21 +225,38 @@ export function samePick(a, b) {
   return a.name === b.name;
 }
 
-/** Les deux axes (0 X, 1 Y, 2 Z) du plan d'une face de normale
- *  `normal`, quand elle est perpendiculaire à un axe ; null sinon (ses
- *  positions se cotent dans l'esquisse). */
+/** Les deux coordonnées (0 X, 1 Y, 2 Z) qui placent un point sur une face
+ *  de normale `normal` : toutes sauf celle que la face regarde le plus ;
+ *  sur une face inclinée, celle-là suit les deux autres. */
 export function planeAxes(normal) {
   if (!normal) return null;
   const n = Array.isArray(normal) ? normal : [normal.x, normal.y, normal.z];
-  const k = n.findIndex((c) => Math.abs(Math.abs(c) - 1) < 1e-6);
-  return k < 0 ? null : [0, 1, 2].filter((a) => a !== k);
+  // À égalité (45°), Z puis Y : X reste à l'écran.
+  let k = 2;
+  for (const a of [1, 0]) {
+    if (Math.abs(n[a]) > Math.abs(n[k]) + 1e-6) k = a;
+  }
+  return [0, 1, 2].filter((a) => a !== k);
 }
 
 /** Les positions après une coordonnée retapée : le point `index` prend
- *  `value` sur l'axe `axis` et devient `typed` (une cote). */
+ *  `value` sur l'axe `axis`, reste dans le plan de sa face et devient
+ *  `typed` (une cote). */
 export function movePosition(items, index, axis, value) {
-  return items.map((item, i) => (i !== index ? item
-    : { ...item, [["x", "y", "z"][axis]]: value, typed: true }));
+  const names = ["x", "y", "z"];
+  return items.map((item, i) => {
+    if (i !== index) return item;
+    const moved = { ...item, [names[axis]]: value, typed: true };
+    const axes = planeAxes(item.normal);
+    if (axes) {
+      const n = Array.isArray(item.normal) ? item.normal
+        : names.map((name) => item.normal[name]);
+      const k = [0, 1, 2].find((a) => !axes.includes(a));
+      const shift = n[axis] * (value - item[names[axis]]) / n[k];
+      if (Math.abs(shift) > 1e-9) moved[names[k]] = item[names[k]] - shift;
+    }
+    return moved;
+  });
 }
 
 /** Une zone d'objets entiers : des corps, des surfaces, des occurrences, les

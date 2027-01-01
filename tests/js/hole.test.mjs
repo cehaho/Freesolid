@@ -133,8 +133,20 @@ describe("perçage : positions tapées", () => {
     assert.deepEqual(planeAxes([0, 0, 1]), [0, 1]);
     assert.deepEqual(planeAxes([0, -1, 0]), [0, 2]);
     assert.deepEqual(planeAxes({ x: 1, y: 0, z: 0 }), [1, 2]);
-    assert.equal(planeAxes([0, 0.6, 0.8]), null);
+    // Face inclinée : la coordonnée qu'elle regarde le plus suit les autres.
+    assert.deepEqual(planeAxes([0, 0.6, 0.8]), [0, 1]);
+    assert.deepEqual(planeAxes([0.8, 0, 0.6]), [1, 2]);
+    assert.deepEqual(planeAxes([Math.SQRT1_2, 0, Math.SQRT1_2]), [0, 1]);
     assert.equal(planeAxes(null), null);
+  });
+
+  it("sur une face inclinée, le point retapé reste dans le plan", () => {
+    const items = [{ kind: "point", face: 2, x: 10, y: 5, z: 20,
+                     normal: { x: 0.6, y: 0, z: 0.8 } }];
+    const [moved] = movePosition(items, 0, 0, 14);
+    assert.equal(moved.x, 14);
+    assert.ok(Math.abs(moved.z - 17) < 1e-9);
+    assert.equal(movePosition(items, 0, 1, 9)[0].z, 20);
   });
 
   it("une coordonnée retapée devient une cote", () => {

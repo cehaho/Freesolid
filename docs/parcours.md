@@ -444,3 +444,24 @@ résultat, arrêter un second calcul, supprimer l'extension.
   FreeCAD efface des noms du script. Écrit dans `plugins/README.md`.
 - Pas essayé : l'application de bureau (bouton « Redémarrer », question à la
   fermeture) et Windows.
+
+## 23. Boîtier, flacon, vanne, poulie, arbre fileté
+
+Relevé sur la 0.18.0, commandes surtout à la souris, esquisses par script :
+un boîtier en dépouille et son couvercle, un flacon à col fileté, un corps
+de vanne à brides, une poulie clavetée, un arbre M12.
+
+| # | Accroc | Suite |
+|---|--------|-------|
+| 134 | « Projeter les arêtes » laisse de côté les coins arrondis d'un boîtier en dépouille (des ellipses) : contour ouvert, pas de lèvre possible. | **Corrigé** : ellipses et courbes libres se projettent et se décalent (selftest p580). |
+| 135 | Enlèvement parti du mauvais côté : rien n'est enlevé, « À jour. » | **Corrigé** : refusé à la création, le message dit d'inverser la direction (selftest p582). |
+| 136 | Paroi mince avec une partie seulement des contours : « cette fonction n'a pas d'esquisse pour profil ». | **Corrigé**, à la réédition aussi (selftest p581). |
+| 137 | Perçage sur une face inclinée : pas de champs de position. | **Corrigé** : deux coordonnées, la troisième suit la pente (selftest p583). |
+| 138 | Paroi mince sur deux contours l'un dans l'autre, pris ensemble : pièce pleine vers l'intérieur, bande des deux côtés vers l'extérieur, sans message. | **Corrigé** : refusé, le message dit de n'en choisir qu'un (selftest p584). |
+
+Restent : le décalé d'un contour à ellipses est bloqué, sans cote qui le
+pilote. Une cote changée après coup qui met un enlèvement à vide n'est pas
+signalée, ni une esquisse changée après coup qui emboîte les contours d'une
+paroi mince. « Décaler » refuse les arêtes restées liées à la pièce. Manquent :
+filetage extérieur, perçage sur une face ronde, lèvre et gorge. Non essayé :
+Windows.
