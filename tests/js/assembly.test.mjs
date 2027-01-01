@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { elementPick, patternParams, patternProblem } from "../../app/assemblypattern.js";
+import {
+  elementPick, patternParams, patternPreview, patternProblem,
+} from "../../app/assemblypattern.js";
 import { componentDeleteQuestion } from "../../app/contextmenu.js";
 import { explodeStep, jointProblem } from "../../app/assembly.js";
 
@@ -44,9 +46,13 @@ describe("jointProblem", () => {
 
 describe("répéter un composant", () => {
   const axis = { kind: "asmface", component: "A", face: 3 };
-  const line = { kind: "linear", along: "element", count: 3, step: 20, axis };
+  const components = { kind: "component", items: [{ name: "P" }] };
+  const line = { kind: "linear", along: "element", count: 3, step: 20, axis,
+                 components };
 
-  it("réclame l'axe, puis des valeurs justes", () => {
+  it("réclame les pièces, puis l'axe, puis des valeurs justes", () => {
+    assert.match(patternProblem({ ...line, components: { items: [] } }),
+      /^Cliquez les composants/);
     assert.match(patternProblem({ ...line, axis: null }), /^Cliquez la direction/);
     assert.match(patternProblem({ ...line, kind: "circular", axis: null }),
       /^Cliquez l'axe/);
@@ -56,22 +62,23 @@ describe("répéter un composant", () => {
     const circle = { ...line, kind: "circular" };
     assert.match(patternProblem({ ...circle, angle: 400 }), /360/);
     assert.equal(patternProblem({ ...circle, angle: 90 }), null);
-    const xyz = { kind: "linear", along: "xyz", count: 2, dx: 0, dy: 0, dz: 0 };
+    const xyz = { components, kind: "linear", along: "xyz", count: 2, dx: 0, dy: 0, dz: 0 };
     assert.match(patternProblem(xyz), /^Pas/);
     assert.equal(patternProblem({ ...xyz, dy: -4 }), null);
   });
 
   it("n'envoie que ce qui sert", () => {
     assert.deepEqual(patternParams({ ...line, dx: 9, angle: 90, reverse: true }),
-      { count: 3, kind: "linear", axis_component: "A", axis_sub: "Face4",
+      { component: "P", others: [], count: 3, kind: "linear", axis_component: "A", axis_sub: "Face4",
         reverse: true, step: 20 });
     assert.deepEqual(patternParams({ ...line, kind: "circular", angle: 360,
       axis: { kind: "asmedge", component: "B", edge: 0 } }),
-    { count: 3, kind: "circular", axis_component: "B", axis_sub: "Edge1",
+    { component: "P", others: [], count: 3, kind: "circular", axis_component: "B", axis_sub: "Edge1",
       angle: 360 });
     assert.deepEqual(patternParams({ ...line, along: "xyz", dx: 1, dy: 2,
-      dz: 3, reverse: true }),
-    { count: 3, kind: "linear", dx: 1, dy: 2, dz: 3 });
+      dz: 3, reverse: true,
+      components: { items: [{ name: "P" }, { name: "Q" }, { name: "R" }] } }),
+    { component: "P", others: ["Q", "R"], count: 3, kind: "linear", dx: 1, dy: 2, dz: 3 });
   });
 
   it("relit l'élément du moteur", () => {
@@ -83,9 +90,44 @@ describe("répéter un composant", () => {
   });
 
   it("dit ce qui part avec un composant", () => {
-    assert.match(componentDeleteQuestion({ name: "A" }, [{ source: "A" }]),
+    assert.match(componentDeleteQuestion({ name: "A" }, [{ sets: [
+      { source: "C", copies: ["C2"] }, { source: "A", copies: ["A2"] }] }]),
       /copies/);
     assert.doesNotMatch(componentDeleteQuestion({ name: "B" },
-      [{ source: "A" }]), /copies/);
+      [{ sets: [{ source: "A", copies: ["A2"] }] }]), /copies/);
+  });
+
+  it("n'aperçoit que la dernière saisie, et oublie tout à la fermeture", async () => {
+    const answers = [];
+    const shown = [];
+    const said = [];
+    const preview = patternPreview({
+      ask: (params) => new Promise((ok, no) => answers.push({ params, ok, no })),
+      show: (copies) => shown.push(copies),
+      fail: (message) => said.push(message),
+      wait: 0,
+    });
+    const settle = () => new Promise((done) => setTimeout(done, 5));
+    preview.update({ count: 2 });
+    await settle();
+    preview.update({ count: 3 });
+    await settle();
+    answers[1].ok({ copies: ["c", "d"] });
+    answers[0].ok({ copies: ["vieux"] }); // en retard : ignorée
+    await settle();
+    assert.deepEqual(shown, [["c", "d"]]);
+    preview.update({ count: 4 });
+    await settle();
+    answers[2].no(new Error("trop"));
+    await settle();
+    assert.equal(shown.at(-1), null);
+    assert.deepEqual(said, ["trop"]);
+    preview.update({ count: 5 });
+    await settle();
+    preview.stop();
+    answers[3].ok({ copies: ["fermé"] });
+    await settle();
+    assert.equal(shown.at(-1), null);
+    assert.deepEqual(said, ["trop", null]);
   });
 });

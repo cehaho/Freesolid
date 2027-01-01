@@ -1142,6 +1142,7 @@
 "Répétition — {}": "Pattern — {}",
 "répétition refusée : une contrainte posée sur une copie ne tient plus": "pattern rejected: a constraint on a copy no longer holds",
 "répétition introuvable : {}": "pattern not found: {}",
+"« {} » est une copie de cette répétition": "“{}” is a copy of this pattern",
 "la pièce d'origine a disparu": "the original part is gone",
 "contrainte refusée : elle en contredit une autre": "constraint rejected: it contradicts another one",
 "contrainte refusée : les autres contraintes et les pièces fixées l'empêchent": "constraint rejected: the other constraints and the fixed parts prevent it"

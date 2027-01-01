@@ -1,6 +1,6 @@
-// Répéter un composant d'assemblage : panneau, choix de l'axe, réédition.
-// Le moteur (engine/componentpattern.py) garde la définition et fait suivre
-// les copies.
+// Répéter des composants d'assemblage : panneau, choix des pièces et de
+// l'axe, aperçu, réédition. Le moteur (engine/componentpattern.py) garde la
+// définition, dit où vont les copies et les fait suivre.
 
 import { t } from "./i18n.js";
 import { num } from "./num.js";
@@ -12,6 +12,7 @@ export function needsAxis(v) {
 
 /** Ce qui manque à une répétition de composant, sinon null. */
 export function patternProblem(v) {
+  if (!v.components?.items.length) return "Cliquez les composants à répéter";
   if (needsAxis(v) && !v.axis) {
     return v.kind === "circular"
       ? "Cliquez l'axe : une face cylindrique ou une arête"
@@ -34,7 +35,8 @@ export function patternProblem(v) {
 
 /** Les paramètres du moteur, pour des valeurs sans problème. */
 export function patternParams(v) {
-  const params = { count: num(v.count), kind: v.kind };
+  const [component, ...others] = v.components.items.map((c) => c.name);
+  const params = { component, others, count: num(v.count), kind: v.kind };
   if (needsAxis(v)) {
     params.axis_component = v.axis.component;
     params.axis_sub = v.axis.kind === "asmedge"
@@ -58,12 +60,77 @@ export function elementPick(components, component, sub) {
     : { kind: "asmedge", ...pick, edge: rank };
 }
 
+/** Un composant de l'arbre, tel que la zone des pièces à répéter le garde. */
+export function componentPick({ name, label }) {
+  return { kind: "component", name, label };
+}
+
+/** L'aperçu d'une répétition, demandé au moteur quand la saisie se pose ;
+ *  seule la réponse à la dernière demande compte. `ask(params)` rend les copies, `show(copies)` les
+ *  montre (null : rien), `fail(message)` dit pourquoi il n'y en a pas (null :
+ *  plus rien à dire). */
+export function patternPreview({ ask, show, fail, wait = 150 }) {
+  let asked = 0;
+  let timer = null;
+  let failed = false;
+  const tell = (message) => {
+    if (message || failed) fail(message);
+    failed = !!message;
+  };
+  return {
+    /** `params` null : saisie incomplète, rien à montrer. */
+    update(params) {
+      const mine = ++asked;
+      clearTimeout(timer);
+      if (!params) {
+        show(null);
+        tell(null);
+        return;
+      }
+      timer = setTimeout(async () => {
+        let copies = null;
+        let problem = null;
+        try {
+          ({ copies } = await ask(params));
+        } catch (error) {
+          problem = error.message;
+        }
+        if (mine !== asked) return; // la saisie a changé entre-temps
+        show(copies);
+        tell(problem);
+      }, wait);
+    },
+    stop() {
+      asked += 1;
+      clearTimeout(timer);
+      show(null);
+      tell(null);
+    },
+  };
+}
+
 /** Branche « Répéter ». `api` : ce que le mode assemblage prête. */
 export function installAssemblyPattern(ctx, api) {
   const { call, say, panel } = ctx;
-  const { refreshAssembly, startPicks, showPicks, endPicks, selected } = api;
+  const { refreshAssembly, startPicks, showPicks, endPicks, selected,
+          showCopies } = api;
 
+  /** `comp` : la première pièce à répéter, ou rien. `pattern`
+   *  (``component_pattern_params``) : on la modifie. */
   function openPattern(comp, pattern = null) {
+    const all = ctx.assemblyState?.components ?? [];
+    const chosen = pattern
+      ? pattern.components.map((name) => all.find((c) => c.name === name))
+      : [comp];
+    // Les copies de la répétition modifiée laissent la place à l'aperçu.
+    const own = pattern ? all.filter((c) => c.pattern === pattern.pattern)
+      .map((c) => c.name) : [];
+    const preview = patternPreview({
+      ask: (params) => call("preview_component_pattern", params),
+      show: (copies) => showCopies(copies, own),
+      fail: (message) => say(message ? "Aperçu — " + message : ""),
+    });
+    const target = pattern ? { pattern: pattern.pattern } : {};
     const isLinear = (v) => v.kind === "linear";
     const values = pattern ?? {};
     const axis = pattern && elementPick(ctx.assemblyState?.components,
@@ -74,8 +141,18 @@ export function installAssemblyPattern(ctx, api) {
     panel.open({
       icon: "component_array",
       title: pattern ? t("Modifier — {c}", { c: pattern.label })
-        : t("Répéter — {c}", { c: comp.label }),
+        : t("Répéter des composants"),
+      // Une pièce déjà choisie : le clic suivant donne l'axe.
+      focus: chosen.some(Boolean) && byElement ? "axis" : "components",
       groups: [{
+        label: t("Composants à répéter"),
+        rows: [{ type: "selection", key: "components", multiple: true,
+          accepts: ["component"], countText: "{n} composants",
+          allows: (pick) => !own.includes(pick.name),
+          value: { kind: "component",
+                   items: chosen.filter(Boolean).map(componentPick) },
+          hint: t("Cliquez les composants à répéter, dans la vue ou dans l'arbre") }],
+      }, {
         label: t("Répétition"),
         rows: [
           { type: "select", key: "kind", value: values.kind ?? "linear",
@@ -106,20 +183,26 @@ export function installAssemblyPattern(ctx, api) {
           accepts: ["asmface", "asmedge"], value: axis,
           hint: t("Cliquez une arête ou une face d'un composant") }],
       }],
-      note: t("Les copies suivent la pièce d'origine et l'élément choisi."),
+      note: t("Les copies suivent leur pièce d'origine et l'élément choisi."),
       hint: (v) => {
         const problem = patternProblem(v);
-        return problem && needsAxis(v) && !v.axis
+        return problem && (!v.components?.items.length
+          || (needsAxis(v) && !v.axis))
           ? { text: problem, tone: "guide" } : problem;
       },
-      onChange: (v) => showPicks(needsAxis(v) ? [v.axis] : []),
-      onClose: endPicks,
+      onChange: (v) => {
+        showPicks([...v.components.items, needsAxis(v) ? v.axis : null]);
+        preview.update(patternProblem(v) ? null
+          : { ...target, ...patternParams(v) });
+      },
+      onClose: () => {
+        preview.stop();
+        endPicks();
+      },
       onApply: (v) => {
-        const sent = pattern
-          ? call("edit_component_pattern",
-            { pattern: pattern.pattern, ...patternParams(v) })
-          : call("array_component",
-            { component: comp.name, ...patternParams(v) });
+        const sent = call(
+          pattern ? "edit_component_pattern" : "array_component",
+          { ...target, ...patternParams(v) });
         // Refusée : le panneau revient avec la saisie.
         sent.catch(() => {
           if (panel.active) return;
@@ -129,16 +212,16 @@ export function installAssemblyPattern(ctx, api) {
         refreshAssembly(sent);
       },
     });
-    startPicks([axis], { edges: true });
+    startPicks([...chosen.filter(Boolean).map(componentPick), axis],
+      { edges: true, without: own });
   }
 
   document.getElementById("btn-array-comp").addEventListener("click", () => {
-    const comp = selected();
-    if (!comp) {
-      say("Répéter : cliquez d'abord un composant", true);
+    if (!ctx.assemblyState?.components.length) {
+      say("Répéter : insérez d'abord un composant", true);
       return;
     }
-    openPattern(comp);
+    openPattern(selected());
   });
 
   return {

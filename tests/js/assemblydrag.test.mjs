@@ -206,11 +206,11 @@ describe("startDrag", () => {
   it("emmène les copies d'une répétition, tournées comme leur modèle", () => {
     const parts = [comp("s", [15, 0, 0]), comp("c1", [0, 15, 4], 90)];
     const turned = quatFromEuler([0, 0, 0]);
-    const [move] = copyMoves(parts, [{ source: "s", copies: ["c1"] }],
+    const [move] = copyMoves(parts, [{ sets: [{ source: "s", copies: ["c1"] }] }],
       [{ component: "s", shift: [2, 0, 1], spin: turned }]);
     assert.equal(move.component, "c1");
     near(move.shift, [0, 2, 1], 1e-9);
-    assert.deepEqual(copyMoves(parts, [{ source: "c1", copies: ["s"] }],
+    assert.deepEqual(copyMoves(parts, [{ sets: [{ source: "c1", copies: ["s"] }] }],
       [{ component: "x", shift: X, spin: turned }]), []);
   });
 

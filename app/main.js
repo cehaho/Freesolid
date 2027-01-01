@@ -2075,7 +2075,7 @@ expose("lastClearedSelections", () => lastClearedSelections, (v) => { lastCleare
 expose("welcomeApi", () => welcomeApi, (v) => { welcomeApi = v; });
 Object.assign(ctx, {
   THREE, scene, sceneTheme, showMesh, showEdgeLines, buildThreadLines,
-  selectedMaterial, baseMaterial,
+  selectedMaterial, baseMaterial, ghostMaterial, ghostEdgeMaterial,
   call, say, sayUntilAck, panel, prompt,
   startProgressWatch, stopProgressWatch,
   renderTree, updateViewport, treeEl, treeIcon, openMenu,

@@ -155,7 +155,7 @@
             {"id": "btn-newasm", "titre": "Nouvel assemblage — pièces insérées par référence", "taille": "large", "icon": "assembly", "libelle": "Nouvel assemblage"},
             {"id": "btn-solve", "titre": "Relancer le solveur d'assemblage", "icon": "solve", "libelle": "Résoudre"},
             {"id": "btn-insert", "titre": "Insérer une pièce (.FCStd) — chaque instance est un lien vers le fichier", "icon": "insert", "libelle": "Insérer une pièce"},
-            {"id": "btn-array-comp", "titre": "Répéter le composant sélectionné au pas choisi", "icon": "component_array", "libelle": "Répéter"},
+            {"id": "btn-array-comp", "titre": "Répéter des composants — le long d'une arête, d'une face, ou autour d'un axe", "icon": "component_array", "libelle": "Répéter"},
             {"id": "btn-explode", "titre": "Vue éclatée (visuel) — les composants s'écartent, re-cliquer les ramène", "icon": "explode", "libelle": "Éclater"}
           ]
         },

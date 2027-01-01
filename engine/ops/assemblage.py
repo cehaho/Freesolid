@@ -10,7 +10,7 @@ from engine.ops._base import Op, Req
 #: Répétition de composants : au pas (dx, dy, dz), ou selon un élément.
 _PATTERN = {"dx": float, "dy": float, "dz": float, "kind": str,
             "axis_component": str, "axis_sub": str, "step": float,
-            "angle": float, "reverse": bool}
+            "angle": float, "reverse": bool, "others": list}
 
 
 OPS = (
@@ -29,7 +29,12 @@ OPS = (
                               optional=_PATTERN), undo=True),
     Op("component_pattern_params", Req(("pattern", str))),   # lecture
     Op("edit_component_pattern", Req(("pattern", str), ("count", int),
-                                     optional=_PATTERN), undo=True),
+                                     optional=dict(_PATTERN, component=str)),
+       undo=True),
+    Op("preview_component_pattern", Req(("component", str), ("count", int),
+                                        optional=dict(_PATTERN,
+                                                      pattern=str))),
+                                       # lecture : où iraient les copies
     Op("assembly_edges"),              # lecture : arêtes à cliquer (axe)
     Op("assembly_tree"),
     Op("tessellate_assembly"),         # optional: deviation

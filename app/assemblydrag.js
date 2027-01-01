@@ -469,7 +469,7 @@ export function copyMoves(components, patterns, moves) {
     return c && { p: c.position, q: quatFromEuler(c.rotation) };
   };
   const result = [];
-  for (const { source, copies } of patterns ?? []) {
+  for (const { source, copies } of (patterns ?? []).flatMap((p) => p.sets)) {
     const move = [...moves, ...result].find((m) => m.component === source);
     const from = move && frame(source);
     if (!from) continue;

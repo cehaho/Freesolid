@@ -71,7 +71,7 @@ export const STEP_LABELS = {
   add_curve_pattern: "Fonction",
   add_fill_pattern: "Fonction",
   add_repeat_bodies: "Répétition de corps",
-  array_component: "Répéter un composant",
+  array_component: "Répéter des composants",
   edit_component_pattern: "Répétition modifiée",
   edit_curve3d: "Modification",
   edit_graph_feature: "Modification", edit_remove_bodies: "Modification",

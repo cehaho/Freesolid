@@ -18,6 +18,7 @@
 //     enterApplies?: boolean, // Entrée dans un champ modifié : appliquer et fermer (boîte de cote)
 //     autoFocus?: boolean, // false : ne pas voler le focus clavier
 //     actions?: [{ label, title?, className?, onClick(values) }],
+//     focus?: clé de la zone de sélection active à l'ouverture,
 //     values?: {…} — valeurs de départ (y compris des clés sans ligne),
 //     onApply(values), onCancel?(), onChange?(values, { live }) — live :
 //       valeur tirée dans la vue, l'aperçu suit sans attendre,
@@ -228,11 +229,12 @@ export function movePosition(items, index, axis, value) {
     : { ...item, [["x", "y", "z"][axis]]: value, typed: true }));
 }
 
-/** Une zone d'objets entiers : des corps, des surfaces, des occurrences. */
+/** Une zone d'objets entiers : des corps, des surfaces, des occurrences, les
+ *  composants d'un assemblage. */
 export function objectZone(row) {
   return (row.accepts ?? ["face"]).every(
     (kind) => kind === "body" || kind === "surface"
-      || kind === "occurrence");
+      || kind === "occurrence" || kind === "component");
 }
 
 /** La vue vise-t-elle des corps entiers ? Oui quand une zone de corps est
@@ -379,7 +381,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
     // doit survivre, ex. esquisse → Extrusion). Fermer/Échap passent par
     // close(false) qui appelle onCancel.
     if (active) close(false, { silent: true });
-    active = { spec, values: { ...(spec.values ?? {}) } };
+    active = { spec, values: { ...(spec.values ?? {}) }, focus: spec.focus };
     editedInput = null;
     previewOn = true;
     for (const group of spec.groups) {
@@ -466,8 +468,8 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
   // accepts this kind absorbs them. Values: {kind: "face", face},
   // {kind: "edges", edges: […]}, {kind: "sketch", name, label} or, for
   // multiple rows, {kind, items: […]} (a second click on the same item
-  // removes it).
-  function notifyPick(kind, value) {
+  // removes it). `stay` : la zone active le reste (un clic dans l'arbre).
+  function notifyPick(kind, value, { stay = false } = {}) {
     if (!active) return false;
     const rows = [];
     for (const group of active.spec.groups) {
@@ -521,7 +523,7 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       const current = active.values[multiRow.key] ?? { kind, items: [] };
       active.values[multiRow.key] = { ...current, items: zoneToggle(
         multiRow, current.items, pick, active.values) };
-      active.focus = multiRow.key;
+      if (!stay) active.focus = multiRow.key;
     } else {
       // Première zone vide, sinon la zone active, sinon la dernière est
       // remplacée — le balayage remplit Profil puis Trajectoire en deux
@@ -1277,6 +1279,13 @@ export function createPropertyPanel({ say, onClose, onToggle, onPicks }) {
       if (turn) return turn.accepts.includes("vertex");
       const focused = shownZones().find((row) => row.key === active.focus);
       return !focused || (focused.accepts ?? ["face"]).includes("vertex");
+    },
+    /** Le clic désigne un composant entier : sa zone est active, ou seule. */
+    pickingComponents: () => {
+      const zones = shownZones();
+      const zone = zones.find((row) => row.key === active.focus)
+        ?? (zones.length === 1 ? zones[0] : null);
+      return !!zone?.accepts?.includes("component");
     },
     /** Une zone de plusieurs arêtes (`edgeSet`) prend les clics : le
      *  clic simple ajoute ou retire l'arête. */
