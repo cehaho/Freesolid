@@ -74,6 +74,28 @@ La surface privée du noyau qu'un plugin a le droit d'appeler est
 **épinglée par un test** — `tests/test_plugins.py::test_surface_plugin_reste_disponible`.
 La renommer casserait un plugin hors dépôt sans que rien ne s'allume ici.
 
+## Choisir un fichier
+
+```js
+const scan = await api.pickFile({
+  title: "Choisir un scan",
+  filters: [{ label: "Maillage", extensions: [".stl", ".obj", ".ply"] }],
+});
+if (scan) await api.call("exemple_convertir", { entree: scan });
+```
+
+C'est la fenêtre du système dans l'application de bureau, celle de
+FreeSolid dans un navigateur. Elle rend le chemin complet, ou `null` si l'on
+renonce. Avec `save: true` et `defaultName: "piece.step"`, elle demande où
+écrire, et confirme avant de remplacer un fichier.
+
+La fenêtre de FreeSolid ne montre que les types de `_LIST_EXTENSIONS`
+(`engine/protocol.py`) : `.fcstd`, `.step`, `.stp`, `.iges`, `.igs`, `.stl`,
+`.obj`, `.ply`, `.3mf`, `.dxf`, `.sldprt`, `.x_t`, `.x_b`, `.zip`.
+
+`title`, `accept` (le bouton) et les libellés s'affichent tels que le plugin
+les donne.
+
 ## Un calcul long
 
 Le moteur ne fait qu'une opération à la fois : un calcul de plusieurs

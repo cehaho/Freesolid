@@ -79,6 +79,7 @@ function rowHelpers(helpers, item) {
  *   addFeatureButton?: Function,
  *   addCombineTools?: Function,
  *   addHud?: Function,
+ *   pickFile?: Function,
  * }} host
  */
 export function createPluginApi(host) {
@@ -121,6 +122,11 @@ export function createPluginApi(host) {
     /** handler(progress, nowSeconds) à chaque sondage d'une op longue. */
     progress(handler) {
       if (typeof handler === "function") progressWatchers.push(handler);
+    },
+    /** La fenêtre de choix d'un fichier : son chemin, ou null si l'on
+     *  renonce. Voir `pluginFileMode` (filedialog.js). */
+    async pickFile(spec) {
+      return await host.pickFile?.(spec) ?? null;
     },
     /** Appelé à chaque regard sur les calculs longs, avec leur liste. */
     jobs(handler) {

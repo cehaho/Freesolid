@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   baseName, existingName, joinPath, nativeFileDialog, nativeFilters,
-  needsOverwrite, parentDir, pickNative, splitTyped, visibleEntries,
+  needsOverwrite, parentDir, pickNative, pluginFileMode, splitTyped, visibleEntries,
   withAllowedExtension,
   withExtension, writeFileDir,
 } from "../../app/filedialog.js";
@@ -176,5 +176,29 @@ describe("dialogue natif (application de bureau)", () => {
     assert.equal(await pickNative(complete, SAVE, {
       storage, listDir, ask: () => assert.fail("déjà confirmé par le système"),
     }), "/media/cle/piece.stl");
+  });
+});
+
+describe("dialogue demandé par un plugin", () => {
+  const filters = [{ label: "Maillage", extensions: [".stl", ".obj"] }];
+
+  it("ouvre un fichier qui existe, ou choisit où écrire", async () => {
+    const open = pluginFileMode({ title: "Choisir un scan", filters });
+    assert.deepEqual([open.title, open.accept, open.mustExist, open.overwrite],
+      ["Choisir un scan", "Ouvrir", true, false]);
+    const asked = [];
+    const dialog = { open: async (options) => { asked.push(options); return "/a/bague.stl"; } };
+    assert.equal(await pickNative(dialog, open), "/a/bague.stl");
+    assert.deepEqual(asked[0].filters[0].extensions, ["stl", "STL", "obj", "OBJ"]);
+    const save = pluginFileMode({ filters, save: true, defaultName: "bague.stl" });
+    assert.deepEqual([save.accept, save.mustExist, save.overwrite, save.defaultName],
+      ["Enregistrer", false, true, "bague.stl"]);
+  });
+
+  it("refuse un filtre mal écrit", () => {
+    for (const bad of [undefined, [], [{ label: "x", extensions: ["stl"] }],
+      [{ label: "x", extensions: [] }], [{ extensions: [".stl"] }]]) {
+      assert.throws(() => pluginFileMode({ filters: bad }), /pickFile/);
+    }
   });
 });
